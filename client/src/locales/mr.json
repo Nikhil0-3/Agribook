@@ -195,7 +195,11 @@
     "retry": "पुन्हा प्रयत्न करा",
     "loading": "लोड होत आहे...",
     "updating": "माहिती ताजी होत आहे...",
-    "updatingWithTime": "ताजी होत आहे ({{time}} ची नोंद)"
+    "updatingWithTime": "ताजी होत आहे ({{time}} ची नोंद)",
+    "cropFallback": "पीक",
+    "partnerRole": "भागीदार",
+    "workerRole": "मजूर",
+    "languageEnglish": "इंग्रजी"
   },
   "seasons": {
     "all": "सर्व हंगाम",
@@ -515,7 +519,8 @@
     "settledOn": "चुकता तारीख",
     "settledAmount": "चुकता रक्कम",
     "farmerSignature": "शेतकरी / मालक स्वाक्षरी",
-    "partnerSignature": "भागीदार स्वाक्षरी"
+    "partnerSignature": "भागीदार स्वाक्षरी",
+    "totalLabel": "एकूण"
   },
   "workersPage": {
     "title": "मजूर (Workers)",

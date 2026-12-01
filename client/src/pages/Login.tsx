@@ -208,7 +208,7 @@ export default function Login() {
           onClick={() => setAppLanguage(currentLang === 'en' ? 'mr' : 'en')}
           className="min-h-[44px] px-3 rounded-lg border border-border bg-surface text-sm font-medium text-ink hover:bg-elevated transition-colors"
         >
-          {currentLang === 'en' ? 'मराठी' : 'English'}
+          {currentLang === 'en' ? 'मराठी' : t('common.languageEnglish')}
         </button>
       </div>
 

@@ -570,7 +570,9 @@ export async function voidAttendanceEntry(id: string, reason: string, actor: Ser
   if (row.status === 'void') {
     throw new AppError(409, 'ALREADY_VOID', 'Attendance record is already voided');
   }
-  const cycle = await CropCycle.findById(row.cycle_id).select('status').lean();
+  const cycle = await CropCycle.findOne({ _id: row.cycle_id, farm_id: actor.farmId })
+    .select('status')
+    .lean();
   if (cycle?.status === 'settled') {
     throw new AppError(409, 'CYCLE_SETTLED', 'Cannot void attendance on a settled cycle');
   }

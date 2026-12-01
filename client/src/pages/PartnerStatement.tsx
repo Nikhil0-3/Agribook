@@ -147,7 +147,7 @@ export default function PartnerStatement() {
             <tfoot>
               <tr className="bg-sand-50 border-t border-sand-200 font-semibold text-ink-900">
                 <td className="py-2.5 px-3" colSpan={2}>
-                  Total
+                  {t('statement.totalLabel')}
                 </td>
                 <td className="py-2.5 px-3 text-right tabular-nums">
                   {formatINR(statement.total_debit_paise)}

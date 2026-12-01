@@ -374,7 +374,10 @@ async function voidExpenseInsideSession(
     throw new AppError(409, 'ALREADY_VOID', 'Expense is already voided');
   }
 
-  const cycle = await CropCycle.findById(expense.cycle_id).select('status').session(session).lean();
+  const cycle = await CropCycle.findOne({ _id: expense.cycle_id, farm_id: actor.farmId })
+    .select('status')
+    .session(session)
+    .lean();
   if (cycle?.status === 'settled') {
     throw new AppError(409, 'CYCLE_SETTLED', 'Cannot void expense on a settled cycle');
   }
@@ -471,7 +474,10 @@ export async function updateExpense(id: string, rawPatch: unknown, actor: Servic
       throw new AppError(409, 'ALREADY_VOID', 'Cannot modify a voided expense');
     }
 
-    const cycle = await CropCycle.findById(existing.cycle_id).select('status').session(session).lean();
+    const cycle = await CropCycle.findOne({ _id: existing.cycle_id, farm_id: actor.farmId })
+      .select('status')
+      .session(session)
+      .lean();
     if (cycle?.status === 'settled') {
       throw new AppError(409, 'CYCLE_SETTLED', 'A settled cycle is read-only');
     }

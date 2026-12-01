@@ -286,8 +286,10 @@ export default function WorkerDetail() {
                       })}
                     </div>
                     <div className="text-caption text-ink-500 truncate">
-                      {day.crop_name ?? 'Crop'} •{' '}
-                      {day.employer_type === 'partner' ? 'Partner' : t('expensesPage.farmerOption')}
+                      {day.crop_name ?? t('common.cropFallback')} •{' '}
+                      {day.employer_type === 'partner'
+                        ? t('common.partnerRole')
+                        : t('expensesPage.farmerOption')}
                     </div>
                   </div>
                   <div className="text-right shrink-0">

@@ -20,7 +20,7 @@ export default function PartnerProfile() {
 
       <Card className="p-5 space-y-5">
         <div className="flex items-center gap-4">
-          <Avatar name={user?.name || user?.phone || 'Partner'} size="lg" />
+          <Avatar name={user?.name || user?.phone || t('common.partnerRole')} size="lg" />
           <div className="min-w-0 space-y-1">
             <h2 className="text-display-md font-bold text-ink-900 truncate">
               {user?.name ?? '—'}

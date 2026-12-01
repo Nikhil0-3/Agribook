@@ -71,7 +71,7 @@ export default function Payments() {
           {payments.map((p) => (
             <ListCard
               key={p.id}
-              title={p.worker_name ?? 'Worker'}
+              title={p.worker_name ?? t('common.workerRole')}
               subtitle={`${new Date(p.payment_date).toLocaleDateString('en-IN')} • ${p.mode.toUpperCase()}`}
               value={formatINR(p.amount_paise)}
               badge={<Badge tone="neutral">{p.type}</Badge>}

@@ -195,7 +195,11 @@
     "retry": "Retry",
     "loading": "Loading...",
     "updating": "Updating...",
-    "updatingWithTime": "Updating (as of {{time}})"
+    "updatingWithTime": "Updating (as of {{time}})",
+    "cropFallback": "Crop",
+    "partnerRole": "Partner",
+    "workerRole": "Worker",
+    "languageEnglish": "English"
   },
   "seasons": {
     "all": "All Seasons",
@@ -515,7 +519,8 @@
     "settledOn": "Settled On",
     "settledAmount": "Settled Amount",
     "farmerSignature": "Farmer / Owner Signature",
-    "partnerSignature": "Partner Signature"
+    "partnerSignature": "Partner Signature",
+    "totalLabel": "Total"
   },
   "workersPage": {
     "title": "Workers",

@@ -530,7 +530,9 @@ export async function updatePartnership(
     throw new AppError(409, 'PARTNERSHIP_CLOSED', 'Closed partnership cannot be modified');
   }
 
-  const cycle = await CropCycle.findById(partnership.cycle_id).select('status').lean();
+  const cycle = await CropCycle.findOne({ _id: partnership.cycle_id, farm_id: partnership.farm_id })
+    .select('status')
+    .lean();
   if (cycle?.status === 'settled') {
     throw new AppError(409, 'CYCLE_SETTLED', 'Settled cycle partnership is read-only');
   }
@@ -628,7 +630,9 @@ export async function updatePartnershipRules(
     throw new AppError(409, 'PARTNERSHIP_CLOSED', 'Cannot update rules on a closed partnership');
   }
 
-  const cycle = await CropCycle.findById(partnership.cycle_id).select('status').lean();
+  const cycle = await CropCycle.findOne({ _id: partnership.cycle_id, farm_id: partnership.farm_id })
+    .select('status')
+    .lean();
   if (cycle?.status === 'settled') {
     throw new AppError(409, 'CYCLE_SETTLED', 'Cannot update rules on a settled cycle');
   }

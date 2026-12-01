@@ -370,7 +370,9 @@ export async function getLedger(
   const [rows, partnerUser, cycle, farm] = await Promise.all([
     PartnerLedger.find(ledgerFilter).sort({ entry_date: 1, created_at: 1, _id: 1 }).lean(),
     User.findById(partnership.partner_user_id).select('phone name').lean(),
-    CropCycle.findById(partnership.cycle_id).select('crop_name season_label status planting_date').lean(),
+    CropCycle.findOne({ _id: partnership.cycle_id, farm_id: partnership.farm_id })
+      .select('crop_name season_label status planting_date')
+      .lean(),
     Farm.findById(partnership.farm_id).select('name village district').lean()
   ]);
 

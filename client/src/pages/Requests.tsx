@@ -241,7 +241,7 @@ export default function Requests() {
                     </div>
                     <div className="text-caption text-ink-500">
                       {t('requests.requestedBy', {
-                        name: item.requester_name ?? 'Partner',
+                        name: item.requester_name ?? t('common.partnerRole'),
                         date: new Date(item.requested_at).toLocaleString('en-IN')
                       })}
                     </div>

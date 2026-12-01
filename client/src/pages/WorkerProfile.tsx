@@ -118,7 +118,7 @@ export default function WorkerProfile() {
                 onClick={() => setLanguage('en')}
                 className="min-h-[48px]"
               >
-                English
+                {t('common.languageEnglish')}
               </Button>
             </div>
           </div>
