@@ -1,0 +1,446 @@
+import axios from 'axios';
+import i18n from 'i18next';
+import { create } from 'zustand';
+import { ROLE_PERMISSIONS, type Capability, type UserRole } from '../lib/permissions';
+
+const REFRESH_STORAGE_KEY = 'krishios_refresh_token';
+const LANG_STORAGE_KEY = 'krishios_lang';
+const IMPERSONATION_STORAGE_KEY = 'krishios_impersonation';
+
+export interface ImpersonationSessionInfo {
+  superadminToken: string;
+  superadminRefreshToken: string | null;
+  superadminUser: AuthUser;
+  superadminCapabilities: Capability[];
+  farmName: string;
+  targetUserName: string;
+}
+
+export interface AuthUser {
+  id: string;
+  phone: string;
+  role: UserRole;
+  name: string;
+  language: string;
+  farm_id: string | null;
+  village?: string;
+  wage_type?: 'daily' | 'hourly' | 'piece';
+  daily_rate_paise?: number;
+  hourly_rate_paise?: number;
+  piece_rate_paise?: number;
+}
+
+export interface AuthFarm {
+  id: string;
+  name: string;
+  slug?: string;
+  language?: string;
+  area_unit?: string;
+  [key: string]: unknown;
+}
+
+export interface SessionPayload {
+  token: string;
+  refresh_token: string;
+  needs_pin: boolean;
+  user: AuthUser;
+  farm: AuthFarm | null;
+  capabilities: Capability[];
+  pending_requests_count?: number;
+  market_enabled?: boolean;
+}
+
+export interface ApiErrorShape {
+  code: string;
+  message: string;
+  fields: Record<string, string>;
+}
+
+export class ApiClientError extends Error {
+  public readonly code: string;
+  public readonly fields: Record<string, string>;
+
+  constructor(code: string, message: string, fields: Record<string, string> = {}) {
+    super(message);
+    this.name = 'ApiClientError';
+    this.code = code;
+    this.fields = fields;
+  }
+}
+
+export function extractNormalizedError(error: unknown): ApiClientError {
+  if (error instanceof ApiClientError) {
+    return error;
+  }
+  if (axios.isAxiosError(error)) {
+    const data = error.response?.data as
+      | { error?: { code?: string; message?: string; fields?: Record<string, string> } }
+      | undefined;
+    if (data?.error) {
+      return new ApiClientError(
+        data.error.code ?? 'REQUEST_FAILED',
+        data.error.message ?? error.message,
+        data.error.fields ?? {}
+      );
+    }
+    return new ApiClientError('NETWORK_ERROR', error.message || 'Network request failed', {});
+  }
+  if (error instanceof Error) {
+    return new ApiClientError('UNKNOWN_ERROR', error.message, {});
+  }
+  return new ApiClientError('UNKNOWN_ERROR', 'Unexpected error occurred', {});
+}
+
+const rawAuthHttp = axios.create({
+  baseURL: '/api/v1',
+  headers: { 'Content-Type': 'application/json' }
+});
+
+function readStoredRefreshToken(): string | null {
+  if (typeof window === 'undefined') return null;
+  return window.localStorage.getItem(REFRESH_STORAGE_KEY);
+}
+
+function writeStoredRefreshToken(token: string | null): void {
+  if (typeof window === 'undefined') return;
+  if (token) {
+    window.localStorage.setItem(REFRESH_STORAGE_KEY, token);
+  } else {
+    window.localStorage.removeItem(REFRESH_STORAGE_KEY);
+  }
+}
+
+let inFlightRefresh: Promise<string | null> | null = null;
+
+export interface AuthState {
+  user: AuthUser | null;
+  farm: AuthFarm | null;
+  capabilities: Capability[];
+  accessToken: string | null;
+  refreshToken: string | null;
+  needsPin: boolean;
+  pendingRequestsCount: number;
+  marketEnabled: boolean;
+  impersonation: ImpersonationSessionInfo | null;
+  farmSuspendedMessage: string | null;
+  loading: boolean;
+  isAdmin: boolean;
+  isPartner: boolean;
+  isWorker: boolean;
+  isSuperAdmin: boolean;
+  login: (phone: string, pin: string, farmSlug?: string) => Promise<SessionPayload>;
+  loginWithPassword: (phone: string, password: string) => Promise<SessionPayload>;
+  requestOtp: (
+    phone: string,
+    farmSlug?: string
+  ) => Promise<{ sent: boolean; expires_in_seconds: number; code?: string }>;
+  loginWithOtp: (phone: string, code: string, farmSlug?: string) => Promise<SessionPayload>;
+  setInitialPin: (pin: string) => Promise<void>;
+  startImpersonation: (payload: {
+    token: string;
+    user: AuthUser;
+    farm: AuthFarm | null;
+    capabilities: Capability[];
+  }) => void;
+  exitImpersonation: () => void;
+  setFarmSuspendedMessage: (msg: string | null) => void;
+  refreshAuthContext: () => Promise<void>;
+  refreshSession: () => Promise<string | null>;
+  logout: () => Promise<void>;
+  hydrate: () => Promise<void>;
+}
+
+function syncUserLanguage(user: AuthUser): void {
+  const preferred =
+    user.language === 'mr' || user.language === 'en'
+      ? user.language
+      : user.role === 'worker'
+        ? 'mr'
+        : null;
+  if (!preferred) return;
+  if (typeof window !== 'undefined') {
+    window.localStorage.setItem(LANG_STORAGE_KEY, preferred);
+  }
+  if (i18n.language !== preferred) {
+    void i18n.changeLanguage(preferred);
+  }
+}
+
+function applySession(
+  set: (partial: Partial<AuthState>) => void,
+  session: SessionPayload
+): void {
+  writeStoredRefreshToken(session.refresh_token);
+  syncUserLanguage(session.user);
+  const capabilities =
+    session.capabilities?.length > 0
+      ? session.capabilities
+      : [...(ROLE_PERMISSIONS[session.user.role] ?? [])];
+
+  set({
+    user: session.user,
+    farm: session.farm ?? null,
+    capabilities,
+    accessToken: session.token,
+    refreshToken: session.refresh_token,
+    needsPin: session.needs_pin,
+    pendingRequestsCount: session.pending_requests_count ?? 0,
+    marketEnabled: session.market_enabled ?? false,
+    farmSuspendedMessage: null,
+    loading: false,
+    isAdmin: session.user.role === 'owner' || session.user.role === 'superadmin',
+    isPartner: session.user.role === 'partner',
+    isWorker: session.user.role === 'worker',
+    isSuperAdmin: session.user.role === 'superadmin'
+  });
+}
+
+function clearSession(set: (partial: Partial<AuthState>) => void): void {
+  writeStoredRefreshToken(null);
+  if (typeof window !== 'undefined') {
+    window.sessionStorage.removeItem(IMPERSONATION_STORAGE_KEY);
+  }
+  set({
+    user: null,
+    farm: null,
+    capabilities: [],
+    accessToken: null,
+    refreshToken: null,
+    needsPin: false,
+    pendingRequestsCount: 0,
+    marketEnabled: false,
+    impersonation: null,
+    farmSuspendedMessage: null,
+    loading: false,
+    isAdmin: false,
+    isPartner: false,
+    isWorker: false,
+    isSuperAdmin: false
+  });
+}
+
+export const useAuthStore = create<AuthState>((set, get) => ({
+  user: null,
+  farm: null,
+  capabilities: [],
+  accessToken: null,
+  refreshToken: readStoredRefreshToken(),
+  needsPin: false,
+  pendingRequestsCount: 0,
+  marketEnabled: false,
+  impersonation: null,
+  farmSuspendedMessage: null,
+  loading: Boolean(readStoredRefreshToken()),
+  isAdmin: false,
+  isPartner: false,
+  isWorker: false,
+  isSuperAdmin: false,
+
+  login: async (phone: string, pin: string, farmSlug?: string) => {
+    try {
+      const res = await rawAuthHttp.post<{ data: SessionPayload }>('/auth/login', {
+        phone: phone.trim(),
+        pin: pin.trim(),
+        ...(farmSlug ? { farmSlug: farmSlug.trim() } : {})
+      });
+      applySession(set, res.data.data);
+      return res.data.data;
+    } catch (err) {
+      throw extractNormalizedError(err);
+    }
+  },
+
+  loginWithPassword: async (phone: string, password: string) => {
+    try {
+      const res = await rawAuthHttp.post<{ data: SessionPayload }>('/auth/login', {
+        phone: phone.trim(),
+        password
+      });
+      applySession(set, res.data.data);
+      return res.data.data;
+    } catch (err) {
+      throw extractNormalizedError(err);
+    }
+  },
+
+  requestOtp: async (phone: string, farmSlug?: string) => {
+    try {
+      const res = await rawAuthHttp.post<{
+        data: { sent: boolean; expires_in_seconds: number; code?: string };
+      }>('/auth/otp/request', {
+        phone: phone.trim(),
+        ...(farmSlug ? { farmSlug: farmSlug.trim() } : {})
+      });
+      return res.data.data;
+    } catch (err) {
+      throw extractNormalizedError(err);
+    }
+  },
+
+  loginWithOtp: async (phone: string, code: string, farmSlug?: string) => {
+    try {
+      const res = await rawAuthHttp.post<{ data: SessionPayload }>('/auth/otp/verify', {
+        phone: phone.trim(),
+        code: code.trim(),
+        ...(farmSlug ? { farmSlug: farmSlug.trim() } : {})
+      });
+      applySession(set, res.data.data);
+      return res.data.data;
+    } catch (err) {
+      throw extractNormalizedError(err);
+    }
+  },
+
+  setInitialPin: async (pin: string) => {
+    const token = get().accessToken;
+    if (!token) {
+      throw new ApiClientError('UNAUTHENTICATED', 'Authentication required');
+    }
+    try {
+      await rawAuthHttp.post(
+        '/auth/set-pin',
+        { pin: pin.trim() },
+        { headers: { Authorization: `Bearer ${token}` } }
+      );
+      set({ needsPin: false });
+    } catch (err) {
+      throw extractNormalizedError(err);
+    }
+  },
+
+  setFarmSuspendedMessage: (msg: string | null) => {
+    set({ farmSuspendedMessage: msg });
+  },
+
+  startImpersonation: (payload) => {
+    const state = get();
+    if (!state.accessToken || !state.user) return;
+    const saved: ImpersonationSessionInfo = state.impersonation ?? {
+      superadminToken: state.accessToken,
+      superadminRefreshToken: state.refreshToken,
+      superadminUser: state.user,
+      superadminCapabilities: state.capabilities,
+      farmName: payload.farm?.name ?? payload.user.name,
+      targetUserName: payload.user.name
+    };
+    const nextInfo: ImpersonationSessionInfo = {
+      ...saved,
+      farmName: payload.farm?.name ?? payload.user.name,
+      targetUserName: payload.user.name
+    };
+    if (typeof window !== 'undefined') {
+      window.sessionStorage.setItem(IMPERSONATION_STORAGE_KEY, JSON.stringify(nextInfo));
+    }
+    const caps =
+      payload.capabilities?.length > 0
+        ? payload.capabilities
+        : [...(ROLE_PERMISSIONS[payload.user.role] ?? [])];
+    set({
+      impersonation: nextInfo,
+      user: payload.user,
+      farm: payload.farm ?? null,
+      capabilities: caps,
+      accessToken: payload.token,
+      needsPin: false,
+      farmSuspendedMessage: null,
+      isAdmin: payload.user.role === 'owner' || payload.user.role === 'superadmin',
+      isPartner: payload.user.role === 'partner',
+      isWorker: payload.user.role === 'worker',
+      isSuperAdmin: false
+    });
+  },
+
+  exitImpersonation: () => {
+    const imp = get().impersonation;
+    if (!imp) return;
+    if (typeof window !== 'undefined') {
+      window.sessionStorage.removeItem(IMPERSONATION_STORAGE_KEY);
+    }
+    set({
+      impersonation: null,
+      user: imp.superadminUser,
+      farm: null,
+      capabilities: imp.superadminCapabilities,
+      accessToken: imp.superadminToken,
+      refreshToken: imp.superadminRefreshToken,
+      farmSuspendedMessage: null,
+      isAdmin: true,
+      isPartner: false,
+      isWorker: false,
+      isSuperAdmin: true
+    });
+  },
+
+  refreshAuthContext: async () => {
+    const token = get().accessToken;
+    if (!token) return;
+    try {
+      const res = await rawAuthHttp.get<{
+        data: {
+          user: AuthUser;
+          farm: AuthFarm | null;
+          capabilities: Capability[];
+          pending_requests_count?: number;
+          market_enabled?: boolean;
+        };
+      }>('/auth/me', { headers: { Authorization: `Bearer ${token}` } });
+      set({
+        user: res.data.data.user,
+        farm: res.data.data.farm ?? null,
+        capabilities: res.data.data.capabilities,
+        pendingRequestsCount: res.data.data.pending_requests_count ?? 0,
+        marketEnabled: res.data.data.market_enabled ?? false
+      });
+    } catch {
+      // Ignore background refresh errors
+    }
+  },
+
+  refreshSession: async () => {
+    if (inFlightRefresh) {
+      return inFlightRefresh;
+    }
+
+    const currentRefresh = get().refreshToken ?? readStoredRefreshToken();
+    if (!currentRefresh) {
+      clearSession(set);
+      return null;
+    }
+
+    inFlightRefresh = (async () => {
+      try {
+        const res = await rawAuthHttp.post<{ data: SessionPayload }>('/auth/refresh', {
+          refresh_token: currentRefresh
+        });
+        applySession(set, res.data.data);
+        return res.data.data.token;
+      } catch {
+        clearSession(set);
+        return null;
+      } finally {
+        inFlightRefresh = null;
+      }
+    })();
+
+    return inFlightRefresh;
+  },
+
+  logout: async () => {
+    const token = get().accessToken;
+    clearSession(set);
+    if (token) {
+      await rawAuthHttp
+        .post('/auth/logout', {}, { headers: { Authorization: `Bearer ${token}` } })
+        .catch(() => undefined);
+    }
+  },
+
+  hydrate: async () => {
+    const stored = readStoredRefreshToken();
+    if (!stored) {
+      set({ loading: false });
+      return;
+    }
+    await get().refreshSession();
+  }
+}));

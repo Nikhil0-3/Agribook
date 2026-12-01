@@ -1,0 +1,287 @@
+import React, { useState } from 'react';
+import {
+  Bell,
+  BookOpen,
+  CalendarCheck,
+  ClipboardCheck,
+  CloudSun,
+  CreditCard,
+  FileBarChart2,
+  LayoutDashboard,
+  LogOut,
+  MapPin,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Plus,
+  ReceiptIndianRupee,
+  Settings as SettingsIcon,
+  Sprout,
+  TrendingUp,
+  User as UserIcon,
+  Users
+} from 'lucide-react';
+import { NavLink } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
+import { cn } from '../../lib/cn';
+import { getVisibleNavItems, type NavIconKey } from '../../lib/nav';
+import type { Capability } from '../../lib/permissions';
+import { useSeasonFilter } from '../../lib/season';
+import { useNotifications } from '../../api/notifications';
+import { useAuthStore } from '../../stores/authStore';
+import { NotificationsSheet } from '../domain/NotificationsSheet';
+import { Avatar } from '../ui/Avatar';
+import { IconButton } from '../ui/IconButton';
+import { LanguageToggle } from '../ui/LanguageToggle';
+
+export interface AppShellProps {
+  children: React.ReactNode;
+  onQuickAdd?: () => void;
+  unreadNotifications?: number;
+  previewCapabilities?: readonly Capability[];
+}
+
+const ICON_MAP: Record<NavIconKey, React.ReactNode> = {
+  dashboard: <LayoutDashboard className="w-5 h-5 shrink-0" aria-hidden="true" />,
+  cycles: <Sprout className="w-5 h-5 shrink-0" aria-hidden="true" />,
+  plots: <MapPin className="w-5 h-5 shrink-0" aria-hidden="true" />,
+  expenses: <ReceiptIndianRupee className="w-5 h-5 shrink-0" aria-hidden="true" />,
+  attendance: <CalendarCheck className="w-5 h-5 shrink-0" aria-hidden="true" />,
+  workers: <Users className="w-5 h-5 shrink-0" aria-hidden="true" />,
+  payments: <CreditCard className="w-5 h-5 shrink-0" aria-hidden="true" />,
+  market: <TrendingUp className="w-5 h-5 shrink-0" aria-hidden="true" />,
+  weather: <CloudSun className="w-5 h-5 shrink-0" aria-hidden="true" />,
+  ledger: <BookOpen className="w-5 h-5 shrink-0" aria-hidden="true" />,
+  requests: <ClipboardCheck className="w-5 h-5 shrink-0" aria-hidden="true" />,
+  profile: <UserIcon className="w-5 h-5 shrink-0" aria-hidden="true" />,
+  settings: <SettingsIcon className="w-5 h-5 shrink-0" aria-hidden="true" />,
+  reports: <FileBarChart2 className="w-5 h-5 shrink-0" aria-hidden="true" />
+};
+
+export function AppShell({
+  children,
+  onQuickAdd,
+  unreadNotifications,
+  previewCapabilities
+}: AppShellProps) {
+  const { t } = useTranslation();
+  const user = useAuthStore((s) => s.user);
+  const farm = useAuthStore((s) => s.farm);
+  const capabilities = useAuthStore((s) => s.capabilities);
+  const pendingRequestsCount = useAuthStore((s) => s.pendingRequestsCount);
+  const marketEnabled = useAuthStore((s) => s.marketEnabled);
+  const logout = useAuthStore((s) => s.logout);
+
+  const [collapsed, setCollapsed] = useState(false);
+  const [notifOpen, setNotifOpen] = useState(false);
+  const { data: notifData } = useNotifications(Boolean(user && !previewCapabilities));
+  const { season, setSeason, withSeason } = useSeasonFilter();
+
+  const isPartnerRole = user?.role === 'partner' && !previewCapabilities;
+  const activeCapabilities = capabilities.length > 0 ? capabilities : (previewCapabilities ?? []);
+  const visibleItems = getVisibleNavItems(
+    activeCapabilities,
+    previewCapabilities ? undefined : user?.role,
+    previewCapabilities ? true : marketEnabled
+  );
+  const mobileItems = visibleItems.filter((item) => item.mobilePrimary).slice(0, 5);
+  const farmTitle = farm?.name ?? t('app.title');
+  const brandTitle = isPartnerRole && user ? user.name : t('app.title');
+  const brandSubtitle = isPartnerRole ? t('partnerApp.portalSubtitle') : farmTitle;
+  const mobileHeaderTitle = isPartnerRole && user ? user.name : farmTitle;
+  const badgeCount = unreadNotifications ?? notifData?.unread_count ?? 0;
+
+  return (
+    <div className="min-h-screen bg-sand-50 text-ink-900 flex flex-col lg:flex-row overflow-x-hidden">
+      {/* Desktop Sidebar (>= 1024px) */}
+      <aside
+        className={cn(
+          'hidden lg:flex lg:flex-col lg:sticky lg:top-0 lg:h-screen shrink-0 border-r border-sand-200 bg-surface transition-all print:hidden',
+          collapsed ? 'lg:w-[76px]' : 'lg:w-[240px]'
+        )}
+      >
+        <div className="h-16 px-4 border-b border-sand-200 flex items-center justify-between gap-2">
+          {!collapsed ? (
+            <div className="min-w-0">
+              <div className="text-lg font-bold text-brand-800 truncate">{brandTitle}</div>
+              <div className="text-caption text-ink-500 truncate">{brandSubtitle}</div>
+            </div>
+          ) : (
+            <span className="text-lg font-bold text-brand-800 mx-auto">
+              {isPartnerRole && user ? user.name.charAt(0).toUpperCase() : 'K'}
+            </span>
+          )}
+          <IconButton
+            aria-label={collapsed ? t('nav.expandSidebar') : t('nav.collapseSidebar')}
+            variant="ghost"
+            size="sm"
+            onClick={() => setCollapsed((prev) => !prev)}
+            icon={
+              collapsed ? (
+                <PanelLeftOpen className="w-4 h-4" aria-hidden="true" />
+              ) : (
+                <PanelLeftClose className="w-4 h-4" aria-hidden="true" />
+              )
+            }
+          />
+        </div>
+
+        <nav className="flex-1 p-3 space-y-1 overflow-y-auto" aria-label="Primary">
+          {visibleItems.map((item) => (
+            <NavLink
+              key={item.id}
+              to={withSeason(item.to)}
+              end={item.to === '/' || item.to === '/partner'}
+              className={({ isActive }) =>
+                cn(
+                  'min-h-[44px] px-3 rounded flex items-center gap-3 text-sm font-medium transition-colors',
+                  'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600',
+                  isActive
+                    ? 'bg-brand-50 text-brand-800 font-semibold'
+                    : 'text-ink-700 hover:bg-sand-100 hover:text-ink-900',
+                  collapsed && 'justify-center px-2'
+                )
+              }
+            >
+              {ICON_MAP[item.icon]}
+              {!collapsed ? <span className="truncate flex-1">{t(item.labelKey)}</span> : null}
+              {!collapsed && item.showPendingBadge && pendingRequestsCount > 0 ? (
+                <span className="min-w-[20px] h-5 px-1.5 rounded-chip bg-amber-600 text-surface text-[11px] font-semibold flex items-center justify-center tabular-nums">
+                  {pendingRequestsCount}
+                </span>
+              ) : null}
+            </NavLink>
+          ))}
+        </nav>
+
+        <div className="p-3 border-t border-sand-200 flex items-center justify-between gap-2">
+          {user ? (
+            <div className={cn('flex items-center gap-2 min-w-0', collapsed && 'mx-auto')}>
+              <Avatar name={user.name || user.phone} size="sm" />
+              {!collapsed ? (
+                <div className="min-w-0">
+                  <div className="text-sm font-medium text-ink-900 truncate">{user.name}</div>
+                  <div className="text-caption text-ink-500 capitalize truncate">{user.role}</div>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+
+          {!collapsed && user ? (
+            <IconButton
+              aria-label={t('nav.logout')}
+              variant="ghost"
+              size="sm"
+              onClick={() => void logout()}
+              icon={<LogOut className="w-4 h-4 text-ink-500" aria-hidden="true" />}
+            />
+          ) : null}
+        </div>
+      </aside>
+
+      {/* Main Column */}
+      <div className="flex-1 min-w-0 flex flex-col">
+        {/* Top Bar */}
+        <header className="sticky top-0 z-20 h-16 border-b border-sand-200 bg-surface/95 backdrop-blur px-4 md:px-6 flex items-center justify-between gap-2 print:hidden">
+          <div className="flex items-center gap-3 min-w-0">
+            <span className="font-bold text-brand-800 truncate lg:hidden">{mobileHeaderTitle}</span>
+            {!isPartnerRole ? (
+              <>
+                <label htmlFor="season-select" className="sr-only">
+                  {t('nav.seasonLabel')}
+                </label>
+                <select
+                  id="season-select"
+                  value={season}
+                  onChange={(e) => setSeason(e.target.value)}
+                  className="min-h-[44px] max-w-[160px] md:max-w-none rounded border border-sand-200 bg-sand-50 px-2.5 text-sm font-medium text-ink-900 focus:outline-none focus:ring-2 focus:ring-brand-600"
+                >
+                  <option value="all">{t('seasons.all')}</option>
+                  <option value="kharif2026">{t('nav.seasons.kharif2026')}</option>
+                  <option value="rabi2026">{t('nav.seasons.rabi2026')}</option>
+                  <option value="annual">{t('nav.seasons.annual')}</option>
+                </select>
+              </>
+            ) : null}
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <LanguageToggle />
+            <div className="relative">
+              <IconButton
+                aria-label={t('nav.notifications')}
+                variant="ghost"
+                onClick={() => setNotifOpen(true)}
+                icon={<Bell className="w-5 h-5 text-ink-700" aria-hidden="true" />}
+              />
+              {badgeCount > 0 ? (
+                <span className="absolute top-1.5 right-1.5 min-w-[18px] h-[18px] px-1 rounded-chip bg-red-600 text-surface text-[11px] font-semibold flex items-center justify-center tabular-nums pointer-events-none">
+                  {badgeCount}
+                </span>
+              ) : null}
+            </div>
+            {user ? (
+              <div className="lg:hidden">
+                <IconButton
+                  aria-label={t('nav.logout')}
+                  variant="ghost"
+                  onClick={() => void logout()}
+                  icon={<LogOut className="w-5 h-5 text-ink-700" aria-hidden="true" />}
+                />
+              </div>
+            ) : null}
+          </div>
+        </header>
+
+        {/* Page Container */}
+        <main className="flex-1 w-full max-w-[1200px] mx-auto px-4 md:px-6 py-4 md:py-6 pb-24 lg:pb-8 space-y-6">
+          {children}
+        </main>
+      </div>
+
+      {/* Floating Primary Action Button (Mobile) */}
+      {!isPartnerRole && onQuickAdd ? (
+        <button
+          type="button"
+          onClick={onQuickAdd}
+          aria-label={t('nav.quickAdd')}
+          className="lg:hidden fixed right-4 bottom-20 z-30 w-12 h-12 rounded-chip bg-brand-700 hover:bg-brand-800 text-surface shadow-soft flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 focus-visible:ring-offset-2 print:hidden"
+        >
+          <Plus className="w-6 h-6" aria-hidden="true" />
+        </button>
+      ) : null}
+
+      {/* Mobile Bottom Tab Bar (< 1024px, max 5 items) */}
+      {mobileItems.length > 0 ? (
+        <nav
+          aria-label="Mobile Navigation"
+          className="lg:hidden fixed bottom-0 inset-x-0 z-20 border-t border-sand-200 bg-surface grid print:hidden"
+          style={{ gridTemplateColumns: `repeat(${mobileItems.length}, minmax(0, 1fr))` }}
+        >
+          {mobileItems.map((item) => (
+            <NavLink
+              key={item.id}
+              to={withSeason(item.to)}
+              end={item.to === '/' || item.to === '/partner'}
+              className={({ isActive }) =>
+                cn(
+                  'relative min-h-[56px] px-1 py-1.5 flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium transition-colors',
+                  isActive ? 'text-brand-800 font-semibold bg-brand-50/60' : 'text-ink-500'
+                )
+              }
+            >
+              {ICON_MAP[item.icon]}
+              <span className="truncate max-w-full">{t(item.labelKey)}</span>
+              {item.showPendingBadge && pendingRequestsCount > 0 ? (
+                <span className="absolute top-1 right-2 min-w-[16px] h-4 px-1 rounded-chip bg-amber-600 text-surface text-[10px] font-semibold flex items-center justify-center tabular-nums">
+                  {pendingRequestsCount}
+                </span>
+              ) : null}
+            </NavLink>
+          ))}
+        </nav>
+      ) : null}
+
+      <NotificationsSheet open={notifOpen} onClose={() => setNotifOpen(false)} />
+    </div>
+  );
+}

@@ -1,0 +1,190 @@
+import React from 'react';
+import { ArrowLeft, Printer } from 'lucide-react';
+import { useNavigate, useParams } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
+import { usePartnershipLedger } from '../api/expensesAndLedger';
+import { Badge, Button, Card, UpdatingBadge } from '../components/ui';
+import { formatINR } from '../lib/money';
+import { useSeasonFilter } from '../lib/season';
+
+export default function PartnerStatement() {
+  const { id } = useParams<{ id: string }>();
+  const { t } = useTranslation();
+  const navigate = useNavigate();
+  const { withSeason } = useSeasonFilter();
+
+  const {
+    data: statement,
+    isLoading,
+    isFetching,
+    isPaused,
+    isFetchedAfterMount,
+    isError,
+    dataUpdatedAt
+  } = usePartnershipLedger(id);
+
+  if (isLoading || (!statement && isFetching)) {
+    return <Card className="h-64 animate-pulse bg-sand-100" />;
+  }
+
+  if ((isError && !statement) || !statement) {
+    return (
+      <Card className="py-10 text-center space-y-3">
+        <p className="text-sm text-red-600">{t('plots.loadError')}</p>
+        <Button variant="secondary" onClick={() => navigate(withSeason('/plots'))}>
+          {t('plots.backToPlots')}
+        </Button>
+      </Card>
+    );
+  }
+
+  const { partnership, cycle, farm, lines } = statement;
+
+  return (
+    <div className="space-y-6 max-w-4xl mx-auto">
+      <div className="flex items-center justify-between gap-3 print:hidden">
+        <Button
+          variant="ghost"
+          size="sm"
+          leftIcon={<ArrowLeft className="w-4 h-4" aria-hidden="true" />}
+          onClick={() => navigate(withSeason(`/cycles/${partnership.cycle_id}`))}
+        >
+          {t('statement.backToCycle')}
+        </Button>
+
+        <Button
+          variant="primary"
+          leftIcon={<Printer className="w-4 h-4" aria-hidden="true" />}
+          onClick={() => window.print()}
+        >
+          {t('statement.printBtn')}
+        </Button>
+      </div>
+
+      <Card className="space-y-6 print:border-0 print:shadow-none print:p-0">
+        <div className="border-b border-sand-200 pb-4 flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
+          <div>
+            <h1 className="text-display-md font-bold text-ink-900">{t('statement.title')}</h1>
+            <p className="text-sm text-ink-500">
+              {farm?.name}
+              {farm?.village ? ` • ${farm.village}` : ''}
+              {farm?.district ? `, ${farm.district}` : ''}
+            </p>
+          </div>
+          <div className="flex items-center gap-2 flex-wrap">
+            <UpdatingBadge
+              isFetching={isFetching}
+              isPaused={isPaused}
+              isFetchedAfterMount={isFetchedAfterMount}
+              isError={isError}
+              dataUpdatedAt={dataUpdatedAt}
+            />
+            <Badge tone={partnership.status === 'closed' ? 'neutral' : 'success'}>
+              {partnership.status}
+            </Badge>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 text-sm">
+          <div>
+            <div className="text-caption text-ink-500">{t('statement.partnerLabel')}</div>
+            <div className="font-semibold text-ink-900">{partnership.partner_name}</div>
+            {partnership.partner_phone ? (
+              <div className="text-caption text-ink-500">{partnership.partner_phone}</div>
+            ) : null}
+          </div>
+          <div>
+            <div className="text-caption text-ink-500">{t('statement.cropLabel')}</div>
+            <div className="font-semibold text-ink-900">{cycle?.crop_name ?? '—'}</div>
+            {cycle?.season_label ? (
+              <div className="text-caption text-ink-500">{cycle.season_label}</div>
+            ) : null}
+          </div>
+          <div>
+            <div className="text-caption text-ink-500">{t('statement.shareLabel')}</div>
+            <div className="font-semibold text-ink-900 tabular-nums">
+              {partnership.revenue_share_pct}%
+            </div>
+          </div>
+          <div>
+            <div className="text-caption text-ink-500">{t('ledger.netBalance')}</div>
+            <div className="font-bold text-ink-900 tabular-nums">
+              {formatINR(statement.balance_paise)}
+            </div>
+          </div>
+        </div>
+
+        <div className="overflow-x-auto border border-sand-200 rounded-card">
+          <table className="w-full text-sm border-collapse">
+            <thead>
+              <tr className="bg-sand-100 border-b border-sand-200 text-left text-caption font-semibold text-ink-700">
+                <th className="py-2.5 px-3">{t('ledger.colDate')}</th>
+                <th className="py-2.5 px-3">{t('ledger.colDescription')}</th>
+                <th className="py-2.5 px-3 text-right">{t('ledger.colDebit')}</th>
+                <th className="py-2.5 px-3 text-right">{t('ledger.colCredit')}</th>
+                <th className="py-2.5 px-3 text-right">{t('ledger.colBalance')}</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-sand-200">
+              {lines.map((row) => (
+                <tr key={row.id}>
+                  <td className="py-2.5 px-3 tabular-nums whitespace-nowrap text-ink-700">
+                    {new Date(row.entry_date).toLocaleDateString('en-IN')}
+                  </td>
+                  <td className="py-2.5 px-3 text-ink-900">{row.narration}</td>
+                  <td className="py-2.5 px-3 text-right tabular-nums text-ink-700">
+                    {row.debit_paise > 0 ? formatINR(row.debit_paise) : '—'}
+                  </td>
+                  <td className="py-2.5 px-3 text-right tabular-nums text-ink-900">
+                    {row.credit_paise > 0 ? formatINR(row.credit_paise) : '—'}
+                  </td>
+                  <td className="py-2.5 px-3 text-right tabular-nums font-semibold text-ink-900">
+                    {formatINR(row.running_balance_paise)}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+            <tfoot>
+              <tr className="bg-sand-50 border-t border-sand-200 font-semibold text-ink-900">
+                <td className="py-2.5 px-3" colSpan={2}>
+                  Total
+                </td>
+                <td className="py-2.5 px-3 text-right tabular-nums">
+                  {formatINR(statement.total_debit_paise)}
+                </td>
+                <td className="py-2.5 px-3 text-right tabular-nums">
+                  {formatINR(statement.total_credit_paise)}
+                </td>
+                <td className="py-2.5 px-3 text-right tabular-nums">
+                  {formatINR(statement.balance_paise)}
+                </td>
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+
+        <div className="rounded-card border border-sand-200 bg-sand-50 p-4 space-y-4">
+          <div className="space-y-1">
+            <div className="text-caption uppercase tracking-wide text-ink-500">
+              {t('statement.closingSectionTitle')}
+            </div>
+            <div className="text-lg font-bold text-ink-900">{statement.summary_sentence}</div>
+            {partnership.settled_at ? (
+              <div className="text-sm text-ink-700">
+                {t('statement.settledOn')}:{' '}
+                {new Date(partnership.settled_at).toLocaleDateString('en-IN')} •{' '}
+                {t('statement.settledAmount')}: {formatINR(partnership.settled_paise)}
+                {partnership.settlement_note ? ` (${partnership.settlement_note})` : ''}
+              </div>
+            ) : null}
+          </div>
+
+          <div className="grid grid-cols-2 gap-8 pt-10 text-sm text-ink-700">
+            <div className="border-t border-ink-300 pt-2">{t('statement.farmerSignature')}</div>
+            <div className="border-t border-ink-300 pt-2">{t('statement.partnerSignature')}</div>
+          </div>
+        </div>
+      </Card>
+    </div>
+  );
+}

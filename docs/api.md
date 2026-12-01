@@ -1,0 +1,367 @@
+# KrishiOS v2 API Reference
+
+All endpoints are prefixed with `/api/v1`.
+
+## Response Envelope
+
+- Success: `{ "data": <payload>, "meta"?: { "page": 1, "limit": 20, "total": 0 } }`
+- Error: `{ "error": { "code": "<ERROR_CODE>", "message": "<human message>", "fields": { "<field>": "<reason>" } } }`
+
+All money fields use integer paise (`*_paise`). Dates accept `YYYY-MM-DD` (stored at 00:00 UTC) or ISO strings. Create (`POST`) endpoints accept optional `client_uuid` for idempotent retries. List (`GET`) endpoints paginate with `?page=1&limit=20` (max `200`).
+
+---
+
+## Health
+
+| Method | Path | Capability / Auth | Description |
+| --- | --- | --- | --- |
+| `GET` | `/api/v1/health` | Public | Returns `{ status, db, version, uptime }`. |
+
+## Auth & Users
+
+| Method | Path | Capability / Auth | Description |
+| --- | --- | --- | --- |
+| `POST` | `/api/v1/auth/otp/request` | Public (rate limited) | Generate a 6-digit OTP (valid 10m, max 3/hr); returns `{ sent, expires_in_seconds, code? }` (`code` only when `NODE_ENV !== 'production'`). |
+| `POST` | `/api/v1/auth/otp/verify` | Public (rate limited) | Verify `{ phone, code, farmSlug? }`; returns `{ token, refresh_token, needs_pin, user, farm, capabilities }`. |
+| `POST` | `/api/v1/auth/login` | Public (5 wrong attempts / 15m per IP+phone) | Authenticate with `{ phone, pin, farmSlug? }` (or `{ phone, password }` for `superadmin` only); returns 15m access token + rotated 30d refresh token. |
+| `POST` | `/api/v1/auth/refresh` | Public | Rotate `{ refresh_token }` and return a fresh session (`token`, `refresh_token`, `user`, `farm`, `capabilities`). |
+| `POST` | `/api/v1/auth/logout` | Authenticated | Clear stored refresh token hash for the current user. |
+| `POST` | `/api/v1/auth/set-pin` | Authenticated | Set 4-digit PIN after OTP onboarding (`{ pin }`). |
+| `GET` | `/api/v1/auth/me` | Authenticated | Return `{ user, farm, capabilities }`. |
+| `POST` | `/api/v1/auth/users` | `user.manage` | Owner creates `partner`, `worker`, or `manager` (or superadmin creates any role) with hashed PIN. |
+| `GET` | `/api/v1/auth/users` | `user.manage` | Paginated list of users within farm scope. |
+| `PATCH` | `/api/v1/auth/users/:id` | `user.manage` | Update user fields (`name`, `phone`, `role`, `language`, `is_active`) within farm scope. |
+| `POST` | `/api/v1/auth/users/:id/reset-pin` | `user.manage` | Reset a user's 4-digit PIN and revoke existing refresh sessions. |
+| `DELETE` | `/api/v1/auth/users/:id` | `user.manage` | Soft-deactivate user (`is_active = false`) and record audit row. |
+
+## Plots
+
+| Method | Path | Capability / Auth | Description |
+| --- | --- | --- | --- |
+| `GET` | `/api/v1/plots` | `cycle.read` | List active plots in farm scope (`page`, `limit`). |
+| `POST` | `/api/v1/plots` | `cycle.write` | Create plot (`name`, `survey_no`, `area`, `area_unit`, `village`, `soil_type`, `ownership`, `lease_rent_paise`, `lat`, `lng`, `notes`). |
+| `GET` | `/api/v1/plots/:id` | `cycle.read` | Get single plot by ID. |
+| `PUT` | `/api/v1/plots/:id` | `cycle.write` | Update plot fields. |
+| `DELETE` | `/api/v1/plots/:id` | `cycle.close` | Soft-archive plot (`is_active = false`) and record audit row. |
+| `GET` | `/api/v1/plots/:id/cycles` | `cycle.read` | List crop cycles for a plot (partner scoped to own partnerships). |
+| `POST` | `/api/v1/plots/:id/cycles` | `cycle.write` | Create crop cycle on a plot. |
+
+## Crops & Crop Cycles
+
+| Method | Path | Capability / Auth | Description |
+| --- | --- | --- | --- |
+| `GET` | `/api/v1/crops/master` | `cycle.read` | List global crop master catalog. |
+| `GET` | `/api/v1/crops` | `cycle.read` | List crop cycles (`plot_id`, `status`, `page`, `limit`). Partners see only their own partnership cycles. |
+| `POST` | `/api/v1/crops` | `cycle.write` | Create crop cycle. |
+| `GET` | `/api/v1/crops/:id` | `cycle.read` | Get crop cycle by ID (partners requesting another partner's cycle receive `404`). |
+| `PUT` | `/api/v1/crops/:id` | `cycle.write` | Update crop cycle (blocked if `settled`). |
+
+## Workers
+
+| Method | Path | Capability / Auth | Description |
+| --- | --- | --- | --- |
+| `GET` | `/api/v1/workers` | `worker.read` | List farm worker users (`is_active`, `page`, `limit`). |
+| `POST` | `/api/v1/workers` | `worker.write` | Create worker user (`name`, `phone`, `pin`, `language`). |
+| `GET` | `/api/v1/workers/summary` | `worker.read` | Return active worker count and labor summary (`*_paise`). |
+| `GET` | `/api/v1/workers/:id` | `worker.read` | Get single worker user by ID. |
+| `PUT` | `/api/v1/workers/:id` | `worker.write` | Update worker fields. |
+| `DELETE` | `/api/v1/workers/:id` | `worker.write` | Soft-deactivate worker (`is_active = false`) and record audit row. |
+
+## Attendance
+
+| Method | Path | Capability / Auth | Description |
+| --- | --- | --- | --- |
+| `GET` | `/api/v1/attendance` | `attendance.read` | List attendance rows (`worker_id`, `plot_id`, `cycle_id`, `work_date`, `status`). Workers see only own rows; partners requesting non-partner `cycle_id` receive `404`. |
+| `POST` | `/api/v1/attendance` | `attendance.write` | Create attendance row (`wage_paise`, `rate_paise`, `overtime_paise`, `client_uuid`). |
+| `GET` | `/api/v1/attendance/:id` | `attendance.read` | Get single attendance row by ID (scoped to own records for workers/partners). |
+| `PUT` | `/api/v1/attendance/:id` | `attendance.write` | Update attendance row (blocked if `void`). |
+| `POST` | `/api/v1/attendance/:id/void` | `attendance.approve` | Void attendance row with required `{ reason }` and write audit row. |
+| `DELETE` | `/api/v1/attendance/:id` | `attendance.approve` | Void attendance row and write audit row. |
+
+## Expenses
+
+| Method | Path | Capability / Auth | Description |
+| --- | --- | --- | --- |
+| `GET` | `/api/v1/expenses` | `expense.read` | List expenses (`plot_id`, `cycle_id`, `category_id`, `paid_by_user_id`, `date_from`, `date_to`, `status`). Partners requesting another partner's `cycle_id` receive `404`. |
+| `POST` | `/api/v1/expenses` | `expense.write` | Create expense (`cycle_id`, `category_id`, `amount_paise`, `paid_by_user_id`, `client_uuid`). |
+| `GET` | `/api/v1/expenses/:id` | `expense.read` | Get single expense by ID (partner scoped to own cycles). |
+| `PUT` | `/api/v1/expenses/:id` | `expense.write` | Update expense (blocked if `void`). |
+| `POST` | `/api/v1/expenses/:id/void` | `expense.void` | Void expense with required `{ reason }` and write audit row. |
+| `DELETE` | `/api/v1/expenses/:id` | `expense.void` | Void expense and write audit row. |
+
+## Worker Payments
+
+| Method | Path | Capability / Auth | Description |
+| --- | --- | --- | --- |
+| `GET` | `/api/v1/payments` | `worker.read` or `attendance.read` | List worker payments (`worker_id`, `type`, `status`). Workers see only own payments. |
+| `POST` | `/api/v1/payments` | `payment.write` | Create worker payment (`worker_id`, `type`, `amount_paise`, `mode`, `client_uuid`). |
+| `GET` | `/api/v1/payments/:id` | `worker.read` or `attendance.read` | Get single worker payment by ID. |
+| `PUT` | `/api/v1/payments/:id` | `payment.write` | Update worker payment (blocked if `void`). |
+| `POST` | `/api/v1/payments/:id/void` | `payment.write` | Void worker payment with required `{ reason }` and write audit row. |
+| `DELETE` | `/api/v1/payments/:id` | `payment.write` | Void worker payment and write audit row. |
+
+## Sales / Revenue
+
+| Method | Path | Capability / Auth | Description |
+| --- | --- | --- | --- |
+| `GET` | `/api/v1/revenue` | `sale.read` | List sales (`cycle_id`, `plot_id`, `grade`, `date_from`, `date_to`, `status`). Partners requesting another partner's `cycle_id` receive `404`. |
+| `POST` | `/api/v1/revenue` | `sale.write` | Create sale (`cycle_id`, `quantity`, `gross_paise`, `net_paise`, `client_uuid`). |
+| `GET` | `/api/v1/revenue/:id` | `sale.read` | Get single sale by ID (partner scoped to own cycles). |
+| `PUT` | `/api/v1/revenue/:id` | `sale.write` | Update sale (blocked if `void`). |
+| `POST` | `/api/v1/revenue/:id/void` | `sale.write` | Void sale with required `{ reason }` and write audit row. |
+| `DELETE` | `/api/v1/revenue/:id` | `sale.write` | Void sale and write audit row. |
+
+## Dashboard, Market & Weather
+
+| Method | Path | Capability / Auth | Description |
+| --- | --- | --- | --- |
+| `GET` | `/api/v1/dashboard?season=` | `report.read` | Aggregated farm summary (`total_expenses_paise`, `total_revenue_paise`, `net_profit_paise`, `total_harvest_kg`, `cost_per_kg_paise`, `expense_by_category`, `monthly_spend`, recent items), optionally filtered by `season`. |
+| `GET` | `/api/v1/market/dashboard` | Authenticated | Fetch APMC mandi price list (`mandis`, `commodities`). |
+
+## Plots, Crop Cycles & Farm Settings
+
+### Plots
+- `GET /api/v1/plots?page=1&limit=20&season=&include_inactive=false` (`cycle.read`)
+  - Returns paginated active plots for the scoped farm, each enriched with `active_cycle` (`id`, `crop_name`, `season_label`, `status`, `total_expense_paise`, `total_revenue_paise`, `net_paise`).
+- `POST /api/v1/plots` (`cycle.write`)
+  - Creates a plot (`name`, `survey_no`, `area`, `area_unit`, `village`, `soil_type`, `ownership`, `lease_rent_paise`, `lat`, `lng`, `notes`).
+- `GET /api/v1/plots/:id?season=` (`cycle.read`)
+  - Returns plot details along with `cycles` array showing per-cycle `total_expense_paise`, `total_revenue_paise`, and `net_paise`.
+- `PATCH /api/v1/plots/:id` (`cycle.write`)
+  - Updates plot metadata (rejects archived plots with `409 PLOT_ARCHIVED`).
+- `DELETE /api/v1/plots/:id` (`cycle.close`)
+  - Soft-archives a plot with `reason` (never hard-deletes).
+
+### Crop Cycles
+- `GET /api/v1/cycles?page=1&limit=20&plot_id=&status=&season=` (`cycle.read`)
+  - Returns scoped cycles (filtered optionally by `plot_id`, `status`, `season`) with `total_expense_paise`, `total_revenue_paise`, and `net_paise`.
+- `GET /api/v1/cycles/seasons` (`cycle.read`)
+  - Returns distinct non-empty `season_label` strings for scoped cycles, ordered newest first.
+- `POST /api/v1/cycles` (`cycle.write`)
+  - Body: `{ plot_id, crop_id?, crop_name?, variety?, mode?, season_label?, planting_date?, expected_harvest_date?, area?, has_partnership?, notes? }`.
+  - Validates that `batch` cycles include `expected_harvest_date`; `orchard` cycles do not require one.
+- `GET /api/v1/cycles/:id` (`cycle.read`)
+  - Returns cycle details, `summary` (`total_expense_paise`, `total_revenue_paise`, `net_paise`, `partner_count`, `worker_days`, `last_activity_date`), `cost_breakdown`, and `recent_activity` computed in a single MongoDB aggregation.
+- `PATCH /api/v1/cycles/:id` (`cycle.write`)
+  - Updates cycle fields; returns `409 CYCLE_SETTLED` if the cycle is already `settled`.
+- `POST /api/v1/cycles/:id/close` (`cycle.close`)
+  - Transitions a cycle to `settled`. Returns `409 CYCLE_CLOSE_BLOCKED` listing exact pending change requests or unapproved attendance (`draft` / `submitted`) blockers when any exist.
+
+### Current Farm
+- `GET /api/v1/farms/current` (`farm.manage`)
+  - Returns the authenticated user's farm details and settings.
+- `PATCH /api/v1/farms/current` (`settings.manage`)
+  - Updates `name`, `village`, `district`, `area_unit`, `language`, and `settings` (`day_hours`, `overtime_multiplier`, `labour_advance_limit_paise`, `transport_as_deduction`).
+
+## Partnerships & Split Rules
+
+- `GET /api/v1/partnerships/template` (`partnership.read`)
+  - Returns the farm's active expense categories with default split percentages (`farmer_pct`, `partner_pct`, `bearer`).
+- `GET /api/v1/cycles/:id/partners` (`partnership.read`)
+  - Lists partnerships attached to the cycle (partners only see their own partnership).
+- `POST /api/v1/cycles/:id/partners` (`partnership.write`)
+  - Body: `{ partner_user_id? | new_partner?: { name, phone, pin }, revenue_share_pct, approval_required?, rules? }`.
+  - Creates partner user if `new_partner` is supplied, creates the partnership, copies category defaults onto `split_rules` starting at `cycle.planting_date`, and validates total partner revenue shares on the cycle do not exceed `100`.
+- `GET /api/v1/partnerships/:id` (`partnership.read`)
+  - Returns partnership details, active rules, and `cycle_expense_count`. Returns `404` for any other partner.
+- `PATCH /api/v1/partnerships/:id` (`partnership.write`)
+  - Updates `revenue_share_pct` (rejecting if total on cycle exceeds `100`) or `approval_required`.
+- `GET /api/v1/partnerships/:id/rules` (`partnership.read`)
+  - Returns `active_rules` and full rule `history` per category.
+- `PUT /api/v1/partnerships/:id/rules` (`partnership.write`)
+  - Body: `{ effective_from, reason, rules: [{ category_id, farmer_pct, partner_pct, bearer? }] }`.
+  - Validates every rule sums to `100` (naming offending category on `400`), prevents overlapping date ranges (`400 RULE_DATE_OVERLAP`), closes prior open rules at `effective_from - 1 day`, and inserts the new effective rule rows without rewriting history.
+- `GET /api/v1/partnerships/:id/fairness` (`partnership.read`)
+  - Single-aggregation fairness computation returning `{ partner_revenue_share_paise, partner_expense_share_paise, partner_profit_paise, farmer_profit_paise, partner_share_of_profit_pct, total_revenue_paise, total_expense_paise, total_profit_paise, has_actuals, category_actuals }`.
+- `POST /api/v1/partnerships/:id/close` (`partnership.settle`)
+  - Closes a partnership (`status = 'closed'`).
+
+## Expenses, Partner Ledger & Settlement
+
+### Expenses
+- `GET /api/v1/expenses?cycle_id=&category_id=&paid_by_user_id=&date_from=&date_to=&status=&page=1&limit=20` (`expense.read`)
+  - Returns paginated expenses with populated category/payer/plot/cycle fields and `allocations`. Pass `status=all` to include voided rows.
+- `POST /api/v1/expenses` (`expense.write`)
+  - Runs in a Mongoose transaction: validates `cycle_id`, `category_id`, `amount_paise > 0`, `paid_by_user_id`, `expense_date`, idempotent on `client_uuid`, rejects settled/void cycles, creates `expense_allocations` per party (`rule_snapshot` + `share_pct`), writes `partner_ledger` lines when `has_partnership` is true, links `attendance_ids` for labour categories, and logs an audit row.
+- `GET /api/v1/expenses/:id` (`expense.read`)
+  - Returns expense details and its `allocations`.
+- `PATCH /api/v1/expenses/:id` (`expense.write`)
+  - If `amount_paise`, `category_id`, `expense_date`, or `paid_by_user_id` changes, voids the original (creating reversal ledger lines) and creates a corrected expense referencing `replaces_expense_id`. Metadata-only edits update in place without mutating allocations.
+- `POST /api/v1/expenses/:id/void` (`expense.void`)
+  - Marks expense `void` with `reason`, creates `is_reversal: true` ledger lines, and writes an audit row.
+
+### Partner Ledger & Settlement
+- `GET /api/v1/partnerships/:id/ledger?from=&to=` (`partnership.read`)
+  - Returns ledger lines oldest first with `running_balance_paise`, `total_debit_paise`, `total_credit_paise`, `balance_paise`, and `summary_sentence` (e.g. `"Farmer pays Ramesh Rs 70,500"`).
+- `POST /api/v1/partnerships/:id/ledger` (`partnership.write`)
+  - Records manual partner cash events (`cash_advance`, `cash_received`, `capital_in`, `adjustment`) via `postLedgerLines`.
+- `POST /api/v1/partnerships/:id/settle` (`partnership.settle`)
+  - Body: `{ amount_paise, mode, date, note? }`. Rejects amounts above `Math.abs(balance)` with `400 SETTLEMENT_EXCEEDS_BALANCE` (`fields.max_amount_paise`). Partial settlements leave status `active`; settling the exact remaining balance closes the partnership (`status: 'closed'`).
+- `GET /api/v1/cycles/:id/ledger?from=&to=` (`partnership.read`)
+  - Returns ledgers for all scoped partnerships on the cycle.
+
+## Workers, Attendance & Worker Payments
+
+### Workers
+- `GET /api/v1/workers` (`worker.read`)
+  - Returns farm workers sorted by balance due descending, with `village`, `wage_type`, `daily_rate_paise`, `hourly_rate_paise`, `piece_rate_paise`, `wages_earned_paise`, `payments_made_paise`, `balance_paise`, `advances_outstanding_paise`, and `last_paid_date`.
+- `POST /api/v1/workers` (`worker.write`)
+  - Creates a farm worker with wage profile.
+- `PATCH /api/v1/workers/:id` (`worker.write`)
+  - Updates worker profile and rates.
+- `GET /api/v1/workers/:id/ledger?from=&to=` (`worker.read`, `attendance.read`)
+  - Returns `wages_earned_paise`, `payments_made_paise`, `advances_outstanding_paise`, `balance_paise`, `days_by_cycle`, and chronological `entries` with `running_balance_paise`.
+- `GET /api/v1/workers/:id/statement?from=&to=` (`worker.read`, `attendance.read`)
+  - Printable worker statement data for the requested date range.
+
+### Attendance
+- `GET /api/v1/attendance?worker_id=&cycle_id=&work_date=&from=&to=` (`attendance.read`)
+  - Paginated attendance rows with computed `wage_paise` and `overtime_paise`.
+- `POST /api/v1/attendance` (`attendance.write`)
+  - Marks single attendance row, computes `wage_paise` server-side from worker rates and `farm.settings.day_hours` / `overtime_multiplier`, blocks settled cycles (`409`) and duplicate worker+date+cycle (`409`).
+- `POST /api/v1/attendance/bulk` (`attendance.write`)
+  - Body: `{ cycle_id, work_date, rows[] }`. Marks all rows inside one transaction.
+- `PATCH /api/v1/attendance/:id` (`attendance.write`)
+  - Updates draft/submitted attendance row and recomputes server-side wage.
+- `POST /api/v1/attendance/approve` & `POST /api/v1/attendance/:id/approve` (`attendance.approve`)
+  - Atomically approves the attendance batch and posts one labour `Expense` (`source: 'attendance'`, `attendance_ids` linked), splitting by the active labour rule.
+
+### Worker Payments
+- `GET /api/v1/worker-payments` (`worker.read`, `attendance.read`)
+- `POST /api/v1/worker-payments` (`payment.write`)
+  - Records `settlement`, `advance`, `bonus`, or `deduction`; rejects settlements exceeding `balance + farm.settings.labour_advance_limit_paise`.
+- `POST /api/v1/worker-payments/:id/void` (`payment.write`)
+  - Voids payment with reason and audit row.
+
+## Sales, Receipts, Receivables & Price Compare
+
+### Sales & Receipts
+- `GET /api/v1/sales?cycle_id=&buyer_name=&payment_status=&grade=&date_from=&date_to=&status=` (`sale.read`)
+  - Paginated sales list enriched with `received_paise` and `outstanding_paise`.
+- `POST /api/v1/sales` (`sale.write`)
+  - Validates `quantity`, `rate_paise`, `deductions[]` (`transport | commission | hamali | weighing_shortage | market_fee | grading_loss | other`), computes `gross_paise = round(quantity * rate_paise)` and `net_paise = gross_paise - deductions_total_paise` (rejecting non-positive net and naming offending deduction), posts partner `revenue_share` (on `net_paise`) and `revenue_received` if partner received funds, and audits inside one transaction.
+- `GET /api/v1/sales/:id` (`sale.read`)
+  - Returns sale details plus `receipts[]`, `received_paise`, and `outstanding_paise`.
+- `PATCH /api/v1/sales/:id` (`sale.write`)
+  - Updates sale metadata (`buyer_name`, `buyer_type`, `lot_no`, `grade`, `vehicle_no`).
+- `POST /api/v1/sales/:id/void` (`sale.write`)
+  - Marks sale `void`, writes reversal ledger lines, removes from receivables, and audits.
+- `POST /api/v1/sales/:id/receipts` (`sale.write`)
+  - Records a partial or full payment against the sale, rejecting amounts above the outstanding balance (`400 RECEIPT_EXCEEDS_BALANCE`), and updates `payment_status` to `partial` or `paid`.
+
+### Receivables & Price Comparison
+- `GET /api/v1/receivables` (`sale.read`)
+  - Returns unpaid/partial sales grouped by buyer with ageing buckets (`0-15`, `16-30`, `31-60`, `60+` days) and totals.
+- `GET /api/v1/reports/price-compare?cycle_id=` (`report.read` or `sale.read`)
+  - Compares farm realised rate converted to per-quintal (`1 quintal = 100 kg`) against cached `mandi_prices` modal rate.
+
+## Change Requests & Partner Approval Workflow
+
+- `GET /api/v1/requests?status=&entity=&cycle=` (`owner | partner | superadmin`)
+  - Lists change requests scoped to the farm. Partners see only requests they created; farm owners see all requests in their farm. Filterable by `status` (`pending | approved | rejected | withdrawn | expired | all`), `entity` (`expense | sale | receipt | attendance`), and `cycle` (`cycle_id`).
+- `POST /api/v1/requests` (`partner | owner | superadmin`)
+  - Body: `{ entity_type, entity_id?, action, payload }`. Validates `payload` using the same rules as the direct entity route. When `partnerships.approval_required` is `true`, creates a `pending` change request (`202`) and notifies the farm owner. When `partnerships.approval_required` is `false`, applies directly (`201`) and records `source: "partner"` in `audit_logs`.
+- `GET /api/v1/requests/:id` (`owner | partner | superadmin`)
+  - Returns one enriched change request (partners may only read their own).
+- `POST /api/v1/requests/:id/approve` (`owner | superadmin`)
+  - Applies the validated payload through the exact same service as the owner form, sets `applied_at`, writes an audit row, and notifies the partner. Rejects partner self-approval (`403`) and requests for settled cycles (`409`).
+- `POST /api/v1/requests/:id/reject` (`owner | superadmin`)
+  - Body: `{ note }`. Marks request `rejected`, writes audit log, and notifies the partner.
+- `POST /api/v1/requests/:id/withdraw` (`partner | owner | superadmin`)
+  - Allows the original requester to withdraw a `pending` request and notifies the farm owner.
+- Note: `GET /api/v1/auth/me` also returns `pending_requests_count` (farm-wide pending count for owner/superadmin; own pending count for partner).
+- `GET /api/v1/partnerships/mine` (`partnership.read`)
+  - Returns the partner's (or farm's) partnerships across cycles with aggregated `total_credit_paise`, `total_debit_paise`, `total_balance_paise`, per-cycle balance, `revenue_share_pct`, and `approval_required`.
+
+## Worker Self-Service & Profile
+
+- `PATCH /api/v1/auth/me` (`authenticated`)
+  - Allows any signed-in user (including `worker`) to update only their own `phone` and `language` (`mr | hi | en`), enforcing per-farm phone uniqueness.
+- `GET /api/v1/workers/me/active-cycles` (`worker`)
+  - Returns `{ id, crop_name, season_label, plot_name }[]` for active cycles when `farm.settings.worker_self_mark` is enabled (empty array when disabled).
+- `POST /api/v1/workers/me/self-mark` (`worker`)
+  - Posts a `draft` attendance row for today (`status: 'draft'`, optional `photo_url` and `cycle_id`) when `farm.settings.worker_self_mark` is enabled; returns `403` when disabled.
+- `POST /api/v1/workers/me/query` (`worker`)
+  - Body: `{ attendance_id, work_date, message }`. Creates a farmer notification (`worker_day_query`) attached to the worker's attendance day and logs an audit row.
+
+## Super Admin (Cross-Farm Administration)
+
+All routes under `/api/v1/admin` require `role === 'superadmin'` (`403` for any other role). Users of a suspended farm (`farm.is_active === false`) receive `403 FARM_SUSPENDED` on all requests except `POST /api/v1/auth/logout`.
+
+- `GET /api/v1/admin/farms?search=&status=&district=&page=&limit=` (`superadmin`)
+  - Paginated farm directory with owner info, user/cycle counts, and last activity timestamp.
+- `POST /api/v1/admin/farms` (`superadmin`)
+  - Body: `{ farmName, ownerName, ownerPhone, district, language, plan }`. Atomically creates farm, owner user with generated 4-digit PIN, and copies global expense categories into farm scope; returns one-time credentials.
+- `GET /api/v1/admin/farms/:id` (`superadmin`)
+  - Returns farm details, usage counters, users list, and last 20 audit rows.
+- `GET /api/v1/admin/farms/:id/usage` (`superadmin`)
+  - Returns `{ farm_id, plots, cycles, expenses, users, last_activity }`.
+- `PATCH /api/v1/admin/farms/:id` (`superadmin`)
+  - Suspend (`action: "suspend"`), reactivate (`action: "reactivate"`), or change `plan`; audited.
+- `POST /api/v1/admin/impersonate/:userId` (`superadmin`)
+  - Returns a 15-minute token containing `impersonated_by` and logs an `IMPERSONATE_USER` audit row naming both superadmin and target user. Subsequent audit rows during impersonation also record `impersonated_by`.
+- `GET /api/v1/admin/audit?farm_id=&user_id=&entity=&entity_id=&action=&search=&date_from=&date_to=` (`superadmin`)
+  - Cross-farm audit log search with farm/user enrichment and `before`/`after` snapshots.
+- `GET /api/v1/admin/masters` (`superadmin`) & `PATCH /api/v1/admin/masters/crops/:id`, `PATCH /api/v1/admin/masters/categories/:id` (`superadmin`)
+  - Read and update global crop and expense category masters.
+- `GET /api/v1/admin/stats` (`superadmin`)
+  - Returns `{ total_farms, active_farms, suspended_farms, active_farms_last_7_days, total_users, total_cycles, active_cycles }`.
+
+## APMC Mandi Market Prices
+
+All `/api/v1/market/*` mandi endpoints return `503 MARKET_NOT_CONFIGURED` when `APMC_API_KEY` is missing, and include `arrival_date` and `fetched_at` in every response. `GET /api/v1/auth/me` and login responses include `market_enabled` boolean.
+
+- `POST /api/v1/market/refresh` (`owner | superadmin`)
+  - Syncs active cycle crops + watchlist for the farm's state from `api.data.gov.in` with 2s retry backoff (max 3 retries) and a 60-second per-farm cooldown returning the cached sync summary.
+- `GET /api/v1/market/prices?commodity=&district=&date=&page=&limit=` (`authenticated`)
+  - Returns cached `mandi_prices` in integer paise per quintal (`min_paise`, `max_paise`, `modal_paise`, `prev_modal_paise`, `change_paise`), defaulting to the latest available `arrival_date` (or falling back to yesterday/latest with `is_fallback_date: true`).
+- `GET /api/v1/market/commodities` (`authenticated`)
+  - Distinct cached commodities with `arrival_date` and `fetched_at`.
+- `GET /api/v1/market/districts?commodity=` (`authenticated`)
+  - Distinct cached districts with `arrival_date` and `fetched_at`.
+- `GET /api/v1/market/trend?commodity=&market=&days=30` (`authenticated`)
+  - Returns up to `days` days of `mandi_prices` plus `farm_realised_paise_per_quintal` for that crop on the current farm.
+- `GET /api/v1/market/your-crops` (`authenticated`)
+  - Returns one entry per active cycle crop with its latest modal price at the nearest mandi (preferring the farm's district).
+
+## Weather & Saved Places
+
+- `GET /api/v1/weather/current?place_id=` (`authenticated`)
+  - Returns cached OpenWeatherMap current conditions (`null` when `WEATHER_API_KEY` is missing) and latest NASA POWER daily reading, plus `as_of` and `stale`.
+- `GET /api/v1/weather/forecast?place_id=&days=7` (`authenticated`)
+  - Returns 7-day forecast (OpenWeather aggregated daily + NASA POWER agricultural daily fallback, treating `-999` fill values as `null`), computed advisories, `as_of`, and `stale`. Never calls external providers when fresh (<6h) `weather_cache` exists.
+- `GET /api/v1/weather/advisories?place_id=&cycle_id=` (`authenticated`)
+  - Computes heavy rain (`>=10mm`), fungal humidity (`RH2M >= 85%` & `20-30°C`), heat stress (`T2M_MAX >= 38°C`), and wind drift (`>=15 km/h`) advisories in the user's language, plus optional `cycle_id` pre-harvest spray interval block (`SPRAY_PHI_BLOCKED`).
+- `GET /api/v1/places`, `POST /api/v1/places`, `PATCH /api/v1/places/:id`, `DELETE /api/v1/places/:id`, `POST /api/v1/places/:id/default`, `GET /api/v1/places/search?q=` (`authenticated`)
+  - Manages the user's saved places (auto-seeding the farm's village/district coordinates as default if none exist), enforcing exactly one `is_default` place. Place search uses OpenWeather Geocoding when configured and falls back to the built-in Maharashtra districts/talukas catalog.
+
+## Financial Reports, PDFs & WhatsApp Share
+
+- `GET /api/v1/reports/cycle/:id` (`report.read | cycle.read`)
+  - Single-aggregation Crop Cycle P&L: revenue net of deductions, expenses grouped by category and group (`share_pct`), gross profit, total harvested kg, `cost_per_kg_paise` (`null` if no harvest recorded), `break_even_rate_paise`, and `partner_split` when `has_partnership` is true.
+- `GET /api/v1/reports/partner/:id?from=&to=` (`report.read | partnership.read`)
+  - Partner ledger statement with `opening_balance_paise`, line-by-line `running_balance_paise`, closing sentence (`summary_sentence`, `summary_sentence_mr`), and strict partner self-scoping (`404` for other partners).
+- `GET /api/v1/reports/worker/:id?from=&to=` (`report.read | worker.read | attendance.read`)
+  - Worker wage & payment statement: approved days/hours/pieces, earned amount, payments/advances, and closing balance.
+- `GET /api/v1/reports/cashflow?from=&to=` (`report.read`)
+  - Farm money-in vs money-out bucketed by ISO week with cumulative `running_position_paise`.
+- `GET /api/v1/reports/receivables` (`report.read | sale.read`)
+  - Outstanding receivables ageing by buyer (`0-15`, `16-30`, `31-60`, `60+` days) and total.
+- `GET /api/v1/reports/category-spend?season=` (`report.read | expense.read`)
+  - Expense spend by category across cycles (optionally filtered by season) with `%` share of total.
+- `GET /api/v1/reports/labour-by-employer?cycle_id=` (`report.read | attendance.read`)
+  - Approved labour days, hours, pieces, and wages broken down by employer (`farmer` vs `partner`) for a cycle.
+- `GET /api/v1/reports/cycle/:id.pdf`, `GET /api/v1/reports/partner/:id.pdf`, `GET /api/v1/reports/worker/:id.pdf`, `GET /api/v1/reports/receivables.pdf`
+  - Streams A4 (`12mm` margins) `application/pdf` generated via `pdfkit` with embedded `Noto Sans` & `Noto Sans Devanagari` fonts, right-aligned money columns, page-numbered footer, generation date, `?lang=en|mr`, optional `?labels=` dictionary overrides, `?download=1`, and writes a `GENERATE_REPORT_PDF` audit row. Supports verified `?share_token=` scoped to the exact PDF path.
+- `POST /api/v1/reports/share-link` (`report.read | cycle.read | partnership.read | worker.read | sale.read`)
+  - Generates a 7-day path-locked `share_token` URL for sharing the PDF link via WhatsApp (`wa.me`).
+
+## Offline Sync & Notifications
+
+- All `POST` create endpoints (`expenses`, `revenue`, `revenue/:id/receipts`, `attendance`, `payments`, `plots`, `cycles`, `requests`) accept `client_uuid` and return `200` with the existing record (instead of `201`) on duplicate retries.
+- `GET /api/v1/sync/state?since=` (`authenticated`)
+  - Returns `{ server_time, since, counts: { cycles, expenses, sales, attendance, worker_payments, partnerships, requests, notifications }, total_changed }` scoped to the actor's farm and role.
+- `GET /api/v1/notifications?page=1&limit=30&unread_only=false` (`authenticated`)
+  - Lists in-app notifications (`{ items, unread_count }`) for the signed-in user.
+- `POST /api/v1/notifications/:id/read` & `POST /api/v1/notifications/read-all` (`authenticated`)
+  - Marks a single notification or all unread notifications as read and returns the updated `unread_count`.

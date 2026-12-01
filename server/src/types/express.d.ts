@@ -1,0 +1,37 @@
+import type { Capability } from '../utils/permissions.js';
+
+export type UserRole = 'superadmin' | 'owner' | 'partner' | 'worker' | 'manager';
+
+export interface RequestScope {
+  userId: string;
+  farmId: string | null;
+  role: UserRole;
+  capabilities: Capability[];
+  partnerIds: string[];
+  partnershipIds: string[];
+  cycleIds: string[];
+  plotIds: string[];
+  workerId: string | null;
+  impersonatedBy?: string | null;
+}
+
+export interface AuthTokenPayload {
+  id: string;
+  phone: string;
+  role: UserRole;
+  name: string;
+  farm_id: string | null;
+  partnership_ids: string[];
+  worker_id: string | null;
+  impersonated_by?: string | null;
+}
+
+declare global {
+  namespace Express {
+    interface Request {
+      scope?: RequestScope;
+    }
+  }
+}
+
+export {};

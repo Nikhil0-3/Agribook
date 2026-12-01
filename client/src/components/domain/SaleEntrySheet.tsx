@@ -1,0 +1,432 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { Plus, Trash2 } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
+import { useCyclePartnerships } from '../../api/partnerships';
+import { useCycles } from '../../api/plotsAndCycles';
+import {
+  DEDUCTION_TYPES,
+  useCreateSale,
+  type DeductionType,
+  type SaleDeductionItem
+} from '../../api/salesAndReceivables';
+import { cn } from '../../lib/cn';
+import { formatINR } from '../../lib/money';
+import { useSeasonFilter } from '../../lib/season';
+import { useAuthStore } from '../../stores/authStore';
+import {
+  Button,
+  DateField,
+  Input,
+  MoneyInput,
+  NumberInput,
+  Select,
+  Sheet,
+  notify
+} from '../ui';
+
+function todayYmd(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function makeUuid(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `sale-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+export interface SaleEntrySheetProps {
+  open: boolean;
+  onClose: () => void;
+  lockedCycleId?: string;
+  lockedCycleHasPartnership?: boolean;
+}
+
+export function SaleEntrySheet({
+  open,
+  onClose,
+  lockedCycleId,
+  lockedCycleHasPartnership
+}: SaleEntrySheetProps) {
+  const { t } = useTranslation();
+  const { season } = useSeasonFilter();
+  const currentUser = useAuthStore((s) => s.user);
+  const farm = useAuthStore((s) => s.farm);
+
+  const { data: cycles } = useCycles(season);
+  const createSale = useCreateSale();
+
+  const [cycleId, setCycleId] = useState(lockedCycleId ?? '');
+  const [saleDate, setSaleDate] = useState(todayYmd);
+  const [buyerName, setBuyerName] = useState('');
+  const [buyerType, setBuyerType] = useState<'trader' | 'mandi' | 'direct' | 'export'>('trader');
+  const [lotNo, setLotNo] = useState('');
+  const [grade, setGrade] = useState<'A' | 'B' | 'other'>('A');
+  const [vehicleNo, setVehicleNo] = useState('');
+  const [quantity, setQuantity] = useState<number>(0);
+  const [unit, setUnit] = useState('kg');
+  const [ratePaise, setRatePaise] = useState<number | null>(null);
+  const [deductions, setDeductions] = useState<SaleDeductionItem[]>([]);
+  const [receivedByUserId, setReceivedByUserId] = useState('');
+  const [clientUuid, setClientUuid] = useState(makeUuid);
+
+  const selectedCycle = useMemo(
+    () => cycles?.find((c) => c.id === cycleId) ?? null,
+    [cycles, cycleId]
+  );
+  const hasPartnership = Boolean(
+    lockedCycleId ? lockedCycleHasPartnership : selectedCycle?.has_partnership
+  );
+
+  const { data: partners } = useCyclePartnerships(
+    cycleId || undefined,
+    open && hasPartnership
+  );
+  const activePartner = useMemo(
+    () => partners?.find((p) => p.status !== 'closed') ?? null,
+    [partners]
+  );
+
+  const ownerId = typeof farm?.owner_user_id === 'string' ? farm.owner_user_id : '';
+  const farmerUserId = ownerId || currentUser?.id || '';
+
+  useEffect(() => {
+    if (!open) return;
+    setCycleId(lockedCycleId || cycles?.find((c) => c.status !== 'settled')?.id || cycles?.[0]?.id || '');
+    setSaleDate(todayYmd());
+    setBuyerName('');
+    setBuyerType('trader');
+    setLotNo('');
+    setGrade('A');
+    setVehicleNo('');
+    setQuantity(0);
+    setUnit('kg');
+    setRatePaise(null);
+    setDeductions([]);
+    setReceivedByUserId(farmerUserId);
+    setClientUuid(makeUuid());
+  }, [open, lockedCycleId, cycles, farmerUserId]);
+
+  useEffect(() => {
+    if (!hasPartnership && farmerUserId) {
+      setReceivedByUserId(farmerUserId);
+    }
+  }, [hasPartnership, farmerUserId]);
+
+  const grossPaise = Math.round((Number(quantity) || 0) * (ratePaise ?? 0));
+  const deductionsTotalPaise = deductions.reduce((sum, d) => sum + (d.amount_paise || 0), 0);
+  const netPaise = grossPaise - deductionsTotalPaise;
+
+  const partnerReceived = Boolean(
+    activePartner && receivedByUserId === activePartner.partner_user_id
+  );
+  const partnerSharePaise = activePartner
+    ? Math.floor((Math.max(0, netPaise) * activePartner.revenue_share_pct) / 100)
+    : 0;
+
+  const handleAddDeduction = () => {
+    setDeductions((prev) => [...prev, { type: 'transport', amount_paise: 0, note: '' }]);
+  };
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!cycleId || quantity <= 0 || !ratePaise || ratePaise <= 0 || netPaise <= 0) {
+      notify.error(t('salesPage.netSaleLabel'));
+      return;
+    }
+
+    try {
+      await createSale.mutateAsync({
+        client_uuid: clientUuid,
+        cycle_id: cycleId,
+        plot_id: selectedCycle?.plot_id ?? null,
+        sale_date: saleDate,
+        buyer_name: buyerName.trim(),
+        buyer_type: buyerType,
+        lot_no: lotNo.trim(),
+        grade,
+        vehicle_no: vehicleNo.trim(),
+        quantity,
+        unit,
+        rate_paise: ratePaise,
+        deductions,
+        received_by_user_id: hasPartnership
+          ? receivedByUserId || farmerUserId
+          : farmerUserId
+      });
+      notify.success(t('salesPage.savedMsg'));
+      onClose();
+    } catch (err) {
+      const msg =
+        err && typeof err === 'object' && 'message' in err
+          ? String((err as { message: unknown }).message)
+          : t('plots.loadError');
+      notify.error(msg);
+    }
+  };
+
+  return (
+    <Sheet
+      open={open}
+      onClose={onClose}
+      title={t('salesPage.addSale')}
+      className="max-w-2xl"
+      footer={
+        <div className="flex justify-end gap-2">
+          <Button variant="ghost" onClick={onClose}>
+            {t('common.cancel')}
+          </Button>
+          <Button
+            variant="primary"
+            disabled={!cycleId || quantity <= 0 || !ratePaise || netPaise <= 0}
+            loading={createSale.isPending}
+            onClick={(e) => void handleSave(e)}
+          >
+            {t('salesPage.saveSale')}
+          </Button>
+        </div>
+      }
+    >
+      <form onSubmit={(e) => void handleSave(e)} className="space-y-5">
+        {!lockedCycleId ? (
+          <Select
+            label={t('salesPage.cycleLabel')}
+            value={cycleId}
+            onChange={(e) => setCycleId(e.target.value)}
+            options={(cycles ?? [])
+              .filter((c) => c.status !== 'settled')
+              .map((c) => ({
+                value: c.id,
+                label: `${c.crop_name}${c.plot_name ? ` • ${c.plot_name}` : ''}`
+              }))}
+          />
+        ) : null}
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <DateField
+            label={t('salesPage.saleDate')}
+            value={saleDate}
+            onChange={setSaleDate}
+          />
+          <Select
+            label={t('salesPage.grade')}
+            value={grade}
+            onChange={(e) => setGrade(e.target.value as 'A' | 'B' | 'other')}
+            options={[
+              { value: 'A', label: 'Grade A' },
+              { value: 'B', label: 'Grade B' },
+              { value: 'other', label: 'Other' }
+            ]}
+          />
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <Input
+            label={t('salesPage.buyerName')}
+            placeholder={t('salesPage.buyerPlaceholder')}
+            value={buyerName}
+            onChange={(e) => setBuyerName(e.target.value)}
+          />
+          <Select
+            label={t('salesPage.buyerType')}
+            value={buyerType}
+            onChange={(e) =>
+              setBuyerType(e.target.value as 'trader' | 'mandi' | 'direct' | 'export')
+            }
+            options={[
+              { value: 'trader', label: 'Trader' },
+              { value: 'mandi', label: 'Mandi' },
+              { value: 'direct', label: 'Direct' },
+              { value: 'export', label: 'Export' }
+            ]}
+          />
+        </div>
+
+        <div className="grid grid-cols-3 gap-3">
+          <NumberInput
+            label={t('salesPage.quantity')}
+            min={0}
+            step="0.5"
+            value={quantity}
+            onChange={(e) => setQuantity(Number(e.target.value) || 0)}
+          />
+          <Select
+            label={t('salesPage.unit')}
+            value={unit}
+            onChange={(e) => setUnit(e.target.value)}
+            options={[
+              { value: 'kg', label: 'kg' },
+              { value: 'quintal', label: 'quintal' },
+              { value: 'tonne', label: 'tonne' },
+              { value: 'dozen', label: 'dozen' }
+            ]}
+          />
+          <MoneyInput
+            label={t('salesPage.ratePerUnit')}
+            valuePaise={ratePaise}
+            onChangePaise={setRatePaise}
+          />
+        </div>
+
+        {/* Live Gross & Largest Net + Amber Deductions */}
+        <div className="rounded-card border border-sand-200 bg-sand-50 p-4 space-y-2 text-center">
+          <div className="text-caption text-ink-500">
+            {t('salesPage.grossLabel')}:{' '}
+            <span className="font-semibold text-ink-900 tabular-nums">
+              {formatINR(grossPaise)}
+            </span>
+          </div>
+          <div className="text-caption uppercase tracking-wide text-ink-500 pt-1">
+            {t('salesPage.netSaleLabel')}
+          </div>
+          <div
+            className={`text-3xl font-bold tabular-nums ${
+              netPaise > 0 ? 'text-brand-800' : 'text-red-600'
+            }`}
+          >
+            {formatINR(netPaise)}
+          </div>
+          <div className="text-sm font-semibold tabular-nums text-amber-600">
+            {t('salesPage.totalDeductions')}: -{formatINR(deductionsTotalPaise)}
+          </div>
+        </div>
+
+        {/* Deductions Section (starts empty) */}
+        <div className="space-y-3">
+          <div className="flex items-center justify-between">
+            <span className="text-sm font-semibold text-ink-900">
+              {t('salesPage.deductionsTitle')}
+            </span>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              leftIcon={<Plus className="w-4 h-4" aria-hidden="true" />}
+              onClick={handleAddDeduction}
+            >
+              {t('salesPage.addDeduction')}
+            </Button>
+          </div>
+
+          {deductions.map((ded, idx) => (
+            <div
+              key={idx}
+              className="rounded-lg border border-sand-200 bg-surface p-3 grid grid-cols-1 sm:grid-cols-12 gap-2 items-end"
+            >
+              <div className="sm:col-span-4">
+                <Select
+                  label={t('salesPage.deductionType')}
+                  value={ded.type}
+                  onChange={(e) => {
+                    const nextType = e.target.value as DeductionType;
+                    setDeductions((prev) =>
+                      prev.map((d, i) => (i === idx ? { ...d, type: nextType } : d))
+                    );
+                  }}
+                  options={DEDUCTION_TYPES.map((dt) => ({
+                    value: dt,
+                    label: t(`salesPage.deductionTypes.${dt}`)
+                  }))}
+                />
+              </div>
+              <div className="sm:col-span-3">
+                <MoneyInput
+                  label={t('salesPage.deductionAmount')}
+                  valuePaise={ded.amount_paise}
+                  onChangePaise={(p) =>
+                    setDeductions((prev) =>
+                      prev.map((d, i) => (i === idx ? { ...d, amount_paise: p ?? 0 } : d))
+                    )
+                  }
+                />
+              </div>
+              <div className="sm:col-span-4">
+                <Input
+                  label={t('salesPage.deductionNote')}
+                  value={ded.note ?? ''}
+                  onChange={(e) =>
+                    setDeductions((prev) =>
+                      prev.map((d, i) => (i === idx ? { ...d, note: e.target.value } : d))
+                    )
+                  }
+                />
+              </div>
+              <div className="sm:col-span-1 flex justify-end">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  aria-label="Remove deduction"
+                  onClick={() => setDeductions((prev) => prev.filter((_, i) => i !== idx))}
+                >
+                  <Trash2 className="w-4 h-4 text-red-600" aria-hidden="true" />
+                </Button>
+              </div>
+            </div>
+          ))}
+        </div>
+
+        {/* Who received the money (shown only on partnered cycles) */}
+        {hasPartnership && activePartner ? (
+          <div className="space-y-2">
+            <div className="text-sm font-medium text-ink-900">
+              {t('salesPage.whoReceivedLabel')}
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <button
+                type="button"
+                onClick={() => setReceivedByUserId(farmerUserId)}
+                className={cn(
+                  'min-h-[48px] rounded-card border px-3 py-2 text-sm font-semibold transition-colors',
+                  !partnerReceived
+                    ? 'bg-brand-700 text-surface border-brand-700'
+                    : 'bg-surface text-ink-900 border-sand-200 hover:bg-sand-50'
+                )}
+              >
+                {t('expensesPage.farmerOption')}
+              </button>
+              <button
+                type="button"
+                onClick={() => setReceivedByUserId(activePartner.partner_user_id)}
+                className={cn(
+                  'min-h-[48px] rounded-card border px-3 py-2 text-sm font-semibold transition-colors',
+                  partnerReceived
+                    ? 'bg-brand-700 text-surface border-brand-700'
+                    : 'bg-surface text-ink-900 border-sand-200 hover:bg-sand-50'
+                )}
+              >
+                {activePartner.partner_name}
+              </button>
+            </div>
+            {netPaise > 0 ? (
+              <p className="text-caption font-medium text-ink-700">
+                {partnerReceived
+                  ? t('salesPage.partnerReceivedHint', {
+                      share: formatINR(partnerSharePaise),
+                      full: formatINR(netPaise)
+                    })
+                  : t('salesPage.farmerReceivedHint', {
+                      pct: activePartner.revenue_share_pct,
+                      share: formatINR(partnerSharePaise)
+                    })}
+              </p>
+            ) : null}
+          </div>
+        ) : null}
+
+        <div className="grid grid-cols-2 gap-3">
+          <Input
+            label={t('salesPage.lotNo')}
+            value={lotNo}
+            onChange={(e) => setLotNo(e.target.value)}
+          />
+          <Input
+            label={t('salesPage.vehicleNo')}
+            value={vehicleNo}
+            onChange={(e) => setVehicleNo(e.target.value)}
+          />
+        </div>
+      </form>
+    </Sheet>
+  );
+}

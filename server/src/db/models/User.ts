@@ -1,0 +1,44 @@
+import mongoose, { Schema, type InferSchemaType, type Model } from 'mongoose';
+
+const userSchema = new Schema(
+  {
+    farm_id: { type: Schema.Types.ObjectId, ref: 'Farm', default: null, index: true },
+    name: { type: String, required: true, trim: true },
+    phone: { type: String, required: true, trim: true },
+    role: {
+      type: String,
+      enum: ['superadmin', 'owner', 'partner', 'worker', 'manager'],
+      required: true
+    },
+    pin_hash: { type: String, default: '' },
+    password_hash: { type: String, default: '' },
+    refresh_token_hash: { type: String, default: '' },
+    otp_hash: { type: String, default: '' },
+    otp_expires_at: { type: Date, default: null },
+    otp_sent_count: { type: Number, default: 0 },
+    otp_window_start: { type: Date, default: null },
+    language: { type: String, enum: ['mr', 'hi', 'en'], default: 'mr' },
+    village: { type: String, default: '', trim: true },
+    wage_type: { type: String, enum: ['daily', 'hourly', 'piece'], default: 'daily' },
+    daily_rate_paise: { type: Number, default: 0, min: 0 },
+    hourly_rate_paise: { type: Number, default: 0, min: 0 },
+    piece_rate_paise: { type: Number, default: 0, min: 0 },
+    joining_date: { type: Date, default: null },
+    is_active: { type: Boolean, default: true },
+    last_login_at: { type: Date, default: null },
+    created_by: { type: Schema.Types.ObjectId, ref: 'User', default: null }
+  },
+  {
+    collection: 'users',
+    timestamps: { createdAt: 'created_at', updatedAt: 'updated_at' }
+  }
+);
+
+userSchema.index({ farm_id: 1, phone: 1 }, { unique: true });
+
+export type UserDoc = InferSchemaType<typeof userSchema>;
+
+const User: Model<UserDoc> =
+  (mongoose.models.User as Model<UserDoc> | undefined) ??
+  mongoose.model<UserDoc>('User', userSchema);
+export default User;

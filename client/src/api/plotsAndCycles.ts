@@ -1,0 +1,307 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { apiClient } from './client';
+
+export interface ApiEnvelope<T> {
+  data: T;
+  meta?: {
+    page: number;
+    limit: number;
+    total: number;
+  };
+}
+
+export interface PlotActiveCycle {
+  id: string;
+  crop_name: string;
+  variety: string;
+  mode: 'batch' | 'orchard';
+  season_label: string;
+  status: 'planned' | 'active' | 'harvested' | 'settled';
+  planting_date: string;
+  expected_harvest_date: string | null;
+  has_partnership: boolean;
+  total_expense_paise: number;
+  total_revenue_paise: number;
+  net_paise: number;
+}
+
+export interface PlotItem {
+  id: string;
+  farm_id: string;
+  name: string;
+  survey_no: string;
+  area: number;
+  area_unit: 'guntha' | 'acre' | 'hectare';
+  village: string;
+  soil_type: string;
+  ownership: 'owned' | 'leased' | 'sharecrop';
+  lease_rent_paise: number;
+  notes: string;
+  is_active: boolean;
+  active_cycle: PlotActiveCycle | null;
+}
+
+export interface PlotCycleRow {
+  id: string;
+  plot_id: string;
+  crop_name: string;
+  variety: string;
+  mode: 'batch' | 'orchard';
+  season_label: string;
+  status: 'planned' | 'active' | 'harvested' | 'settled';
+  planting_date: string;
+  expected_harvest_date: string | null;
+  has_partnership: boolean;
+  total_expense_paise: number;
+  total_revenue_paise: number;
+  net_paise: number;
+}
+
+export interface PlotDetail extends Omit<PlotItem, 'active_cycle'> {
+  cycles: PlotCycleRow[];
+}
+
+export interface CropMasterItem {
+  id: string;
+  name: string;
+  local_name: string;
+  default_mode: 'batch' | 'orchard';
+  sale_unit: 'kg' | 'quintal' | 'dozen' | 'tonne';
+  is_perennial: boolean;
+  typical_days: number;
+}
+
+export interface CycleListItem {
+  id: string;
+  plot_id: string;
+  plot_name: string | null;
+  plot_area_unit: string | null;
+  crop_id: string | null;
+  crop_name: string;
+  variety: string;
+  mode: 'batch' | 'orchard';
+  season_label: string;
+  planting_date: string;
+  expected_harvest_date: string | null;
+  end_date: string | null;
+  area: number;
+  status: 'planned' | 'active' | 'harvested' | 'settled';
+  has_partnership: boolean;
+  total_expense_paise: number;
+  total_revenue_paise: number;
+  net_paise: number;
+}
+
+export interface CycleSummary {
+  total_expense_paise: number;
+  total_revenue_paise: number;
+  net_paise: number;
+  partner_count: number;
+  worker_days: number;
+  last_activity_date: string | null;
+}
+
+export interface CostBreakdownItem {
+  category_id: string;
+  category_name: string;
+  local_name: string;
+  group: string;
+  total_paise: number;
+  count: number;
+}
+
+export interface CycleActivityItem {
+  id: string;
+  type: 'expense' | 'sale' | 'attendance';
+  date: string;
+  title: string;
+  subtitle: string;
+  amount_paise: number;
+  tone: 'expense' | 'sale' | 'labour';
+}
+
+export interface CycleDetail extends CycleListItem {
+  plot_village: string | null;
+  crop_local_name: string | null;
+  crop_sale_unit: string | null;
+  notes: string;
+  summary: CycleSummary;
+  cost_breakdown: CostBreakdownItem[];
+  recent_activity: CycleActivityItem[];
+}
+
+export interface PlotFormInput {
+  name: string;
+  survey_no?: string;
+  area: number;
+  area_unit: 'guntha' | 'acre' | 'hectare';
+  village?: string;
+  soil_type?: string;
+  ownership: 'owned' | 'leased' | 'sharecrop';
+  lease_rent_paise?: number;
+  notes?: string;
+}
+
+export interface CreateCycleInput {
+  plot_id: string;
+  crop_id: string | null;
+  crop_name: string;
+  variety?: string;
+  mode: 'batch' | 'orchard';
+  season_label?: string;
+  planting_date: string;
+  expected_harvest_date?: string | null;
+  area: number;
+  has_partnership: boolean;
+  notes?: string;
+}
+
+export function usePlots(season?: string) {
+  return useQuery({
+    queryKey: ['plots', season ?? 'all'],
+    queryFn: async () => {
+      const res = await apiClient.get<ApiEnvelope<PlotItem[]>>('/plots', {
+        params: {
+          limit: 200,
+          ...(season && season !== 'all' ? { season } : {})
+        }
+      });
+      return res.data.data;
+    }
+  });
+}
+
+export function usePlotDetail(plotId: string | undefined, season?: string) {
+  return useQuery({
+    queryKey: ['plot', plotId, season ?? 'all'],
+    enabled: Boolean(plotId),
+    queryFn: async () => {
+      const res = await apiClient.get<ApiEnvelope<PlotDetail>>(`/plots/${plotId}`, {
+        params: season && season !== 'all' ? { season } : undefined
+      });
+      return res.data.data;
+    }
+  });
+}
+
+export function useCreatePlot() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (payload: PlotFormInput) => {
+      const res = await apiClient.post<ApiEnvelope<PlotItem>>('/plots', payload);
+      return res.data.data;
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['plots'] });
+    }
+  });
+}
+
+export function useUpdatePlot(plotId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (payload: Partial<PlotFormInput>) => {
+      const res = await apiClient.patch<ApiEnvelope<PlotItem>>(`/plots/${plotId}`, payload);
+      return res.data.data;
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['plots'] });
+      void queryClient.invalidateQueries({ queryKey: ['plot', plotId] });
+    }
+  });
+}
+
+export function useArchivePlot(plotId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (reason: string) => {
+      const res = await apiClient.delete<ApiEnvelope<{ id: string; is_active: boolean }>>(
+        `/plots/${plotId}`,
+        { data: { reason } }
+      );
+      return res.data.data;
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['plots'] });
+    }
+  });
+}
+
+export function useCropMaster() {
+  return useQuery({
+    queryKey: ['crops-master'],
+    staleTime: 10 * 60_000,
+    queryFn: async () => {
+      const res = await apiClient.get<ApiEnvelope<CropMasterItem[]>>('/crops/master');
+      return res.data.data;
+    }
+  });
+}
+
+export function useCycleSeasons() {
+  return useQuery({
+    queryKey: ['cycle-seasons'],
+    queryFn: async () => {
+      const res = await apiClient.get<ApiEnvelope<string[]>>('/cycles/seasons');
+      return res.data.data;
+    }
+  });
+}
+
+export function useCycles(season?: string, plotId?: string) {
+  return useQuery({
+    queryKey: ['cycles', season ?? 'all', plotId ?? ''],
+    queryFn: async () => {
+      const res = await apiClient.get<ApiEnvelope<CycleListItem[]>>('/cycles', {
+        params: {
+          limit: 200,
+          ...(season && season !== 'all' ? { season } : {}),
+          ...(plotId ? { plot_id: plotId } : {})
+        }
+      });
+      return res.data.data;
+    }
+  });
+}
+
+export function useCycleDetail(cycleId: string | undefined) {
+  return useQuery({
+    queryKey: ['cycle', cycleId],
+    enabled: Boolean(cycleId),
+    queryFn: async () => {
+      const res = await apiClient.get<ApiEnvelope<CycleDetail>>(`/cycles/${cycleId}`);
+      return res.data.data;
+    }
+  });
+}
+
+export function useCreateCycle() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (payload: CreateCycleInput) => {
+      const res = await apiClient.post<ApiEnvelope<CycleListItem>>('/cycles', payload);
+      return res.data.data;
+    },
+    onSuccess: (created) => {
+      void queryClient.invalidateQueries({ queryKey: ['plots'] });
+      void queryClient.invalidateQueries({ queryKey: ['cycles'] });
+      void queryClient.invalidateQueries({ queryKey: ['plot', created.plot_id] });
+    }
+  });
+}
+
+export function useCloseCycle(cycleId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async () => {
+      const res = await apiClient.post<ApiEnvelope<CycleListItem>>(`/cycles/${cycleId}/close`, {});
+      return res.data.data;
+    },
+    onSuccess: (closed) => {
+      void queryClient.invalidateQueries({ queryKey: ['cycle', cycleId] });
+      void queryClient.invalidateQueries({ queryKey: ['cycles'] });
+      void queryClient.invalidateQueries({ queryKey: ['plots'] });
+      void queryClient.invalidateQueries({ queryKey: ['plot', closed.plot_id] });
+    }
+  });
+}

@@ -1,0 +1,285 @@
+import React, { useEffect, useState } from 'react';
+import { CheckCircle2, MapPin, Plus, Save, Star, Trash2 } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
+import { apiClient } from '../api/client';
+import {
+  useCreatePlace,
+  useDeletePlace,
+  usePlaceSearch,
+  usePlaces,
+  useSetDefaultPlace
+} from '../api/weather';
+import { PageHeader } from '../components/layout/PageHeader';
+import {
+  Badge,
+  Button,
+  Card,
+  Checkbox,
+  ConfirmDialog,
+  Input,
+  Modal,
+  SectionCard,
+  notify
+} from '../components/ui';
+import { useAuthStore } from '../stores/authStore';
+
+export default function Settings() {
+  const { t } = useTranslation();
+  const farm = useAuthStore((s) => s.farm);
+  const refreshAuthContext = useAuthStore((s) => s.refreshAuthContext);
+
+  const [farmName, setFarmName] = useState(farm?.name ?? '');
+  const [village, setVillage] = useState(String(farm?.village ?? ''));
+  const [district, setDistrict] = useState(String(farm?.district ?? ''));
+  const [workerSelfMark, setWorkerSelfMark] = useState(
+    Boolean((farm?.settings as { worker_self_mark?: boolean } | undefined)?.worker_self_mark)
+  );
+  const [savingFarm, setSavingFarm] = useState(false);
+
+  const { data: places } = usePlaces();
+  const createPlace = useCreatePlace();
+  const setDefaultPlace = useSetDefaultPlace();
+  const deletePlace = useDeletePlace();
+
+  const [addOpen, setAddOpen] = useState(false);
+  const [searchQ, setSearchQ] = useState('');
+  const [manualLabel, setManualLabel] = useState('');
+  const [manualLat, setManualLat] = useState('');
+  const [manualLng, setManualLng] = useState('');
+  const [deleteTarget, setDeleteTarget] = useState<{ id: string; label: string } | null>(null);
+  const { data: searchResults } = usePlaceSearch(searchQ);
+
+  useEffect(() => {
+    if (farm) {
+      setFarmName(farm.name ?? '');
+      setVillage(String(farm.village ?? ''));
+      setDistrict(String(farm.district ?? ''));
+      setWorkerSelfMark(
+        Boolean((farm.settings as { worker_self_mark?: boolean } | undefined)?.worker_self_mark)
+      );
+    }
+  }, [farm]);
+
+  const handleSaveFarm = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingFarm(true);
+    try {
+      await apiClient.patch('/farms/current', {
+        name: farmName.trim(),
+        village: village.trim(),
+        district: district.trim(),
+        settings: {
+          worker_self_mark: workerSelfMark
+        }
+      });
+      await refreshAuthContext();
+      notify.success(t('settingsPage.savedMsg'));
+    } catch (err) {
+      notify.error(err instanceof Error ? err.message : t('plots.loadError'));
+    } finally {
+      setSavingFarm(false);
+    }
+  };
+
+  const handleAddPlace = async (payload: { label: string; lat: number; lng: number }) => {
+    try {
+      await createPlace.mutateAsync(payload);
+      setAddOpen(false);
+      setManualLabel('');
+      setManualLat('');
+      setManualLng('');
+      notify.success(t('weatherPage.placeAddedMsg', { name: payload.label }));
+    } catch (err) {
+      notify.error(err instanceof Error ? err.message : t('plots.loadError'));
+    }
+  };
+
+  return (
+    <div className="space-y-6 max-w-3xl">
+      <PageHeader title={t('settingsPage.title')} subtitle={t('settingsPage.subtitle')} />
+
+      <SectionCard title={t('settingsPage.farmSectionTitle')}>
+        <form onSubmit={(e) => void handleSaveFarm(e)} className="space-y-4">
+          <Input
+            label={t('adminApp.cols.farmName')}
+            value={farmName}
+            onChange={(e) => setFarmName(e.target.value)}
+          />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <Input
+              label={t('workersPage.village')}
+              value={village}
+              onChange={(e) => setVillage(e.target.value)}
+            />
+            <Input
+              label={t('adminApp.cols.district')}
+              value={district}
+              onChange={(e) => setDistrict(e.target.value)}
+            />
+          </div>
+
+          <Checkbox
+            label={t('settingsPage.workerSelfMarkLabel')}
+            description={t('settingsPage.workerSelfMarkHint')}
+            checked={workerSelfMark}
+            onChange={setWorkerSelfMark}
+          />
+
+          <Button
+            type="submit"
+            variant="primary"
+            loading={savingFarm}
+            leftIcon={<Save className="w-4 h-4" aria-hidden="true" />}
+          >
+            {t('settingsPage.saveBtn')}
+          </Button>
+        </form>
+      </SectionCard>
+
+      <SectionCard
+        title={t('settingsPage.placesTitle')}
+        action={
+          <Button
+            variant="secondary"
+            size="sm"
+            leftIcon={<Plus className="w-4 h-4" aria-hidden="true" />}
+            onClick={() => setAddOpen(true)}
+          >
+            {t('weatherPage.addPlaceBtn')}
+          </Button>
+        }
+      >
+        <div className="space-y-3">
+          {(places ?? []).map((p) => (
+            <Card key={p.id} className="p-4 flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <MapPin className="w-4 h-4 text-brand-700 shrink-0" aria-hidden="true" />
+                  <span className="font-semibold text-ink-900">{p.label}</span>
+                  {p.is_default ? (
+                    <Badge tone="success">
+                      <CheckCircle2 className="w-3 h-3 mr-1 inline" aria-hidden="true" />
+                      {t('weatherPage.defaultBadge')}
+                    </Badge>
+                  ) : null}
+                </div>
+                <div className="text-caption text-ink-500 tabular-nums mt-0.5">
+                  {p.lat.toFixed(4)}, {p.lng.toFixed(4)}
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2 shrink-0">
+                {!p.is_default ? (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    leftIcon={<Star className="w-3.5 h-3.5" aria-hidden="true" />}
+                    onClick={() => void setDefaultPlace.mutateAsync(p.id)}
+                  >
+                    {t('weatherPage.setDefaultBtn')}
+                  </Button>
+                ) : null}
+                {(places?.length ?? 0) > 1 ? (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    aria-label={t('ui.delete')}
+                    onClick={() => setDeleteTarget({ id: p.id, label: p.label })}
+                    leftIcon={<Trash2 className="w-4 h-4 text-red-600" aria-hidden="true" />}
+                  />
+                ) : null}
+              </div>
+            </Card>
+          ))}
+        </div>
+      </SectionCard>
+
+      <Modal
+        open={addOpen}
+        onClose={() => setAddOpen(false)}
+        title={t('weatherPage.addPlaceBtn')}
+        size="md"
+      >
+        <div className="space-y-4">
+          <Input
+            label={t('weatherPage.searchPlaceLabel')}
+            value={searchQ}
+            onChange={(e) => setSearchQ(e.target.value)}
+            placeholder="Pune, Nashik, Baramati..."
+          />
+          <div className="max-h-44 overflow-y-auto border border-sand-200 rounded divide-y divide-sand-200">
+            {(searchResults ?? []).map((item, idx) => (
+              <button
+                key={`${item.name}-${idx}`}
+                type="button"
+                onClick={() =>
+                  void handleAddPlace({ label: item.name, lat: item.lat, lng: item.lng })
+                }
+                className="w-full text-left px-3 py-2 hover:bg-sand-50 flex items-center justify-between text-sm"
+              >
+                <span>
+                  {item.name}
+                  {item.state ? `, ${item.state}` : ''}
+                </span>
+                <span className="text-xs text-ink-500 tabular-nums">
+                  {item.lat.toFixed(2)}, {item.lng.toFixed(2)}
+                </span>
+              </button>
+            ))}
+          </div>
+
+          <div className="border-t border-sand-200 pt-3 space-y-3">
+            <Input
+              label={t('weatherPage.placeNameLabel')}
+              value={manualLabel}
+              onChange={(e) => setManualLabel(e.target.value)}
+            />
+            <div className="grid grid-cols-2 gap-3">
+              <Input
+                label="Latitude"
+                type="number"
+                step="any"
+                value={manualLat}
+                onChange={(e) => setManualLat(e.target.value)}
+              />
+              <Input
+                label="Longitude"
+                type="number"
+                step="any"
+                value={manualLng}
+                onChange={(e) => setManualLng(e.target.value)}
+              />
+            </div>
+            <Button
+              variant="primary"
+              className="w-full"
+              onClick={() => {
+                const lat = Number(manualLat);
+                const lng = Number(manualLng);
+                if (!manualLabel.trim() || !Number.isFinite(lat) || !Number.isFinite(lng)) return;
+                void handleAddPlace({ label: manualLabel.trim(), lat, lng });
+              }}
+            >
+              {t('weatherPage.saveManualPlaceBtn')}
+            </Button>
+          </div>
+        </div>
+      </Modal>
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={() => {
+          if (!deleteTarget) return;
+          void deletePlace.mutateAsync(deleteTarget.id).then(() => {
+            notify.success(t('settingsPage.placeDeletedMsg'));
+            setDeleteTarget(null);
+          });
+        }}
+        title={t('settingsPage.deletePlaceTitle')}
+        consequence={t('settingsPage.deletePlaceBody', { name: deleteTarget?.label ?? '' })}
+        destructive
+      />
+    </div>
+  );
+}

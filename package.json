@@ -1,0 +1,25 @@
+{
+  "name": "farm-management-platform",
+  "private": true,
+  "workspaces": [
+    "server",
+    "client"
+  ],
+  "scripts": {
+    "dev": "concurrently -n api,web -c green,cyan \"npm --prefix server run dev\" \"npm --prefix client run dev\"",
+    "server": "npm --prefix server run dev",
+    "client": "npm --prefix client run dev",
+    "setup": "npm install && npm --prefix server install && npm --prefix client install",
+    "seed": "npm --prefix server run seed",
+    "seed:demo": "npm --prefix server run seed:demo",
+    "smoke": "npx --prefix server tsx scripts/smoke.ts",
+    "check:i18n": "npx --prefix server tsx scripts/check-i18n.ts",
+    "typecheck": "npm --prefix server run typecheck && npm --prefix client run typecheck",
+    "lint": "npm --prefix server run lint && npm --prefix client run lint && npm run check:i18n",
+    "test": "npm --prefix server run test",
+    "test:watch": "npm --prefix server run test:watch"
+  },
+  "devDependencies": {
+    "concurrently": "^8.2.2"
+  }
+}

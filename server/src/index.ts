@@ -1,0 +1,164 @@
+import http from 'http';
+import express from 'express';
+import cors from 'cors';
+import helmet from 'helmet';
+import compression from 'compression';
+import mongoose from 'mongoose';
+
+import { env } from './config/env.js';
+import { logger } from './config/logger.js';
+import { auditLogger } from './middleware/audit.js';
+import { errorHandler } from './middleware/errorHandler.js';
+import { globalLimiter } from './middleware/rateLimit.js';
+import { fail } from './utils/respond.js';
+
+import healthRoutes from './routes/health.js';
+import authRoutes from './routes/auth.js';
+import plotRoutes from './routes/plots.js';
+import cycleRoutes from './routes/cycles.js';
+import partnershipRoutes from './routes/partnerships.js';
+import farmRoutes from './routes/farms.js';
+import cropRoutes from './routes/crops.js';
+import workerRoutes from './routes/workers.js';
+import attendanceRoutes from './routes/attendance.js';
+import expenseRoutes from './routes/expenses.js';
+import paymentRoutes from './routes/payments.js';
+import dashboardRoutes from './routes/dashboard.js';
+import revenueRoutes from './routes/revenue.js';
+import receivablesRoutes from './routes/receivables.js';
+import reportsRoutes from './routes/reports.js';
+import marketRoutes from './routes/market.js';
+import requestRoutes from './routes/requests.js';
+import adminRoutes from './routes/admin.js';
+import weatherRoutes from './routes/weather.js';
+import placesRoutes from './routes/places.js';
+import notificationRoutes from './routes/notifications.js';
+import syncRoutes from './routes/sync.js';
+import { startExpireRequestsJob, stopExpireRequestsJob } from './jobs/expireRequests.job.js';
+import {
+  startOverdueReceivablesJob,
+  stopOverdueReceivablesJob
+} from './jobs/overdueReceivables.job.js';
+import { startSyncMandiJob, stopSyncMandiJob } from './jobs/syncMandi.job.js';
+
+export function createApp() {
+  const app = express();
+
+  // App runs behind a reverse proxy (cloudflared, Render, Vercel); without hop count trust every request appears from the proxy IP.
+  app.set('trust proxy', env.trustProxy);
+
+  app.use(helmet());
+  app.use(
+    cors({
+      origin: (origin, callback) => {
+        if (!origin || env.allowedOrigins.includes(origin)) {
+          callback(null, true);
+          return;
+        }
+        callback(null, false);
+      },
+      credentials: true
+    })
+  );
+  app.use(compression());
+  app.use(express.json({ limit: '2mb' }));
+  app.use(globalLimiter);
+  app.use(auditLogger);
+
+  const v1 = express.Router();
+  v1.use('/health', healthRoutes);
+  v1.use('/auth', authRoutes);
+  v1.use('/plots', plotRoutes);
+  v1.use('/cycles', cycleRoutes);
+  v1.use('/partnerships', partnershipRoutes);
+  v1.use('/farms', farmRoutes);
+  v1.use('/crops', cropRoutes);
+  v1.use('/workers', workerRoutes);
+  v1.use('/attendance', attendanceRoutes);
+  v1.use('/expenses', expenseRoutes);
+  v1.use('/payments', paymentRoutes);
+  v1.use('/worker-payments', paymentRoutes);
+  v1.use('/dashboard', dashboardRoutes);
+  v1.use('/revenue', revenueRoutes);
+  v1.use('/sales', revenueRoutes);
+  v1.use('/receivables', receivablesRoutes);
+  v1.use('/reports', reportsRoutes);
+  v1.use('/market', marketRoutes);
+  v1.use('/requests', requestRoutes);
+  v1.use('/admin', adminRoutes);
+  v1.use('/weather', weatherRoutes);
+  v1.use('/places', placesRoutes);
+  v1.use('/notifications', notificationRoutes);
+  v1.use('/sync', syncRoutes);
+
+  app.use('/api/v1', v1);
+
+  app.use((_req, res) => {
+    fail(res, 404, 'NOT_FOUND', 'Route not found');
+  });
+
+  app.use(errorHandler);
+
+  return app;
+}
+
+export const app = createApp();
+
+let server: http.Server | null = null;
+
+async function start(): Promise<void> {
+  try {
+    await mongoose.connect(env.MONGODB_URI);
+    logger.info('Connected to MongoDB Atlas');
+  } catch (err) {
+    logger.error({ err }, 'MongoDB connection error');
+  }
+
+  server = app.listen(env.PORT, () => {
+    logger.info({ port: env.PORT, env: env.NODE_ENV }, 'KrishiOS API listening');
+  });
+  startExpireRequestsJob();
+  startSyncMandiJob();
+  startOverdueReceivablesJob();
+}
+
+async function shutdown(signal: string): Promise<void> {
+  logger.info({ signal }, 'Shutdown signal received');
+  stopExpireRequestsJob();
+  stopSyncMandiJob();
+  stopOverdueReceivablesJob();
+
+  if (server) {
+    await new Promise<void>((resolve, reject) => {
+      server?.close((err) => {
+        if (err) reject(err);
+        else resolve();
+      });
+    }).catch((err) => {
+      logger.error({ err }, 'Error closing HTTP server');
+    });
+  }
+
+  if (mongoose.connection.readyState !== 0) {
+    await mongoose.connection.close().catch((err) => {
+      logger.error({ err }, 'Error closing MongoDB connection');
+    });
+  }
+
+  logger.info('Graceful shutdown complete');
+  process.exit(0);
+}
+
+process.on('SIGTERM', () => {
+  void shutdown('SIGTERM');
+});
+
+process.on('SIGINT', () => {
+  void shutdown('SIGINT');
+});
+
+if (env.NODE_ENV !== 'test') {
+  void start();
+}
+
+export default app;

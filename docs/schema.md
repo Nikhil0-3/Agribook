@@ -1,0 +1,572 @@
+# KrishiOS v2 Database Schema
+
+Generated from Mongoose models in `server/src/db/models/`. Every collection uses `created_at` and `updated_at` timestamps. All money fields store integer paise (`*_paise`).
+
+## 1. `farms`
+
+**Purpose:** Farm tenant root entity and operational settings.
+
+| Field | Type | Constraints / Default |
+| --- | --- | --- |
+| `name` | String | required |
+| `slug` | String | - |
+| `owner_user_id` | ObjectId | ref: User; indexed; default: null |
+| `village` | String | default: "" |
+| `taluka` | String | default: "" |
+| `district` | String | default: "" |
+| `state` | String | default: "" |
+| `area_unit` | String | enum: [guntha, acre, hectare]; default: "guntha" |
+| `language` | String | enum: [mr, hi, en]; default: "mr" |
+| `plan` | String | default: "free" |
+| `is_active` | Boolean | default: true |
+| `settings` | Embedded | day_hours, overtime_multiplier, labour_advance_limit_paise, transport_as_deduction, worker_self_mark (default false) |
+| `_id` | ObjectId | - |
+| `created_at` | Date | - |
+| `updated_at` | Date | - |
+
+**Indexes:**
+- `{"owner_user_id":1}` ({"background":true})
+- `{"slug":1}` ({"unique":true,"partialFilterExpression":{"slug":{"$type":"string"}},"background":true})
+
+## 2. `users`
+
+**Purpose:** Platform and farm users across owner, partner, worker, manager, and superadmin roles.
+
+| Field | Type | Constraints / Default |
+| --- | --- | --- |
+| `farm_id` | ObjectId | ref: Farm; indexed; default: null |
+| `name` | String | required |
+| `phone` | String | required |
+| `role` | String | required; enum: [superadmin, owner, partner, worker, manager] |
+| `pin_hash` | String | default: "" |
+| `password_hash` | String | default: "" |
+| `refresh_token_hash` | String | default: "" |
+| `otp_hash` | String | default: "" |
+| `otp_expires_at` | Date | default: null |
+| `otp_sent_count` | Number | default: 0 |
+| `otp_window_start` | Date | default: null |
+| `language` | String | enum: [mr, hi, en]; default: "mr" |
+| `village` | String | default: "" |
+| `wage_type` | String | enum: [daily, hourly, piece]; default: "daily" |
+| `daily_rate_paise` | Number | default: 0 |
+| `hourly_rate_paise` | Number | default: 0 |
+| `piece_rate_paise` | Number | default: 0 |
+| `joining_date` | Date | default: null |
+| `is_active` | Boolean | default: true |
+| `last_login_at` | Date | default: null |
+| `created_by` | ObjectId | ref: User; default: null |
+| `_id` | ObjectId | - |
+| `created_at` | Date | - |
+| `updated_at` | Date | - |
+
+**Indexes:**
+- `{"farm_id":1}` ({"background":true})
+- `{"farm_id":1,"phone":1}` ({"unique":true,"background":true})
+
+## 3. `plots`
+
+**Purpose:** Physical land parcels belonging to a farm.
+
+| Field | Type | Constraints / Default |
+| --- | --- | --- |
+| `farm_id` | ObjectId | required; ref: Farm; indexed |
+| `name` | String | required |
+| `survey_no` | String | default: "" |
+| `area` | Number | default: 0 |
+| `area_unit` | String | enum: [guntha, acre, hectare]; default: "guntha" |
+| `village` | String | default: "" |
+| `soil_type` | String | default: "" |
+| `ownership` | String | enum: [owned, leased, sharecrop]; default: "owned" |
+| `lease_rent_paise` | Number | default: 0 |
+| `lat` | Number | default: null |
+| `lng` | Number | default: null |
+| `notes` | String | default: "" |
+| `client_uuid` | String | optional; partial unique per `(farm_id, client_uuid)` |
+| `is_active` | Boolean | default: true |
+| `_id` | ObjectId | - |
+| `created_at` | Date | - |
+| `updated_at` | Date | - |
+
+**Indexes:**
+- `{"farm_id":1}` ({"background":true})
+
+## 4. `crops`
+
+**Purpose:** Global crop master catalog shared across all farms.
+
+| Field | Type | Constraints / Default |
+| --- | --- | --- |
+| `name` | String | required; unique |
+| `local_name` | String | default: "" |
+| `default_mode` | String | enum: [batch, orchard]; default: "batch" |
+| `sale_unit` | String | enum: [kg, quintal, dozen, tonne]; default: "kg" |
+| `is_perennial` | Boolean | default: false |
+| `typical_days` | Number | default: 90 |
+| `_id` | ObjectId | - |
+| `created_at` | Date | - |
+| `updated_at` | Date | - |
+
+**Indexes:**
+- `{"name":1}` ({"unique":true,"background":true})
+
+## 5. `crop_cycles`
+
+**Purpose:** Accounting unit for a crop season or perennial orchard on a plot.
+
+| Field | Type | Constraints / Default |
+| --- | --- | --- |
+| `farm_id` | ObjectId | required; ref: Farm; indexed |
+| `plot_id` | ObjectId | required; ref: Plot |
+| `crop_id` | ObjectId | ref: Crop; default: null |
+| `crop_name` | String | required |
+| `variety` | String | default: "" |
+| `mode` | String | enum: [batch, orchard]; default: "batch" |
+| `season_label` | String | default: "" |
+| `planting_date` | Date | required |
+| `expected_harvest_date` | Date | default: null |
+| `end_date` | Date | default: null |
+| `area` | Number | default: 0 |
+| `status` | String | enum: [planned, active, harvested, settled]; default: "active" |
+| `has_partnership` | Boolean | default: false |
+| `notes` | String | default: "" |
+| `client_uuid` | String | optional; partial unique per `(farm_id, client_uuid)` |
+| `_id` | ObjectId | - |
+| `created_at` | Date | - |
+| `updated_at` | Date | - |
+
+**Indexes:**
+- `{"farm_id":1}` ({"background":true})
+
+## 6. `partnerships`
+
+**Purpose:** Optional partner agreement attached to a crop cycle.
+
+| Field | Type | Constraints / Default |
+| --- | --- | --- |
+| `farm_id` | ObjectId | required; ref: Farm; indexed |
+| `cycle_id` | ObjectId | required; ref: CropCycle |
+| `partner_user_id` | ObjectId | required; ref: User |
+| `partner_name` | String | required |
+| `revenue_share_pct` | Number | required |
+| `start_date` | Date | required |
+| `end_date` | Date | default: null |
+| `status` | String | enum: [draft, active, closed]; default: "active" |
+| `approval_required` | Boolean | default: true |
+| `settled_at` | Date | default: null |
+| `settled_paise` | Number | default: 0 |
+| `settlement_note` | String | default: "" |
+| `_id` | ObjectId | - |
+| `created_at` | Date | - |
+| `updated_at` | Date | - |
+
+**Indexes:**
+- `{"farm_id":1}` ({"background":true})
+- `{"cycle_id":1,"partner_user_id":1}` ({"unique":true,"background":true})
+
+## 7. `split_rules`
+
+**Purpose:** Effective-dated cost sharing rules per partnership and expense category.
+
+| Field | Type | Constraints / Default |
+| --- | --- | --- |
+| `farm_id` | ObjectId | required; ref: Farm; indexed |
+| `partnership_id` | ObjectId | required; ref: Partnership |
+| `category_id` | ObjectId | required; ref: ExpenseCategory |
+| `bearer` | String | required; enum: [both, farmer, partner] |
+| `farmer_pct` | Number | required |
+| `partner_pct` | Number | required |
+| `effective_from` | Date | required |
+| `effective_to` | Date | default: null |
+| `reason` | String | default: "" |
+| `created_by` | ObjectId | ref: User; default: null |
+| `_id` | ObjectId | - |
+| `created_at` | Date | - |
+| `updated_at` | Date | - |
+
+**Indexes:**
+- `{"farm_id":1}` ({"background":true})
+- `{"partnership_id":1,"category_id":1,"effective_from":1}` ({"background":true})
+
+## 8. `expense_categories`
+
+**Purpose:** Global template and farm-level expense categories with default split rules.
+
+| Field | Type | Constraints / Default |
+| --- | --- | --- |
+| `farm_id` | ObjectId | ref: Farm; indexed; default: null |
+| `name` | String | required |
+| `local_name` | String | default: "" |
+| `group` | String | required; enum: [seeds, nutrition, protection, labour, machinery, irrigation, transport, packaging, selling, land, other] |
+| `default_bearer` | String | enum: [both, farmer, partner]; default: "both" |
+| `default_farmer_pct` | Number | default: 50 |
+| `default_partner_pct` | Number | default: 50 |
+| `is_labour` | Boolean | default: false |
+| `is_active` | Boolean | default: true |
+| `sort_order` | Number | default: 0 |
+| `_id` | ObjectId | - |
+| `created_at` | Date | - |
+| `updated_at` | Date | - |
+
+**Indexes:**
+- `{"farm_id":1}` ({"background":true})
+- `{"farm_id":1,"name":1}` ({"unique":true,"background":true})
+
+## 9. `expenses`
+
+**Purpose:** Cycle expenses recording who paid and linking to split allocations.
+
+| Field | Type | Constraints / Default |
+| --- | --- | --- |
+| `farm_id` | ObjectId | required; ref: Farm; indexed |
+| `cycle_id` | ObjectId | required; ref: CropCycle |
+| `plot_id` | ObjectId | ref: Plot; default: null |
+| `category_id` | ObjectId | required; ref: ExpenseCategory |
+| `description` | String | default: "" |
+| `amount_paise` | Number | required |
+| `quantity` | Number | default: 0 |
+| `unit` | String | default: "" |
+| `rate_paise` | Number | default: 0 |
+| `vendor_name` | String | default: "" |
+| `paid_by_user_id` | ObjectId | required; ref: User |
+| `paid_from` | String | enum: [cash, bank, upi, credit]; default: "cash" |
+| `payment_ref` | String | default: "" |
+| `bill_no` | String | default: "" |
+| `bill_photo_url` | String | default: "" |
+| `expense_date` | Date | required |
+| `is_labour` | Boolean | default: false |
+| `attendance_ids` | Array | - |
+| `source` | String | enum: [manual, attendance, import]; default: "manual" |
+| `replaces_expense_id` | ObjectId | ref: Expense; default: null |
+| `client_uuid` | String | - |
+| `created_by` | ObjectId | ref: User; default: null |
+| `status` | String | enum: [draft, posted, void]; default: "posted" |
+| `void_reason` | String | default: "" |
+| `voided_by` | ObjectId | ref: User; default: null |
+| `voided_at` | Date | default: null |
+| `_id` | ObjectId | - |
+| `created_at` | Date | - |
+| `updated_at` | Date | - |
+
+**Indexes:**
+- `{"farm_id":1}` ({"background":true})
+- `{"farm_id":1,"client_uuid":1}` ({"unique":true,"partialFilterExpression":{"client_uuid":{"$type":"string"}},"background":true})
+
+## 10. `expense_allocations`
+
+**Purpose:** Immutable farmer and partner split shares computed for an expense.
+
+| Field | Type | Constraints / Default |
+| --- | --- | --- |
+| `farm_id` | ObjectId | required; ref: Farm; indexed |
+| `expense_id` | ObjectId | required; ref: Expense; indexed |
+| `party_type` | String | required; enum: [farmer, partner] |
+| `party_user_id` | ObjectId | required; ref: User |
+| `share_pct` | Number | required |
+| `amount_paise` | Number | required |
+| `rule_snapshot` | Embedded | required |
+| `_id` | ObjectId | - |
+| `created_at` | Date | - |
+| `updated_at` | Date | - |
+
+**Indexes:**
+- `{"farm_id":1}` ({"background":true})
+- `{"expense_id":1}` ({"background":true})
+
+## 11. `partner_ledger`
+
+**Purpose:** Double-entry settlement ledger for a partnership.
+
+| Field | Type | Constraints / Default |
+| --- | --- | --- |
+| `farm_id` | ObjectId | required; ref: Farm; indexed |
+| `partnership_id` | ObjectId | required; ref: Partnership; indexed |
+| `entry_date` | Date | required |
+| `type` | String | required; enum: [expense_paid, expense_share, revenue_share, revenue_received, cash_advance, cash_received, capital_in, settlement, adjustment] |
+| `ref_type` | String | default: "" |
+| `ref_id` | ObjectId | default: null |
+| `debit_paise` | Number | default: 0 |
+| `credit_paise` | Number | default: 0 |
+| `narration` | String | default: "" |
+| `created_by` | ObjectId | ref: User; default: null |
+| `is_reversal` | Boolean | default: false |
+| `status` | String | enum: [draft, posted, void]; default: "posted" |
+| `void_reason` | String | default: "" |
+| `voided_by` | ObjectId | ref: User; default: null |
+| `voided_at` | Date | default: null |
+| `_id` | ObjectId | - |
+| `created_at` | Date | - |
+| `updated_at` | Date | - |
+
+**Indexes:**
+- `{"farm_id":1}` ({"background":true})
+- `{"partnership_id":1}` ({"background":true})
+
+## 12. `attendance`
+
+**Purpose:** Daily worker attendance and wage calculation rows per cycle.
+
+| Field | Type | Constraints / Default |
+| --- | --- | --- |
+| `farm_id` | ObjectId | required; ref: Farm; indexed |
+| `worker_id` | ObjectId | required; ref: User |
+| `cycle_id` | ObjectId | required; ref: CropCycle |
+| `plot_id` | ObjectId | ref: Plot; default: null |
+| `work_date` | Date | required |
+| `work_type` | String | default: "" |
+| `employer_type` | String | enum: [farmer, partner]; default: "farmer" |
+| `employer_user_id` | ObjectId | ref: User; default: null |
+| `day_fraction` | Number | enum: [1, 0.5, 0.25]; default: 1 |
+| `start_time` | String | default: "" |
+| `end_time` | String | default: "" |
+| `break_minutes` | Number | default: 0 |
+| `hours_worked` | Number | default: 0 |
+| `wage_type` | String | enum: [daily, hourly, piece]; default: "daily" |
+| `rate_paise` | Number | default: 0 |
+| `pieces` | Number | default: 0 |
+| `wage_paise` | Number | default: 0 |
+| `overtime_hours` | Number | default: 0 |
+| `overtime_rate_paise` | Number | default: 0 |
+| `overtime_paise` | Number | default: 0 |
+| `status` | String | enum: [draft, submitted, approved, void]; default: "draft" |
+| `void_reason` | String | default: "" |
+| `voided_by` | ObjectId | ref: User; default: null |
+| `voided_at` | Date | default: null |
+| `notes` | String | default: "" |
+| `photo_url` | String | default: "" |
+| `client_uuid` | String | - |
+| `created_by` | ObjectId | ref: User; default: null |
+| `_id` | ObjectId | - |
+| `created_at` | Date | - |
+| `updated_at` | Date | - |
+
+**Indexes:**
+- `{"farm_id":1}` ({"background":true})
+- `{"worker_id":1,"work_date":1,"cycle_id":1}` ({"unique":true,"background":true})
+- `{"farm_id":1,"client_uuid":1}` ({"unique":true,"partialFilterExpression":{"client_uuid":{"$type":"string"}},"background":true})
+
+## 13. `worker_payments`
+
+**Purpose:** Payments, advances, bonuses, and deductions recorded on a worker account.
+
+| Field | Type | Constraints / Default |
+| --- | --- | --- |
+| `farm_id` | ObjectId | required; ref: Farm; indexed |
+| `worker_id` | ObjectId | required; ref: User |
+| `type` | String | required; enum: [settlement, advance, bonus, deduction] |
+| `amount_paise` | Number | required |
+| `mode` | String | enum: [cash, upi, bank]; default: "cash" |
+| `payment_ref` | String | default: "" |
+| `payment_date` | Date | required |
+| `covers_from` | Date | default: null |
+| `covers_to` | Date | default: null |
+| `paid_by_user_id` | ObjectId | required; ref: User |
+| `notes` | String | default: "" |
+| `client_uuid` | String | - |
+| `status` | String | enum: [draft, posted, void]; default: "posted" |
+| `void_reason` | String | default: "" |
+| `voided_by` | ObjectId | ref: User; default: null |
+| `voided_at` | Date | default: null |
+| `_id` | ObjectId | - |
+| `created_at` | Date | - |
+| `updated_at` | Date | - |
+
+**Indexes:**
+- `{"farm_id":1}` ({"background":true})
+- `{"farm_id":1,"client_uuid":1}` ({"unique":true,"partialFilterExpression":{"client_uuid":{"$type":"string"}},"background":true})
+
+## 14. `sales`
+
+**Purpose:** Harvest sales with gross, deductions, and net proceeds per cycle.
+
+| Field | Type | Constraints / Default |
+| --- | --- | --- |
+| `farm_id` | ObjectId | required; ref: Farm; indexed |
+| `cycle_id` | ObjectId | required; ref: CropCycle |
+| `plot_id` | ObjectId | ref: Plot; default: null |
+| `sale_date` | Date | required |
+| `buyer_name` | String | default: "" |
+| `buyer_type` | String | enum: [trader, mandi, direct, export]; default: "trader" |
+| `lot_no` | String | default: "" |
+| `grade` | String | enum: [A, B, other]; default: "A" |
+| `quantity` | Number | required |
+| `unit` | String | default: "kg" |
+| `rate_paise` | Number | default: 0 |
+| `gross_paise` | Number | required |
+| `deductions` | Array | default: [] |
+| `deductions_total_paise` | Number | default: 0 |
+| `net_paise` | Number | required |
+| `received_by_user_id` | ObjectId | ref: User; default: null |
+| `payment_status` | String | enum: [unpaid, partial, paid]; default: "unpaid" |
+| `receipt_photo_url` | String | default: "" |
+| `vehicle_no` | String | default: "" |
+| `client_uuid` | String | - |
+| `status` | String | enum: [draft, posted, void]; default: "posted" |
+| `void_reason` | String | default: "" |
+| `voided_by` | ObjectId | ref: User; default: null |
+| `voided_at` | Date | default: null |
+| `_id` | ObjectId | - |
+| `created_at` | Date | - |
+| `updated_at` | Date | - |
+
+**Indexes:**
+- `{"farm_id":1}` ({"background":true})
+- `{"farm_id":1,"client_uuid":1}` ({"unique":true,"partialFilterExpression":{"client_uuid":{"$type":"string"}},"background":true})
+
+## 15. `receipts`
+
+**Purpose:** Cash, UPI, or bank collections received against a sale.
+
+| Field | Type | Constraints / Default |
+| --- | --- | --- |
+| `farm_id` | ObjectId | required; ref: Farm; indexed |
+| `sale_id` | ObjectId | required; ref: Sale; indexed |
+| `amount_paise` | Number | required |
+| `received_on` | Date | required |
+| `mode` | String | enum: [cash, upi, bank]; default: "cash" |
+| `reference` | String | default: "" |
+| `recorded_by` | ObjectId | required; ref: User |
+| `status` | String | enum: [draft, posted, void]; default: "posted" |
+| `void_reason` | String | default: "" |
+| `voided_by` | ObjectId | ref: User; default: null |
+| `voided_at` | Date | default: null |
+| `_id` | ObjectId | - |
+| `created_at` | Date | - |
+| `updated_at` | Date | - |
+
+**Indexes:**
+- `{"farm_id":1}` ({"background":true})
+- `{"sale_id":1}` ({"background":true})
+
+## 16. `change_requests`
+
+**Purpose:** Approval workflow queue for partner-submitted writes.
+
+| Field | Type | Constraints / Default |
+| --- | --- | --- |
+| `farm_id` | ObjectId | required; ref: Farm; indexed |
+| `entity_type` | String | required |
+| `entity_id` | ObjectId | default: null |
+| `action` | String | required; enum: [create, update, void] |
+| `payload` | Mixed | required |
+| `requested_by` | ObjectId | required; ref: User |
+| `requested_at` | Date | required |
+| `status` | String | enum: [pending, approved, rejected, withdrawn, expired]; default: "pending" |
+| `decided_by` | ObjectId | ref: User; default: null |
+| `decided_at` | Date | default: null |
+| `decision_note` | String | default: "" |
+| `applied_at` | Date | default: null |
+| `_id` | ObjectId | - |
+| `created_at` | Date | - |
+| `updated_at` | Date | - |
+
+**Indexes:**
+- `{"farm_id":1}` ({"background":true})
+
+## 17. `audit_logs`
+
+**Purpose:** Append-only audit trail of all writes and voids.
+
+| Field | Type | Constraints / Default |
+| --- | --- | --- |
+| `farm_id` | ObjectId | ref: Farm; indexed; default: null |
+| `user_id` | ObjectId | ref: User; default: null |
+| `impersonated_by` | ObjectId | ref: User; default: null |
+| `action` | String | required |
+| `entity` | String | required |
+| `entity_id` | String | default: null |
+| `before` | Mixed | default: null |
+| `after` | Mixed | default: null |
+| `source` | String | default: "" |
+| `ip` | String | default: "" |
+| `user_agent` | String | default: "" |
+| `_id` | ObjectId | - |
+| `created_at` | Date | - |
+| `updated_at` | Date | - |
+
+**Indexes:**
+- `{"farm_id":1}` ({"background":true})
+
+## 18. `notifications`
+
+**Purpose:** In-app notifications targeted to specific users.
+
+| Field | Type | Constraints / Default |
+| --- | --- | --- |
+| `user_id` | ObjectId | required; ref: User; indexed |
+| `farm_id` | ObjectId | ref: Farm; indexed; default: null |
+| `type` | String | required |
+| `title` | String | required |
+| `body` | String | default: "" |
+| `link` | String | default: "" |
+| `read_at` | Date | default: null |
+| `_id` | ObjectId | - |
+| `created_at` | Date | - |
+| `updated_at` | Date | - |
+
+**Indexes:**
+- `{"user_id":1}` ({"background":true})
+- `{"farm_id":1}` ({"background":true})
+
+## 19. `mandi_prices`
+
+**Purpose:** Cached APMC mandi market prices in paise per quintal.
+
+| Field | Type | Constraints / Default |
+| --- | --- | --- |
+| `commodity` | String | required |
+| `commodity_key` | String | required |
+| `market` | String | required |
+| `district` | String | default: "" |
+| `state` | String | default: "" |
+| `variety` | String | default: "" |
+| `grade` | String | default: "" |
+| `arrival_date` | Date | required |
+| `min_paise` | Number | default: 0 |
+| `max_paise` | Number | default: 0 |
+| `modal_paise` | Number | default: 0 |
+| `unit` | String | default: "quintal" |
+| `fetched_at` | Date | required |
+| `_id` | ObjectId | - |
+| `created_at` | Date | - |
+| `updated_at` | Date | - |
+
+**Indexes:**
+- `{"commodity_key":1,"market":1,"arrival_date":1}` ({"unique":true,"background":true})
+
+## 20. `weather_cache`
+
+**Purpose:** Cached weather payloads with 12-hour TTL expiration.
+
+| Field | Type | Constraints / Default |
+| --- | --- | --- |
+| `lat_round` | Number | required |
+| `lng_round` | Number | required |
+| `source` | String | required; enum: [nasa, openweather] |
+| `date` | String | required |
+| `payload` | Mixed | required |
+| `fetched_at` | Date | required |
+| `_id` | ObjectId | - |
+| `created_at` | Date | - |
+| `updated_at` | Date | - |
+
+**Indexes:**
+- `{"fetched_at":1}` ({"expireAfterSeconds":43200,"background":true})
+
+## 21. `user_places`
+
+**Purpose:** Saved weather coordinates per user.
+
+| Field | Type | Constraints / Default |
+| --- | --- | --- |
+| `user_id` | ObjectId | required; ref: User; indexed |
+| `label` | String | required |
+| `lat` | Number | required |
+| `lng` | Number | required |
+| `is_default` | Boolean | default: false |
+| `sort_order` | Number | default: 0 |
+| `_id` | ObjectId | - |
+| `created_at` | Date | - |
+| `updated_at` | Date | - |
+
+**Indexes:**
+- `{"user_id":1}` ({"background":true})

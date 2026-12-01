@@ -1,0 +1,368 @@
+import { Router } from 'express';
+import bcrypt from 'bcryptjs';
+import { z } from 'zod';
+import User from '../db/models/User.js';
+import { getFarmFilter, getScope, resolveWriteFarmId } from '../db/scope.js';
+import { authenticate, requireCapability } from '../middleware/auth.js';
+import { loginLimiter } from '../middleware/rateLimit.js';
+import { recordAudit } from '../services/auditService.js';
+import {
+  getAuthContext,
+  loginWithPassword,
+  loginWithPin,
+  logoutUser,
+  refreshAuthSession,
+  requestOtp,
+  setInitialPin,
+  verifyOtp
+} from '../services/auth.service.js';
+import { deactivateRecord } from '../services/voidService.js';
+import { asyncHandler } from '../utils/asyncHandler.js';
+import { AppError } from '../utils/errors.js';
+import { buildMeta, parsePagination } from '../utils/pagination.js';
+import { ok } from '../utils/respond.js';
+
+const router = Router();
+
+const otpRequestSchema = z.object({
+  phone: z.string().trim().min(4, 'Valid phone number is required'),
+  farmSlug: z.string().trim().optional()
+});
+
+const otpVerifySchema = z.object({
+  phone: z.string().trim().min(4, 'Valid phone number is required'),
+  code: z.string().trim().length(6, '6-digit code is required'),
+  farmSlug: z.string().trim().optional()
+});
+
+const loginSchema = z
+  .object({
+    phone: z.string().trim().min(4, 'Phone number is required'),
+    pin: z.string().trim().regex(/^\d{4}$/, '4-digit PIN is required').optional(),
+    password: z.string().min(1).optional(),
+    farmSlug: z.string().trim().optional()
+  })
+  .refine((data) => Boolean(data.pin || data.password), {
+    message: '4-digit PIN is required',
+    path: ['pin']
+  });
+
+const refreshSchema = z.object({
+  refresh_token: z.string().min(1, 'Refresh token is required')
+});
+
+const setPinSchema = z.object({
+  pin: z.string().trim().regex(/^\d{4}$/, 'PIN must be exactly 4 digits')
+});
+
+const createUserSchema = z.object({
+  name: z.string().trim().min(1, 'Name is required'),
+  phone: z.string().trim().min(4, 'Phone is required'),
+  pin: z.string().trim().regex(/^\d{4}$/, 'PIN must be 4 digits'),
+  role: z.enum(['superadmin', 'owner', 'partner', 'worker', 'manager']),
+  language: z.enum(['mr', 'hi', 'en']).optional().default('mr'),
+  farm_id: z.string().trim().nullable().optional()
+});
+
+const patchUserSchema = z.object({
+  name: z.string().trim().min(1).optional(),
+  phone: z.string().trim().min(4).optional(),
+  role: z.enum(['superadmin', 'owner', 'partner', 'worker', 'manager']).optional(),
+  language: z.enum(['mr', 'hi', 'en']).optional(),
+  is_active: z.boolean().optional()
+});
+
+const resetPinSchema = z.object({
+  pin: z.string().trim().regex(/^\d{4}$/, 'PIN must be 4 digits')
+});
+
+const voidBodySchema = z.object({
+  reason: z.string().trim().min(1).optional()
+});
+
+router.post(
+  '/otp/request',
+  loginLimiter,
+  asyncHandler(async (req, res) => {
+    const body = otpRequestSchema.parse(req.body);
+    const result = await requestOtp(body.phone, body.farmSlug);
+    ok(res, result);
+  })
+);
+
+router.post(
+  '/otp/verify',
+  loginLimiter,
+  asyncHandler(async (req, res) => {
+    const body = otpVerifySchema.parse(req.body);
+    const session = await verifyOtp(body.phone, body.code, body.farmSlug);
+    ok(res, session);
+  })
+);
+
+router.post(
+  '/login',
+  loginLimiter,
+  asyncHandler(async (req, res) => {
+    const body = loginSchema.parse(req.body);
+    if (body.password && !body.pin) {
+      const session = await loginWithPassword(body.phone, body.password);
+      ok(res, session);
+      return;
+    }
+    const session = await loginWithPin(body.phone, body.pin ?? '', body.farmSlug);
+    ok(res, session);
+  })
+);
+
+router.post(
+  '/refresh',
+  asyncHandler(async (req, res) => {
+    const { refresh_token } = refreshSchema.parse(req.body);
+    const session = await refreshAuthSession(refresh_token);
+    ok(res, session);
+  })
+);
+
+router.post(
+  '/logout',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    const scope = getScope(req);
+    await logoutUser(scope.userId);
+    ok(res, { logged_out: true });
+  })
+);
+
+router.post(
+  '/set-pin',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    const scope = getScope(req);
+    const { pin } = setPinSchema.parse(req.body);
+    await setInitialPin(scope.userId, pin);
+    ok(res, { pin_set: true });
+  })
+);
+
+const patchSelfProfileSchema = z.object({
+  phone: z.string().trim().min(4, 'Valid phone is required').optional(),
+  language: z.enum(['mr', 'hi', 'en']).optional()
+});
+
+router.get(
+  '/me',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    const scope = getScope(req);
+    const context = await getAuthContext(scope.userId);
+    ok(res, context);
+  })
+);
+
+router.patch(
+  '/me',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    const scope = getScope(req);
+    const body = patchSelfProfileSchema.parse(req.body);
+    const target = await User.findOne({ _id: scope.userId, is_active: true });
+    if (!target) {
+      throw new AppError(404, 'NOT_FOUND', 'User not found');
+    }
+
+    const before = { phone: target.phone, language: target.language };
+    if (body.phone !== undefined && body.phone !== target.phone) {
+      const conflict = await User.findOne({
+        farm_id: target.farm_id,
+        phone: body.phone,
+        _id: { $ne: target._id }
+      })
+        .select('_id')
+        .lean();
+      if (conflict) {
+        throw new AppError(409, 'DUPLICATE_PHONE', 'Phone number already exists on this farm', {
+          phone: 'Phone number already exists on this farm'
+        });
+      }
+      target.phone = body.phone;
+    }
+    if (body.language !== undefined) {
+      target.language = body.language;
+    }
+
+    await target.save();
+    await recordAudit({
+      farmId: scope.farmId,
+      userId: scope.userId,
+      action: 'UPDATE_OWN_PROFILE',
+      entity: 'users',
+      entityId: target._id.toString(),
+      before,
+      after: { phone: target.phone, language: target.language },
+      source: scope.role,
+      ip: req.ip,
+      userAgent: req.get('user-agent') ?? ''
+    });
+
+    const context = await getAuthContext(scope.userId);
+    ok(res, context);
+  })
+);
+
+router.post(
+  '/users',
+  authenticate,
+  requireCapability('user.manage'),
+  asyncHandler(async (req, res) => {
+    const scope = getScope(req);
+    const body = createUserSchema.parse(req.body);
+
+    if (scope.role === 'owner' && !['partner', 'worker', 'manager'].includes(body.role)) {
+      throw new AppError(403, 'FORBIDDEN', 'Owners can only create partner, worker, or manager accounts');
+    }
+
+    const targetFarmId =
+      scope.role === 'superadmin' ? (body.farm_id ?? null) : resolveWriteFarmId(req);
+    const pinHash = await bcrypt.hash(body.pin, 10);
+
+    const created = await User.create({
+      farm_id: targetFarmId,
+      name: body.name,
+      phone: body.phone,
+      role: body.role,
+      pin_hash: pinHash,
+      language: body.language,
+      created_by: scope.userId
+    });
+
+    ok(
+      res,
+      {
+        id: created._id.toString(),
+        name: created.name,
+        phone: created.phone,
+        role: created.role,
+        language: created.language,
+        farm_id: created.farm_id ? created.farm_id.toString() : null
+      },
+      undefined,
+      201
+    );
+  })
+);
+
+router.get(
+  '/users',
+  authenticate,
+  requireCapability('user.manage'),
+  asyncHandler(async (req, res) => {
+    const scope = getScope(req);
+    const { page, limit, skip } = parsePagination(req);
+    const filter: Record<string, unknown> =
+      scope.role === 'superadmin' && !scope.farmId ? {} : getFarmFilter(req);
+    if (typeof req.query.role === 'string' && req.query.role.trim()) {
+      filter.role = req.query.role.trim();
+    }
+
+    const [users, total] = await Promise.all([
+      User.find(filter)
+        .select('-pin_hash -password_hash -refresh_token_hash -otp_hash')
+        .sort({ created_at: -1 })
+        .skip(skip)
+        .limit(limit)
+        .lean(),
+      User.countDocuments(filter)
+    ]);
+
+    ok(
+      res,
+      users.map((u) => ({ ...u, id: u._id.toString() })),
+      buildMeta(page, limit, total)
+    );
+  })
+);
+
+router.patch(
+  '/users/:id',
+  authenticate,
+  requireCapability('user.manage'),
+  asyncHandler(async (req, res) => {
+    const scope = getScope(req);
+    const body = patchUserSchema.parse(req.body);
+    const target = await User.findById(req.params.id);
+
+    if (!target) {
+      throw new AppError(404, 'NOT_FOUND', 'User not found');
+    }
+
+    const targetFarm = target.farm_id ? target.farm_id.toString() : null;
+    if (scope.role !== 'superadmin' && targetFarm !== scope.farmId) {
+      throw new AppError(404, 'NOT_FOUND', 'User not found');
+    }
+    if (scope.role === 'owner' && body.role && !['partner', 'worker', 'manager'].includes(body.role)) {
+      throw new AppError(403, 'FORBIDDEN', 'Cannot promote user to this role');
+    }
+
+    if (body.name !== undefined) target.name = body.name;
+    if (body.phone !== undefined) target.phone = body.phone;
+    if (body.role !== undefined) target.role = body.role;
+    if (body.language !== undefined) target.language = body.language;
+    if (body.is_active !== undefined) target.is_active = body.is_active;
+
+    await target.save();
+    ok(res, {
+      id: target._id.toString(),
+      name: target.name,
+      phone: target.phone,
+      role: target.role,
+      language: target.language,
+      is_active: target.is_active
+    });
+  })
+);
+
+router.post(
+  '/users/:id/reset-pin',
+  authenticate,
+  requireCapability('user.manage'),
+  asyncHandler(async (req, res) => {
+    const scope = getScope(req);
+    const { pin } = resetPinSchema.parse(req.body);
+    const target = await User.findById(req.params.id);
+
+    if (!target) {
+      throw new AppError(404, 'NOT_FOUND', 'User not found');
+    }
+
+    const targetFarm = target.farm_id ? target.farm_id.toString() : null;
+    if (scope.role !== 'superadmin' && targetFarm !== scope.farmId) {
+      throw new AppError(404, 'NOT_FOUND', 'User not found');
+    }
+
+    target.pin_hash = await bcrypt.hash(pin, 10);
+    target.refresh_token_hash = '';
+    await target.save();
+
+    ok(res, { id: target._id.toString(), pin_reset: true });
+  })
+);
+
+router.delete(
+  '/users/:id',
+  authenticate,
+  requireCapability('user.manage'),
+  asyncHandler(async (req, res) => {
+    const body = voidBodySchema.parse(req.body ?? {});
+    const doc = await deactivateRecord(
+      User,
+      'user',
+      String(req.params.id ?? ''),
+      body.reason ?? 'Deactivated by owner',
+      req
+    );
+    ok(res, { id: doc._id.toString(), is_active: false });
+  })
+);
+
+export default router;

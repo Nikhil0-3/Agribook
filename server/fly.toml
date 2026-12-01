@@ -1,0 +1,16 @@
+app = "krishios-api"
+primary_region = "sin" # Singapore (good for India) - Change to 'bom' (Mumbai) if available on your tier
+
+[build]
+
+[http_service]
+  internal_port = 3000
+  force_https = true
+  auto_stop_machines = false
+  auto_start_machines = true
+  min_machines_running = 1
+  processes = ["app"]
+
+[mounts]
+  source = "krishios_data"
+  destination = "/app/db"

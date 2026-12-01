@@ -1,0 +1,299 @@
+import React, { useState } from 'react';
+import { MapPin, Phone, Plus, Users } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
+import {
+  useCreateWorker,
+  useWorkers,
+  type WorkerFormPayload,
+  type WorkerItem
+} from '../api/workersAndAttendance';
+import { PageHeader } from '../components/layout/PageHeader';
+import {
+  Badge,
+  Button,
+  Card,
+  DateField,
+  EmptyState,
+  Input,
+  MoneyInput,
+  Select,
+  Sheet,
+  notify
+} from '../components/ui';
+import { useCapability } from '../hooks/useCapability';
+import { formatINR } from '../lib/money';
+import { useSeasonFilter } from '../lib/season';
+
+function getRateSummary(worker: WorkerItem): string {
+  if (worker.wage_type === 'hourly') {
+    return `${formatINR(worker.hourly_rate_paise)} / hr`;
+  }
+  if (worker.wage_type === 'piece') {
+    return `${formatINR(worker.piece_rate_paise)} / pc`;
+  }
+  return `${formatINR(worker.daily_rate_paise)} / day`;
+}
+
+const INITIAL_FORM: WorkerFormPayload = {
+  name: '',
+  phone: '',
+  pin: '1234',
+  village: '',
+  wage_type: 'daily',
+  daily_rate_paise: 40_000,
+  hourly_rate_paise: 0,
+  piece_rate_paise: 0,
+  joining_date: new Date().toISOString().slice(0, 10)
+};
+
+export default function Workers() {
+  const { t } = useTranslation();
+  const navigate = useNavigate();
+  const { withSeason } = useSeasonFilter();
+  const canWrite = useCapability('worker.write');
+
+  const { data: workers, isLoading, isError, refetch } = useWorkers();
+  const createWorker = useCreateWorker();
+
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [form, setForm] = useState<WorkerFormPayload>(INITIAL_FORM);
+
+  const handleCreate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!form.name.trim() || !form.phone.trim()) return;
+    try {
+      const created = await createWorker.mutateAsync({
+        ...form,
+        name: form.name.trim(),
+        phone: form.phone.trim()
+      });
+      notify.success(t('workersPage.savedMsg'));
+      setSheetOpen(false);
+      navigate(withSeason(`/workers/${created.id}`));
+    } catch (err) {
+      const msg =
+        err && typeof err === 'object' && 'message' in err
+          ? String((err as { message: unknown }).message)
+          : t('plots.loadError');
+      notify.error(msg);
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        title={t('workersPage.title')}
+        subtitle={t('workersPage.subtitle')}
+        action={
+          canWrite ? (
+            <Button
+              variant="primary"
+              leftIcon={<Plus className="w-4 h-4" aria-hidden="true" />}
+              onClick={() => {
+                setForm(INITIAL_FORM);
+                setSheetOpen(true);
+              }}
+            >
+              {t('workersPage.addWorker')}
+            </Button>
+          ) : null
+        }
+      />
+
+      {isLoading ? (
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+          {[1, 2, 3].map((idx) => (
+            <Card key={idx} className="h-36 animate-pulse bg-sand-100" />
+          ))}
+        </div>
+      ) : isError ? (
+        <Card className="py-8 text-center space-y-3">
+          <p className="text-sm text-red-600">{t('plots.loadError')}</p>
+          <Button variant="secondary" onClick={() => void refetch()}>
+            {t('common.retry')}
+          </Button>
+        </Card>
+      ) : !workers || workers.length === 0 ? (
+        <EmptyState
+          icon={<Users className="w-6 h-6" aria-hidden="true" />}
+          title={t('workersPage.emptyTitle')}
+          hint={t('workersPage.emptyHint')}
+          action={
+            canWrite ? (
+              <Button
+                variant="primary"
+                leftIcon={<Plus className="w-4 h-4" aria-hidden="true" />}
+                onClick={() => {
+                  setForm(INITIAL_FORM);
+                  setSheetOpen(true);
+                }}
+              >
+                {t('workersPage.addWorker')}
+              </Button>
+            ) : undefined
+          }
+        />
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+          {workers.map((worker) => {
+            const isAdvance = worker.balance_paise < 0;
+            const isDue = worker.balance_paise > 0;
+
+            return (
+              <Card
+                key={worker.id}
+                onClick={() => navigate(withSeason(`/workers/${worker.id}`))}
+                className="flex flex-col justify-between gap-4 hover:border-brand-500 transition-colors"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0 space-y-1">
+                    <h2 className="text-base font-semibold text-ink-900 truncate">{worker.name}</h2>
+                    <div className="text-caption text-ink-500 flex flex-wrap gap-x-3 gap-y-0.5">
+                      {worker.village ? (
+                        <span className="inline-flex items-center gap-1">
+                          <MapPin className="w-3 h-3" aria-hidden="true" />
+                          {worker.village}
+                        </span>
+                      ) : null}
+                      <span className="inline-flex items-center gap-1">
+                        <Phone className="w-3 h-3" aria-hidden="true" />
+                        {worker.phone}
+                      </span>
+                    </div>
+                  </div>
+                  <Badge tone="neutral">{getRateSummary(worker)}</Badge>
+                </div>
+
+                <div className="rounded-lg bg-sand-50 border border-sand-200 p-3 flex items-center justify-between gap-3">
+                  <div className="text-caption text-ink-500">
+                    <div>{t('workersPage.lastPaid')}</div>
+                    <div className="font-medium text-ink-700">
+                      {worker.last_paid_date
+                        ? new Date(worker.last_paid_date).toLocaleDateString('en-IN')
+                        : t('workersPage.neverPaid')}
+                    </div>
+                  </div>
+
+                  <div className="text-right">
+                    <div
+                      className={`text-base font-bold tabular-nums ${
+                        isDue
+                          ? 'text-brand-700'
+                          : isAdvance
+                            ? 'text-amber-600'
+                            : 'text-ink-700'
+                      }`}
+                    >
+                      {formatINR(Math.abs(worker.balance_paise))}
+                    </div>
+                    <Badge tone={isDue ? 'success' : isAdvance ? 'warning' : 'neutral'}>
+                      {isDue
+                        ? t('workersPage.balanceDue')
+                        : isAdvance
+                          ? t('workersPage.advanceOutstanding')
+                          : t('workersPage.settled')}
+                    </Badge>
+                  </div>
+                </div>
+              </Card>
+            );
+          })}
+        </div>
+      )}
+
+      <Sheet
+        open={sheetOpen}
+        onClose={() => setSheetOpen(false)}
+        title={t('workersPage.addWorker')}
+        footer={
+          <div className="flex justify-end gap-2">
+            <Button variant="ghost" onClick={() => setSheetOpen(false)}>
+              {t('common.cancel')}
+            </Button>
+            <Button
+              variant="primary"
+              loading={createWorker.isPending}
+              onClick={(e) => void handleCreate(e)}
+            >
+              {t('common.save')}
+            </Button>
+          </div>
+        }
+      >
+        <form onSubmit={(e) => void handleCreate(e)} className="space-y-4">
+          <Input
+            label={t('workersPage.name')}
+            value={form.name}
+            onChange={(e) => setForm((prev) => ({ ...prev, name: e.target.value }))}
+            required
+          />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <Input
+              label={t('workersPage.phone')}
+              value={form.phone}
+              onChange={(e) => setForm((prev) => ({ ...prev, phone: e.target.value }))}
+              required
+            />
+            <Input
+              label={t('workersPage.village')}
+              value={form.village ?? ''}
+              onChange={(e) => setForm((prev) => ({ ...prev, village: e.target.value }))}
+            />
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <Select
+              label={t('workersPage.wageType')}
+              value={form.wage_type}
+              onChange={(e) =>
+                setForm((prev) => ({
+                  ...prev,
+                  wage_type: e.target.value as 'daily' | 'hourly' | 'piece'
+                }))
+              }
+              options={[
+                { value: 'daily', label: t('workersPage.wageDaily') },
+                { value: 'hourly', label: t('workersPage.wageHourly') },
+                { value: 'piece', label: t('workersPage.wagePiece') }
+              ]}
+            />
+            <DateField
+              label={t('workersPage.joiningDate')}
+              value={form.joining_date ?? ''}
+              onChange={(val) => setForm((prev) => ({ ...prev, joining_date: val || null }))}
+            />
+          </div>
+
+          {form.wage_type === 'daily' ? (
+            <MoneyInput
+              label={t('workersPage.dailyRate')}
+              valuePaise={form.daily_rate_paise}
+              onChangePaise={(p) => setForm((prev) => ({ ...prev, daily_rate_paise: p ?? 0 }))}
+            />
+          ) : form.wage_type === 'hourly' ? (
+            <MoneyInput
+              label={t('workersPage.hourlyRate')}
+              valuePaise={form.hourly_rate_paise}
+              onChangePaise={(p) => setForm((prev) => ({ ...prev, hourly_rate_paise: p ?? 0 }))}
+            />
+          ) : (
+            <MoneyInput
+              label={t('workersPage.pieceRate')}
+              valuePaise={form.piece_rate_paise}
+              onChangePaise={(p) => setForm((prev) => ({ ...prev, piece_rate_paise: p ?? 0 }))}
+            />
+          )}
+
+          <Input
+            label={t('workersPage.pin')}
+            maxLength={4}
+            inputMode="numeric"
+            value={form.pin ?? '1234'}
+            onChange={(e) => setForm((prev) => ({ ...prev, pin: e.target.value }))}
+          />
+        </form>
+      </Sheet>
+    </div>
+  );
+}

@@ -1,0 +1,76 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --color-canvas: #FAF8F3;
+  --color-surface: #FFFFFF;
+  --color-elevated: #F4EFE6;
+  --color-ink: #10201A;
+  --color-muted: #55655C;
+  --color-brand: #1F5B3A;
+  --color-brand-hover: #14492E;
+  --color-brand-500: #2E7D51;
+  --color-brand-100: #DCEBE1;
+  --color-amber: #B45309;
+  --color-blue: #1D4ED8;
+  --color-danger: #B42318;
+  --color-border: #E8E0D2;
+}
+
+html {
+  font-size: 16px;
+}
+
+body {
+  font-family: 'Inter', 'Noto Sans Devanagari', system-ui, sans-serif;
+  background-color: var(--color-canvas);
+  color: var(--color-ink);
+  font-size: 16px;
+  line-height: 1.5;
+  overflow-x: hidden;
+}
+
+@media (min-width: 768px) {
+  body {
+    font-size: 14px;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+@page {
+  size: A4;
+  margin: 12mm;
+}
+
+@media print {
+  body {
+    background: #ffffff;
+    color: #000000;
+    font-size: 11px;
+    line-height: 1.35;
+  }
+
+  aside,
+  nav,
+  header {
+    display: none !important;
+  }
+
+  main {
+    margin: 0 !important;
+    padding: 0 !important;
+    width: 100% !important;
+    max-width: 100% !important;
+  }
+
+  .rounded-card,
+  table,
+  tr {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+}

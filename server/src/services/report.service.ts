@@ -1,0 +1,1710 @@
+import type { Request } from 'express';
+import mongoose from 'mongoose';
+import Attendance from '../db/models/Attendance.js';
+import CropCycle from '../db/models/CropCycle.js';
+import Expense from '../db/models/Expense.js';
+import Farm from '../db/models/Farm.js';
+import Partnership from '../db/models/Partnership.js';
+import Sale from '../db/models/Sale.js';
+import User from '../db/models/User.js';
+import { assertPartnerCycleAccess, getAggregateFarmMatch, getScope } from '../db/scope.js';
+import { AppError } from '../utils/errors.js';
+import { parseDateInput } from '../utils/pagination.js';
+import { formatBalanceSentence, formatRupeesFromPaise } from './ledger.service.js';
+
+export function convertQuantityToKg(quantity: number, unit: string): number {
+  if (!Number.isFinite(quantity) || quantity <= 0) return 0;
+  const u = unit.trim().toLowerCase();
+  if (u === 'kg' || u === 'kgs' || u === 'kilogram' || u === 'kilograms') return quantity;
+  if (u === 'quintal' || u === 'qtl' || u === 'quintals') return quantity * 100;
+  if (u === 'tonne' || u === 'ton' || u === 'tonnes' || u === 'tons' || u === 'mt') {
+    return quantity * 1000;
+  }
+  return 0;
+}
+
+export function formatMarathiBalanceSentence(partnerName: string, balancePaise: number): string {
+  const safe = Number.isFinite(balancePaise) ? Math.round(balancePaise) : 0;
+  const formatted = formatRupeesFromPaise(safe).replace(/^Rs\s+/, 'रु. ');
+  if (safe > 0) {
+    return `शेतकरी ${partnerName} यांना ${formatted} देणे`;
+  }
+  if (safe < 0) {
+    return `${partnerName} यांनी शेतकऱ्याला ${formatted} देणे`;
+  }
+  return `${partnerName} यांच्यासोबत हिशोब पूर्ण (रु. 0)`;
+}
+
+export interface CyclePnlCategoryRow {
+  category_id: string;
+  category_name: string;
+  local_name: string;
+  group: string;
+  total_paise: number;
+  share_pct: number;
+  count: number;
+}
+
+export interface CyclePnlGroupRow {
+  group: string;
+  total_paise: number;
+  share_pct: number;
+  count: number;
+}
+
+export interface CyclePnlPartnerSplit {
+  partnership_id: string;
+  partner_user_id: string;
+  partner_name: string;
+  revenue_share_pct: number;
+  farmer_revenue_share_pct: number;
+  partner_revenue_paise: number;
+  farmer_revenue_paise: number;
+  partner_expense_paise: number;
+  farmer_expense_paise: number;
+  partner_net_paise: number;
+  farmer_net_paise: number;
+}
+
+export interface CyclePnlReport {
+  cycle: {
+    id: string;
+    crop_name: string;
+    crop_local_name: string | null;
+    variety: string;
+    season_label: string;
+    mode: string;
+    status: string;
+    area: number;
+    area_unit: string;
+    plot_name: string | null;
+    planting_date: Date;
+    expected_harvest_date: Date | null;
+    end_date: Date | null;
+    has_partnership: boolean;
+  };
+  farm: {
+    id: string;
+    name: string;
+    village: string;
+    district: string;
+  } | null;
+  gross_revenue_paise: number;
+  deductions_total_paise: number;
+  net_revenue_paise: number;
+  total_cost_paise: number;
+  gross_profit_paise: number;
+  total_harvest_kg: number;
+  cost_per_kg_paise: number | null;
+  break_even_rate_paise: number | null;
+  sales_count: number;
+  expenses_count: number;
+  has_expenses: boolean;
+  has_sales: boolean;
+  expenses_by_group: CyclePnlGroupRow[];
+  expenses_by_category: CyclePnlCategoryRow[];
+  partner_split: CyclePnlPartnerSplit | null;
+}
+
+export function computeCyclePnlMetrics(params: {
+  grossRevenuePaise: number;
+  deductionsTotalPaise: number;
+  netRevenuePaise: number;
+  totalCostPaise: number;
+  totalHarvestKg: number;
+  expensesCount: number;
+  salesCount: number;
+  rawGroups: Array<{ group: string; total_paise: number; count: number }>;
+  rawCategories: Array<{
+    category_id: string;
+    category_name: string;
+    local_name: string;
+    group: string;
+    total_paise: number;
+    count: number;
+  }>;
+  partnership: {
+    id: string;
+    partner_user_id: string;
+    partner_name: string;
+    revenue_share_pct: number;
+    farmer_expense_paise: number;
+    partner_expense_paise: number;
+  } | null;
+}) {
+  const grossProfitPaise = params.netRevenuePaise - params.totalCostPaise;
+  const roundedKg = Math.round(params.totalHarvestKg * 100) / 100;
+  const costPerKgPaise =
+    roundedKg > 0 ? Math.round(params.totalCostPaise / roundedKg) : null;
+  const breakEvenRatePaise = costPerKgPaise;
+
+  const expensesByGroup: CyclePnlGroupRow[] = [...params.rawGroups]
+    .sort((a, b) => b.total_paise - a.total_paise)
+    .map((g) => ({
+      ...g,
+      share_pct:
+        params.totalCostPaise > 0
+          ? Math.round((g.total_paise / params.totalCostPaise) * 1000) / 10
+          : 0
+    }));
+
+  const expensesByCategory: CyclePnlCategoryRow[] = [...params.rawCategories]
+    .sort((a, b) => b.total_paise - a.total_paise)
+    .map((c) => ({
+      ...c,
+      share_pct:
+        params.totalCostPaise > 0
+          ? Math.round((c.total_paise / params.totalCostPaise) * 1000) / 10
+          : 0
+    }));
+
+  let partnerSplit: CyclePnlPartnerSplit | null = null;
+  if (params.partnership) {
+    const revPct = params.partnership.revenue_share_pct;
+    const partnerRevenue = Math.round((params.netRevenuePaise * revPct) / 100);
+    const farmerRevenue = params.netRevenuePaise - partnerRevenue;
+    const allocatedTotal =
+      params.partnership.farmer_expense_paise + params.partnership.partner_expense_paise;
+    const farmerExpense =
+      allocatedTotal === params.totalCostPaise
+        ? params.partnership.farmer_expense_paise
+        : params.totalCostPaise - params.partnership.partner_expense_paise;
+
+    partnerSplit = {
+      partnership_id: params.partnership.id,
+      partner_user_id: params.partnership.partner_user_id,
+      partner_name: params.partnership.partner_name,
+      revenue_share_pct: revPct,
+      farmer_revenue_share_pct: Math.max(0, 100 - revPct),
+      partner_revenue_paise: partnerRevenue,
+      farmer_revenue_paise: farmerRevenue,
+      partner_expense_paise: params.partnership.partner_expense_paise,
+      farmer_expense_paise: farmerExpense,
+      partner_net_paise: partnerRevenue - params.partnership.partner_expense_paise,
+      farmer_net_paise: farmerRevenue - farmerExpense
+    };
+  }
+
+  return {
+    gross_revenue_paise: params.grossRevenuePaise,
+    deductions_total_paise: params.deductionsTotalPaise,
+    net_revenue_paise: params.netRevenuePaise,
+    total_cost_paise: params.totalCostPaise,
+    gross_profit_paise: grossProfitPaise,
+    total_harvest_kg: roundedKg,
+    cost_per_kg_paise: costPerKgPaise,
+    break_even_rate_paise: breakEvenRatePaise,
+    sales_count: params.salesCount,
+    expenses_count: params.expensesCount,
+    has_expenses: params.expensesCount > 0,
+    has_sales: params.salesCount > 0,
+    expenses_by_group: expensesByGroup,
+    expenses_by_category: expensesByCategory,
+    partner_split: partnerSplit
+  };
+}
+
+interface CyclePnlAggDoc {
+  _id: mongoose.Types.ObjectId;
+  crop_name: string;
+  variety: string;
+  season_label: string;
+  mode: string;
+  status: string;
+  area: number;
+  planting_date: Date;
+  expected_harvest_date: Date | null;
+  end_date: Date | null;
+  has_partnership: boolean;
+  farm: Array<{ _id: mongoose.Types.ObjectId; name: string; village: string; district: string }>;
+  plot: Array<{ name: string; area_unit: string }>;
+  crop: Array<{ local_name: string }>;
+  sales: Array<{
+    quantity: number;
+    unit: string;
+    gross_paise: number;
+    deductions_total_paise: number;
+    net_paise: number;
+  }>;
+  expenses: Array<{
+    _id: mongoose.Types.ObjectId;
+    category_id: mongoose.Types.ObjectId;
+    amount_paise: number;
+    cat: Array<{ _id: mongoose.Types.ObjectId; name: string; local_name: string; group: string }>;
+    allocations: Array<{ party_type: 'farmer' | 'partner'; amount_paise: number }>;
+  }>;
+  partnerships: Array<{
+    _id: mongoose.Types.ObjectId;
+    partner_user_id: mongoose.Types.ObjectId;
+    partner_name: string;
+    revenue_share_pct: number;
+    status: string;
+  }>;
+}
+
+export async function cyclePnl(req: Request, cycleId: string): Promise<CyclePnlReport> {
+  if (!mongoose.Types.ObjectId.isValid(cycleId)) {
+    throw new AppError(404, 'NOT_FOUND', 'Crop cycle not found');
+  }
+  assertPartnerCycleAccess(req, cycleId);
+  const farmMatch = getAggregateFarmMatch(req);
+
+  const rows = await CropCycle.aggregate<CyclePnlAggDoc>([
+    {
+      $match: {
+        ...farmMatch,
+        _id: new mongoose.Types.ObjectId(cycleId)
+      }
+    },
+    { $lookup: { from: 'farms', localField: 'farm_id', foreignField: '_id', as: 'farm' } },
+    { $lookup: { from: 'plots', localField: 'plot_id', foreignField: '_id', as: 'plot' } },
+    { $lookup: { from: 'crops', localField: 'crop_id', foreignField: '_id', as: 'crop' } },
+    {
+      $lookup: {
+        from: 'sales',
+        let: { cid: '$_id', fid: '$farm_id' },
+        pipeline: [
+          {
+            $match: {
+              $expr: {
+                $and: [
+                  { $eq: ['$farm_id', '$$fid'] },
+                  { $eq: ['$cycle_id', '$$cid'] },
+                  { $ne: ['$status', 'void'] }
+                ]
+              }
+            }
+          },
+          {
+            $project: {
+              quantity: 1,
+              unit: 1,
+              gross_paise: 1,
+              deductions_total_paise: 1,
+              net_paise: 1
+            }
+          }
+        ],
+        as: 'sales'
+      }
+    },
+    {
+      $lookup: {
+        from: 'expenses',
+        let: { cid: '$_id', fid: '$farm_id' },
+        pipeline: [
+          {
+            $match: {
+              $expr: {
+                $and: [
+                  { $eq: ['$farm_id', '$$fid'] },
+                  { $eq: ['$cycle_id', '$$cid'] },
+                  { $ne: ['$status', 'void'] }
+                ]
+              }
+            }
+          },
+          {
+            $lookup: {
+              from: 'expense_categories',
+              localField: 'category_id',
+              foreignField: '_id',
+              as: 'cat'
+            }
+          },
+          {
+            $lookup: {
+              from: 'expense_allocations',
+              localField: '_id',
+              foreignField: 'expense_id',
+              as: 'allocations'
+            }
+          },
+          {
+            $project: {
+              category_id: 1,
+              amount_paise: 1,
+              cat: { _id: 1, name: 1, local_name: 1, group: 1 },
+              allocations: { party_type: 1, amount_paise: 1 }
+            }
+          }
+        ],
+        as: 'expenses'
+      }
+    },
+    {
+      $lookup: {
+        from: 'partnerships',
+        let: { cid: '$_id', fid: '$farm_id' },
+        pipeline: [
+          {
+            $match: {
+              $expr: {
+                $and: [
+                  { $eq: ['$farm_id', '$$fid'] },
+                  { $eq: ['$cycle_id', '$$cid'] },
+                  { $in: ['$status', ['draft', 'active', 'closed']] }
+                ]
+              }
+            }
+          },
+          { $sort: { created_at: -1 } },
+          {
+            $project: {
+              partner_user_id: 1,
+              partner_name: 1,
+              revenue_share_pct: 1,
+              status: 1
+            }
+          }
+        ],
+        as: 'partnerships'
+      }
+    }
+  ]);
+
+  const doc = rows[0];
+  if (!doc) {
+    throw new AppError(404, 'NOT_FOUND', 'Crop cycle not found');
+  }
+
+  let grossRevenuePaise = 0;
+  let deductionsTotalPaise = 0;
+  let netRevenuePaise = 0;
+  let totalHarvestKg = 0;
+  for (const s of doc.sales) {
+    grossRevenuePaise += s.gross_paise;
+    deductionsTotalPaise += s.deductions_total_paise;
+    netRevenuePaise += s.net_paise;
+    totalHarvestKg += convertQuantityToKg(s.quantity, s.unit);
+  }
+
+  let totalCostPaise = 0;
+  let farmerExpPaise = 0;
+  let partnerExpPaise = 0;
+  const groupMap = new Map<string, { group: string; total_paise: number; count: number }>();
+  const catMap = new Map<
+    string,
+    { category_id: string; category_name: string; local_name: string; group: string; total_paise: number; count: number }
+  >();
+
+  for (const exp of doc.expenses) {
+    totalCostPaise += exp.amount_paise;
+    const catDoc = exp.cat[0];
+    const groupKey = catDoc?.group ?? 'other';
+    const existingGroup = groupMap.get(groupKey) ?? { group: groupKey, total_paise: 0, count: 0 };
+    existingGroup.total_paise += exp.amount_paise;
+    existingGroup.count += 1;
+    groupMap.set(groupKey, existingGroup);
+
+    const catId = exp.category_id.toString();
+    const existingCat = catMap.get(catId) ?? {
+      category_id: catId,
+      category_name: catDoc?.name ?? 'Other',
+      local_name: catDoc?.local_name ?? catDoc?.name ?? 'इतर',
+      group: groupKey,
+      total_paise: 0,
+      count: 0
+    };
+    existingCat.total_paise += exp.amount_paise;
+    existingCat.count += 1;
+    catMap.set(catId, existingCat);
+
+    for (const alloc of exp.allocations) {
+      if (alloc.party_type === 'partner') {
+        partnerExpPaise += alloc.amount_paise;
+      } else {
+        farmerExpPaise += alloc.amount_paise;
+      }
+    }
+  }
+
+  const pDoc = doc.has_partnership ? doc.partnerships[0] ?? null : null;
+  const metrics = computeCyclePnlMetrics({
+    grossRevenuePaise,
+    deductionsTotalPaise,
+    netRevenuePaise,
+    totalCostPaise,
+    totalHarvestKg,
+    expensesCount: doc.expenses.length,
+    salesCount: doc.sales.length,
+    rawGroups: Array.from(groupMap.values()),
+    rawCategories: Array.from(catMap.values()),
+    partnership: pDoc
+      ? {
+          id: pDoc._id.toString(),
+          partner_user_id: pDoc.partner_user_id.toString(),
+          partner_name: pDoc.partner_name,
+          revenue_share_pct: pDoc.revenue_share_pct,
+          farmer_expense_paise: farmerExpPaise,
+          partner_expense_paise: partnerExpPaise
+        }
+      : null
+  });
+
+  const farmDoc = doc.farm[0] ?? null;
+  const plotDoc = doc.plot[0] ?? null;
+  const cropDoc = doc.crop[0] ?? null;
+
+  return {
+    cycle: {
+      id: doc._id.toString(),
+      crop_name: doc.crop_name,
+      crop_local_name: cropDoc?.local_name ?? null,
+      variety: doc.variety ?? '',
+      season_label: doc.season_label ?? '',
+      mode: doc.mode ?? 'batch',
+      status: doc.status ?? 'active',
+      area: doc.area ?? 0,
+      area_unit: plotDoc?.area_unit ?? 'guntha',
+      plot_name: plotDoc?.name ?? null,
+      planting_date: doc.planting_date,
+      expected_harvest_date: doc.expected_harvest_date ?? null,
+      end_date: doc.end_date ?? null,
+      has_partnership: Boolean(doc.has_partnership)
+    },
+    farm: farmDoc
+      ? {
+          id: farmDoc._id.toString(),
+          name: farmDoc.name,
+          village: farmDoc.village ?? '',
+          district: farmDoc.district ?? ''
+        }
+      : null,
+    ...metrics
+  };
+}
+
+export interface PartnerStatementReport {
+  partnership: {
+    id: string;
+    cycle_id: string;
+    partner_user_id: string;
+    partner_name: string;
+    partner_phone: string;
+    revenue_share_pct: number;
+    start_date: Date;
+    end_date: Date | null;
+    status: string;
+    settled_at: Date | null;
+    settled_paise: number;
+    settlement_note: string;
+  };
+  cycle: {
+    id: string;
+    crop_name: string;
+    season_label: string;
+    status: string;
+  } | null;
+  farm: {
+    id: string;
+    name: string;
+    village: string;
+    district: string;
+  } | null;
+  period: { from: string | null; to: string | null };
+  opening_balance_paise: number;
+  lines: Array<{
+    id: string;
+    entry_date: Date;
+    type: string;
+    narration: string;
+    debit_paise: number;
+    credit_paise: number;
+    running_balance_paise: number;
+    is_reversal: boolean;
+  }>;
+  total_debit_paise: number;
+  total_credit_paise: number;
+  balance_paise: number;
+  summary_sentence: string;
+  summary_sentence_mr: string;
+}
+
+interface PartnerStmtAggDoc {
+  _id: mongoose.Types.ObjectId;
+  farm_id: mongoose.Types.ObjectId;
+  cycle_id: mongoose.Types.ObjectId;
+  partner_user_id: mongoose.Types.ObjectId;
+  partner_name: string;
+  revenue_share_pct: number;
+  start_date: Date;
+  end_date: Date | null;
+  status: string;
+  settled_at: Date | null;
+  settled_paise: number;
+  settlement_note: string;
+  farm: Array<{ _id: mongoose.Types.ObjectId; name: string; village: string; district: string }>;
+  cycle: Array<{ _id: mongoose.Types.ObjectId; crop_name: string; season_label: string; status: string }>;
+  partner_user: Array<{ phone: string }>;
+  opening: Array<{ credit: number; debit: number }>;
+  lines: Array<{
+    _id: mongoose.Types.ObjectId;
+    entry_date: Date;
+    type: string;
+    narration: string;
+    debit_paise: number;
+    credit_paise: number;
+    is_reversal: boolean;
+    created_at?: Date;
+  }>;
+}
+
+export async function partnerStatement(
+  req: Request,
+  partnershipId: string,
+  options: { from?: string; to?: string } = {}
+): Promise<PartnerStatementReport> {
+  if (!mongoose.Types.ObjectId.isValid(partnershipId)) {
+    throw new AppError(404, 'NOT_FOUND', 'Partnership not found');
+  }
+  const scope = getScope(req);
+  const farmMatch = getAggregateFarmMatch(req);
+
+  const matchStage: Record<string, unknown> = {
+    ...farmMatch,
+    _id: new mongoose.Types.ObjectId(partnershipId)
+  };
+  if (scope.role === 'partner') {
+    matchStage.partner_user_id = new mongoose.Types.ObjectId(scope.userId);
+  }
+
+  const fromDate = options.from ? parseDateInput(options.from) : null;
+  const toDate = options.to ? parseDateInput(options.to) : null;
+  if (toDate) {
+    toDate.setUTCHours(23, 59, 59, 999);
+  }
+
+  const lineExprs: Array<Record<string, unknown>> = [
+    { $eq: ['$farm_id', '$$fid'] },
+    { $eq: ['$partnership_id', '$$pid'] },
+    { $ne: ['$status', 'void'] }
+  ];
+  if (fromDate) {
+    lineExprs.push({ $gte: ['$entry_date', fromDate] });
+  }
+  if (toDate) {
+    lineExprs.push({ $lte: ['$entry_date', toDate] });
+  }
+
+  const rows = await Partnership.aggregate<PartnerStmtAggDoc>([
+    { $match: matchStage },
+    { $lookup: { from: 'farms', localField: 'farm_id', foreignField: '_id', as: 'farm' } },
+    { $lookup: { from: 'crop_cycles', localField: 'cycle_id', foreignField: '_id', as: 'cycle' } },
+    { $lookup: { from: 'users', localField: 'partner_user_id', foreignField: '_id', as: 'partner_user' } },
+    ...(fromDate
+      ? [
+          {
+            $lookup: {
+              from: 'partner_ledger',
+              let: { pid: '$_id', fid: '$farm_id' },
+              pipeline: [
+                {
+                  $match: {
+                    $expr: {
+                      $and: [
+                        { $eq: ['$farm_id', '$$fid'] },
+                        { $eq: ['$partnership_id', '$$pid'] },
+                        { $ne: ['$status', 'void'] },
+                        { $lt: ['$entry_date', fromDate] }
+                      ]
+                    }
+                  }
+                },
+                {
+                  $group: {
+                    _id: null,
+                    credit: { $sum: '$credit_paise' },
+                    debit: { $sum: '$debit_paise' }
+                  }
+                }
+              ],
+              as: 'opening'
+            }
+          }
+        ]
+      : [{ $addFields: { opening: [] } }]),
+    {
+      $lookup: {
+        from: 'partner_ledger',
+        let: { pid: '$_id', fid: '$farm_id' },
+        pipeline: [
+          { $match: { $expr: { $and: lineExprs } } },
+          { $sort: { entry_date: 1, created_at: 1, _id: 1 } },
+          {
+            $project: {
+              entry_date: 1,
+              type: 1,
+              narration: 1,
+              debit_paise: 1,
+              credit_paise: 1,
+              is_reversal: 1,
+              created_at: 1
+            }
+          }
+        ],
+        as: 'lines'
+      }
+    }
+  ]);
+
+  const doc = rows[0];
+  if (!doc) {
+    throw new AppError(404, 'NOT_FOUND', 'Partnership not found');
+  }
+
+  const openingRow = doc.opening[0];
+  const openingBalancePaise = openingRow ? openingRow.credit - openingRow.debit : 0;
+
+  let running = openingBalancePaise;
+  let totalDebitPaise = 0;
+  let totalCreditPaise = 0;
+
+  const lines = doc.lines.map((row) => {
+    totalDebitPaise += row.debit_paise;
+    totalCreditPaise += row.credit_paise;
+    running += row.credit_paise - row.debit_paise;
+    return {
+      id: row._id.toString(),
+      entry_date: row.entry_date,
+      type: row.type,
+      narration: row.narration,
+      debit_paise: row.debit_paise,
+      credit_paise: row.credit_paise,
+      running_balance_paise: running,
+      is_reversal: Boolean(row.is_reversal)
+    };
+  });
+
+  const farmDoc = doc.farm[0] ?? null;
+  const cycleDoc = doc.cycle[0] ?? null;
+
+  return {
+    partnership: {
+      id: doc._id.toString(),
+      cycle_id: doc.cycle_id.toString(),
+      partner_user_id: doc.partner_user_id.toString(),
+      partner_name: doc.partner_name,
+      partner_phone: doc.partner_user[0]?.phone ?? '',
+      revenue_share_pct: doc.revenue_share_pct,
+      start_date: doc.start_date,
+      end_date: doc.end_date ?? null,
+      status: doc.status,
+      settled_at: doc.settled_at ?? null,
+      settled_paise: doc.settled_paise ?? 0,
+      settlement_note: doc.settlement_note ?? ''
+    },
+    cycle: cycleDoc
+      ? {
+          id: cycleDoc._id.toString(),
+          crop_name: cycleDoc.crop_name,
+          season_label: cycleDoc.season_label ?? '',
+          status: cycleDoc.status ?? ''
+        }
+      : null,
+    farm: farmDoc
+      ? {
+          id: farmDoc._id.toString(),
+          name: farmDoc.name,
+          village: farmDoc.village ?? '',
+          district: farmDoc.district ?? ''
+        }
+      : null,
+    period: {
+      from: options.from ?? null,
+      to: options.to ?? null
+    },
+    opening_balance_paise: openingBalancePaise,
+    lines,
+    total_debit_paise: totalDebitPaise,
+    total_credit_paise: totalCreditPaise,
+    balance_paise: running,
+    summary_sentence: formatBalanceSentence(doc.partner_name, running),
+    summary_sentence_mr: formatMarathiBalanceSentence(doc.partner_name, running)
+  };
+}
+
+export interface WorkerStatementReport {
+  worker: {
+    id: string;
+    name: string;
+    phone: string;
+    village: string;
+    wage_type: string;
+    daily_rate_paise: number;
+    hourly_rate_paise: number;
+    piece_rate_paise: number;
+  };
+  farm: {
+    id: string;
+    name: string;
+    village: string;
+    district: string;
+  } | null;
+  period: { from: string | null; to: string | null };
+  opening_balance_paise: number;
+  total_days: number;
+  total_hours: number;
+  total_pieces: number;
+  earned_paise: number;
+  paid_paise: number;
+  balance_paise: number;
+  attendance_rows: Array<{
+    id: string;
+    work_date: Date;
+    cycle_id: string;
+    crop_name: string | null;
+    employer_type: 'farmer' | 'partner';
+    employer_name: string;
+    wage_type: string;
+    day_fraction: number;
+    hours_worked: number;
+    pieces: number;
+    rate_paise: number;
+    amount_paise: number;
+  }>;
+  payment_rows: Array<{
+    id: string;
+    payment_date: Date;
+    type: string;
+    mode: string;
+    payment_ref: string;
+    covers_from: Date | null;
+    covers_to: Date | null;
+    amount_paise: number;
+    notes: string;
+  }>;
+}
+
+interface WorkerStmtAggDoc {
+  _id: mongoose.Types.ObjectId;
+  name: string;
+  phone: string;
+  village: string;
+  wage_type: string;
+  daily_rate_paise: number;
+  hourly_rate_paise: number;
+  piece_rate_paise: number;
+  farm: Array<{ _id: mongoose.Types.ObjectId; name: string; village: string; district: string }>;
+  open_wages: Array<{ total: number }>;
+  open_payments: Array<{ total: number }>;
+  attendance_rows: Array<{
+    _id: mongoose.Types.ObjectId;
+    work_date: Date;
+    cycle_id: mongoose.Types.ObjectId;
+    employer_type: 'farmer' | 'partner';
+    wage_type: string;
+    day_fraction: number;
+    hours_worked: number;
+    pieces: number;
+    rate_paise: number;
+    wage_paise: number;
+    overtime_paise: number;
+    cycle: Array<{ crop_name: string }>;
+    employer: Array<{ name: string }>;
+  }>;
+  payment_rows: Array<{
+    _id: mongoose.Types.ObjectId;
+    payment_date: Date;
+    type: string;
+    mode: string;
+    payment_ref: string;
+    covers_from: Date | null;
+    covers_to: Date | null;
+    amount_paise: number;
+    notes: string;
+  }>;
+}
+
+export async function workerStatement(
+  req: Request,
+  workerId: string,
+  options: { from?: string; to?: string } = {}
+): Promise<WorkerStatementReport> {
+  if (!mongoose.Types.ObjectId.isValid(workerId)) {
+    throw new AppError(404, 'NOT_FOUND', 'Worker not found');
+  }
+  const scope = getScope(req);
+  if (scope.role === 'worker' && workerId !== scope.userId) {
+    throw new AppError(404, 'NOT_FOUND', 'Worker not found');
+  }
+  const farmMatch = getAggregateFarmMatch(req);
+
+  const fromDate = options.from ? parseDateInput(options.from) : null;
+  const toDate = options.to ? parseDateInput(options.to) : null;
+  if (toDate) {
+    toDate.setUTCHours(23, 59, 59, 999);
+  }
+
+  const partnerCycleObjIds =
+    scope.role === 'partner' ? scope.cycleIds.map((id) => new mongoose.Types.ObjectId(id)) : null;
+
+  const attExprs: Array<Record<string, unknown>> = [
+    { $eq: ['$farm_id', '$$fid'] },
+    { $eq: ['$worker_id', '$$wid'] },
+    { $eq: ['$status', 'approved'] }
+  ];
+  if (partnerCycleObjIds) {
+    attExprs.push({ $in: ['$cycle_id', partnerCycleObjIds] });
+  }
+  if (fromDate) attExprs.push({ $gte: ['$work_date', fromDate] });
+  if (toDate) attExprs.push({ $lte: ['$work_date', toDate] });
+
+  const payExprs: Array<Record<string, unknown>> = [
+    { $eq: ['$farm_id', '$$fid'] },
+    { $eq: ['$worker_id', '$$wid'] },
+    { $ne: ['$status', 'void'] }
+  ];
+  if (fromDate) payExprs.push({ $gte: ['$payment_date', fromDate] });
+  if (toDate) payExprs.push({ $lte: ['$payment_date', toDate] });
+
+  const rows = await User.aggregate<WorkerStmtAggDoc>([
+    {
+      $match: {
+        ...farmMatch,
+        _id: new mongoose.Types.ObjectId(workerId),
+        role: 'worker'
+      }
+    },
+    { $lookup: { from: 'farms', localField: 'farm_id', foreignField: '_id', as: 'farm' } },
+    ...(fromDate
+      ? [
+          {
+            $lookup: {
+              from: 'attendance',
+              let: { wid: '$_id', fid: '$farm_id' },
+              pipeline: [
+                {
+                  $match: {
+                    $expr: {
+                      $and: [
+                        { $eq: ['$farm_id', '$$fid'] },
+                        { $eq: ['$worker_id', '$$wid'] },
+                        { $eq: ['$status', 'approved'] },
+                        { $lt: ['$work_date', fromDate] }
+                      ]
+                    }
+                  }
+                },
+                { $group: { _id: null, total: { $sum: { $add: ['$wage_paise', '$overtime_paise'] } } } }
+              ],
+              as: 'open_wages'
+            }
+          },
+          {
+            $lookup: {
+              from: 'worker_payments',
+              let: { wid: '$_id', fid: '$farm_id' },
+              pipeline: [
+                {
+                  $match: {
+                    $expr: {
+                      $and: [
+                        { $eq: ['$farm_id', '$$fid'] },
+                        { $eq: ['$worker_id', '$$wid'] },
+                        { $ne: ['$status', 'void'] },
+                        { $lt: ['$payment_date', fromDate] }
+                      ]
+                    }
+                  }
+                },
+                { $group: { _id: null, total: { $sum: '$amount_paise' } } }
+              ],
+              as: 'open_payments'
+            }
+          }
+        ]
+      : [{ $addFields: { open_wages: [], open_payments: [] } }]),
+    {
+      $lookup: {
+        from: 'attendance',
+        let: { wid: '$_id', fid: '$farm_id' },
+        pipeline: [
+          { $match: { $expr: { $and: attExprs } } },
+          { $sort: { work_date: 1, _id: 1 } },
+          { $lookup: { from: 'crop_cycles', localField: 'cycle_id', foreignField: '_id', as: 'cycle' } },
+          { $lookup: { from: 'users', localField: 'employer_user_id', foreignField: '_id', as: 'employer' } }
+        ],
+        as: 'attendance_rows'
+      }
+    },
+    {
+      $lookup: {
+        from: 'worker_payments',
+        let: { wid: '$_id', fid: '$farm_id' },
+        pipeline: [
+          { $match: { $expr: { $and: payExprs } } },
+          { $sort: { payment_date: 1, _id: 1 } }
+        ],
+        as: 'payment_rows'
+      }
+    }
+  ]);
+
+  const doc = rows[0];
+  if (!doc) {
+    throw new AppError(404, 'NOT_FOUND', 'Worker not found');
+  }
+
+  const openingWages = doc.open_wages[0]?.total ?? 0;
+  const openingPayments = doc.open_payments[0]?.total ?? 0;
+  const openingBalancePaise = openingWages - openingPayments;
+
+  let totalDays = 0;
+  let totalHours = 0;
+  let totalPieces = 0;
+  let earnedPaise = 0;
+
+  const attendanceRows = doc.attendance_rows.map((a) => {
+    const amount = (a.wage_paise ?? 0) + (a.overtime_paise ?? 0);
+    totalDays += a.day_fraction ?? 0;
+    totalHours += a.hours_worked ?? 0;
+    totalPieces += a.pieces ?? 0;
+    earnedPaise += amount;
+    return {
+      id: a._id.toString(),
+      work_date: a.work_date,
+      cycle_id: a.cycle_id.toString(),
+      crop_name: a.cycle[0]?.crop_name ?? null,
+      employer_type: a.employer_type ?? 'farmer',
+      employer_name: a.employer[0]?.name ?? (a.employer_type === 'partner' ? 'Partner' : 'Farmer'),
+      wage_type: a.wage_type ?? 'daily',
+      day_fraction: a.day_fraction ?? 1,
+      hours_worked: a.hours_worked ?? 0,
+      pieces: a.pieces ?? 0,
+      rate_paise: a.rate_paise ?? 0,
+      amount_paise: amount
+    };
+  });
+
+  let paidPaise = 0;
+  const paymentRows = doc.payment_rows.map((p) => {
+    paidPaise += p.amount_paise ?? 0;
+    return {
+      id: p._id.toString(),
+      payment_date: p.payment_date,
+      type: p.type,
+      mode: p.mode ?? 'cash',
+      payment_ref: p.payment_ref ?? '',
+      covers_from: p.covers_from ?? null,
+      covers_to: p.covers_to ?? null,
+      amount_paise: p.amount_paise,
+      notes: p.notes ?? ''
+    };
+  });
+
+  const farmDoc = doc.farm[0] ?? null;
+
+  return {
+    worker: {
+      id: doc._id.toString(),
+      name: doc.name,
+      phone: doc.phone,
+      village: doc.village ?? '',
+      wage_type: doc.wage_type ?? 'daily',
+      daily_rate_paise: doc.daily_rate_paise ?? 0,
+      hourly_rate_paise: doc.hourly_rate_paise ?? 0,
+      piece_rate_paise: doc.piece_rate_paise ?? 0
+    },
+    farm: farmDoc
+      ? {
+          id: farmDoc._id.toString(),
+          name: farmDoc.name,
+          village: farmDoc.village ?? '',
+          district: farmDoc.district ?? ''
+        }
+      : null,
+    period: {
+      from: options.from ?? null,
+      to: options.to ?? null
+    },
+    opening_balance_paise: openingBalancePaise,
+    total_days: Math.round(totalDays * 100) / 100,
+    total_hours: Math.round(totalHours * 100) / 100,
+    total_pieces: totalPieces,
+    earned_paise: earnedPaise,
+    paid_paise: paidPaise,
+    balance_paise: openingBalancePaise + earnedPaise - paidPaise,
+    attendance_rows: attendanceRows,
+    payment_rows: paymentRows
+  };
+}
+
+export interface CashflowWeekRow {
+  week_start: string;
+  week_end: string;
+  inflow_paise: number;
+  outflow_paise: number;
+  net_paise: number;
+  running_position_paise: number;
+}
+
+export interface CashflowReport {
+  farm_id: string;
+  period: { from: string | null; to: string | null };
+  total_inflow_paise: number;
+  total_outflow_paise: number;
+  net_cashflow_paise: number;
+  weeks: CashflowWeekRow[];
+}
+
+export function getMondayWeekStartYmd(date: Date): string {
+  const d = new Date(date.getTime() + 330 * 60 * 1000); // shift to IST calendar day
+  const day = d.getUTCDay(); // 0 Sun .. 6 Sat
+  const diffToMonday = day === 0 ? -6 : 1 - day;
+  d.setUTCDate(d.getUTCDate() + diffToMonday);
+  return d.toISOString().slice(0, 10);
+}
+
+export function buildWeeklyCashflow(
+  events: ReadonlyArray<{ date: Date; direction: 'in' | 'out'; amount_paise: number }>
+): {
+  weeks: CashflowWeekRow[];
+  total_inflow_paise: number;
+  total_outflow_paise: number;
+  net_cashflow_paise: number;
+} {
+  const map = new Map<string, { inflow: number; outflow: number }>();
+  for (const ev of events) {
+    if (!ev.date || ev.amount_paise <= 0) continue;
+    const wk = getMondayWeekStartYmd(new Date(ev.date));
+    const entry = map.get(wk) ?? { inflow: 0, outflow: 0 };
+    if (ev.direction === 'in') {
+      entry.inflow += ev.amount_paise;
+    } else {
+      entry.outflow += ev.amount_paise;
+    }
+    map.set(wk, entry);
+  }
+
+  const sortedWeeks = Array.from(map.keys()).sort();
+  let running = 0;
+  let totalIn = 0;
+  let totalOut = 0;
+
+  const weeks: CashflowWeekRow[] = sortedWeeks.map((weekStart) => {
+    const bucket = map.get(weekStart)!;
+    const startObj = new Date(`${weekStart}T00:00:00.000Z`);
+    const endObj = new Date(startObj.getTime() + 6 * 86_400_000);
+    const net = bucket.inflow - bucket.outflow;
+    running += net;
+    totalIn += bucket.inflow;
+    totalOut += bucket.outflow;
+
+    return {
+      week_start: weekStart,
+      week_end: endObj.toISOString().slice(0, 10),
+      inflow_paise: bucket.inflow,
+      outflow_paise: bucket.outflow,
+      net_paise: net,
+      running_position_paise: running
+    };
+  });
+
+  return {
+    weeks,
+    total_inflow_paise: totalIn,
+    total_outflow_paise: totalOut,
+    net_cashflow_paise: totalIn - totalOut
+  };
+}
+
+interface CashflowAggDoc {
+  _id: mongoose.Types.ObjectId;
+  receipt_inflows: Array<{ date: Date; amount_paise: number }>;
+  cash_sales_inflows: Array<{ date: Date; amount_paise: number }>;
+  expense_outflows: Array<{ date: Date; amount_paise: number }>;
+  worker_payment_outflows: Array<{ date: Date; amount_paise: number }>;
+}
+
+export async function cashflow(
+  req: Request,
+  options: { from?: string; to?: string } = {}
+): Promise<CashflowReport> {
+  const scope = getScope(req);
+  if (!scope.farmId || !mongoose.Types.ObjectId.isValid(scope.farmId)) {
+    throw new AppError(400, 'VALIDATION_FAILED', 'farm_id is required for cashflow report');
+  }
+
+  const farmObj = new mongoose.Types.ObjectId(scope.farmId);
+  const fromDate = options.from ? parseDateInput(options.from) : null;
+  const toDate = options.to ? parseDateInput(options.to) : null;
+  if (toDate) toDate.setUTCHours(23, 59, 59, 999);
+
+  const partnerCycleIds =
+    scope.role === 'partner' ? scope.cycleIds.map((id) => new mongoose.Types.ObjectId(id)) : null;
+
+  const dateCond = (field: string) => {
+    const conds: Array<Record<string, unknown>> = [];
+    if (fromDate) conds.push({ $gte: [field, fromDate] });
+    if (toDate) conds.push({ $lte: [field, toDate] });
+    return conds;
+  };
+
+  const rows = await Farm.aggregate<CashflowAggDoc>([
+    { $match: { _id: farmObj } },
+    {
+      $lookup: {
+        from: 'receipts',
+        let: { fid: '$_id' },
+        pipeline: [
+          {
+            $match: {
+              $expr: {
+                $and: [
+                  { $eq: ['$farm_id', '$$fid'] },
+                  { $ne: ['$status', 'void'] },
+                  ...dateCond('$received_on')
+                ]
+              }
+            }
+          },
+          ...(partnerCycleIds
+            ? [
+                {
+                  $lookup: {
+                    from: 'sales',
+                    localField: 'sale_id',
+                    foreignField: '_id',
+                    as: 'sale_doc'
+                  }
+                },
+                {
+                  $match: {
+                    'sale_doc.cycle_id': { $in: partnerCycleIds }
+                  }
+                }
+              ]
+            : []),
+          { $project: { date: '$received_on', amount_paise: 1 } }
+        ],
+        as: 'receipt_inflows'
+      }
+    },
+    {
+      $lookup: {
+        from: 'sales',
+        let: { fid: '$_id' },
+        pipeline: [
+          {
+            $match: {
+              $expr: {
+                $and: [
+                  { $eq: ['$farm_id', '$$fid'] },
+                  { $ne: ['$status', 'void'] },
+                  { $eq: ['$payment_status', 'paid'] },
+                  ...(partnerCycleIds ? [{ $in: ['$cycle_id', partnerCycleIds] }] : []),
+                  ...dateCond('$sale_date')
+                ]
+              }
+            }
+          },
+          {
+            $lookup: {
+              from: 'receipts',
+              let: { sid: '$_id', sfid: '$farm_id' },
+              pipeline: [
+                {
+                  $match: {
+                    $expr: {
+                      $and: [
+                        { $eq: ['$farm_id', '$$sfid'] },
+                        { $eq: ['$sale_id', '$$sid'] },
+                        { $ne: ['$status', 'void'] }
+                      ]
+                    }
+                  }
+                }
+              ],
+              as: 'recs'
+            }
+          },
+          { $match: { $expr: { $eq: [{ $size: '$recs' }, 0] } } },
+          { $project: { date: '$sale_date', amount_paise: '$net_paise' } }
+        ],
+        as: 'cash_sales_inflows'
+      }
+    },
+    {
+      $lookup: {
+        from: 'expenses',
+        let: { fid: '$_id' },
+        pipeline: [
+          {
+            $match: {
+              $expr: {
+                $and: [
+                  { $eq: ['$farm_id', '$$fid'] },
+                  { $ne: ['$status', 'void'] },
+                  { $ne: ['$source', 'attendance'] },
+                  ...(partnerCycleIds ? [{ $in: ['$cycle_id', partnerCycleIds] }] : []),
+                  ...dateCond('$expense_date')
+                ]
+              }
+            }
+          },
+          { $project: { date: '$expense_date', amount_paise: 1 } }
+        ],
+        as: 'expense_outflows'
+      }
+    },
+    ...(scope.role === 'partner'
+      ? [{ $addFields: { worker_payment_outflows: [] } }]
+      : [
+          {
+            $lookup: {
+              from: 'worker_payments',
+              let: { fid: '$_id' },
+              pipeline: [
+                {
+                  $match: {
+                    $expr: {
+                      $and: [
+                        { $eq: ['$farm_id', '$$fid'] },
+                        { $ne: ['$status', 'void'] },
+                        ...dateCond('$payment_date')
+                      ]
+                    }
+                  }
+                },
+                { $project: { date: '$payment_date', amount_paise: 1 } }
+              ],
+              as: 'worker_payment_outflows'
+            }
+          }
+        ])
+  ]);
+
+  const doc = rows[0];
+  if (!doc) {
+    throw new AppError(404, 'NOT_FOUND', 'Farm not found');
+  }
+
+  const events: Array<{ date: Date; direction: 'in' | 'out'; amount_paise: number }> = [
+    ...doc.receipt_inflows.map((r) => ({
+      date: r.date,
+      direction: 'in' as const,
+      amount_paise: r.amount_paise
+    })),
+    ...doc.cash_sales_inflows.map((s) => ({
+      date: s.date,
+      direction: 'in' as const,
+      amount_paise: s.amount_paise
+    })),
+    ...doc.expense_outflows.map((e) => ({
+      date: e.date,
+      direction: 'out' as const,
+      amount_paise: e.amount_paise
+    })),
+    ...doc.worker_payment_outflows.map((w) => ({
+      date: w.date,
+      direction: 'out' as const,
+      amount_paise: w.amount_paise
+    }))
+  ];
+
+  const computed = buildWeeklyCashflow(events);
+  return {
+    farm_id: scope.farmId,
+    period: { from: options.from ?? null, to: options.to ?? null },
+    ...computed
+  };
+}
+
+export interface ReceivablesReportResult {
+  farm: {
+    id: string;
+    name: string;
+    village: string;
+    district: string;
+  } | null;
+  summary: {
+    bucket_0_15_paise: number;
+    bucket_16_30_paise: number;
+    bucket_31_60_paise: number;
+    bucket_60_plus_paise: number;
+    total_outstanding_paise: number;
+  };
+  buyers: Array<{
+    buyer_name: string;
+    buyer_type: string;
+    outstanding_paise: number;
+    oldest_sale_date: Date;
+    oldest_age_days: number;
+    bucket_0_15_paise: number;
+    bucket_16_30_paise: number;
+    bucket_31_60_paise: number;
+    bucket_60_plus_paise: number;
+    sales_count: number;
+  }>;
+}
+
+export async function receivablesReport(req: Request): Promise<ReceivablesReportResult> {
+  const scope = getScope(req);
+  const farmMatch = getAggregateFarmMatch(req);
+
+  const matchFilter: Record<string, unknown> = {
+    ...farmMatch,
+    status: { $ne: 'void' },
+    payment_status: { $ne: 'paid' }
+  };
+  if (scope.role === 'partner') {
+    matchFilter.cycle_id = {
+      $in: scope.cycleIds.map((id) => new mongoose.Types.ObjectId(id))
+    };
+  }
+
+  const nowMs = Date.now();
+  const [rows, farmDoc] = await Promise.all([
+    Sale.aggregate<{
+      _id: { buyer_name: string; buyer_type: string };
+      outstanding_paise: number;
+      oldest_sale_date: Date;
+      bucket_0_15_paise: number;
+      bucket_16_30_paise: number;
+      bucket_31_60_paise: number;
+      bucket_60_plus_paise: number;
+      sales_count: number;
+    }>([
+      { $match: matchFilter },
+      {
+        $lookup: {
+          from: 'receipts',
+          let: { sid: '$_id', fid: '$farm_id' },
+          pipeline: [
+            {
+              $match: {
+                $expr: {
+                  $and: [
+                    { $eq: ['$farm_id', '$$fid'] },
+                    { $eq: ['$sale_id', '$$sid'] },
+                    { $ne: ['$status', 'void'] }
+                  ]
+                }
+              }
+            },
+            { $group: { _id: null, total: { $sum: '$amount_paise' } } }
+          ],
+          as: '_rec'
+        }
+      },
+      {
+        $addFields: {
+          received_paise: { $ifNull: [{ $arrayElemAt: ['$_rec.total', 0] }, 0] }
+        }
+      },
+      {
+        $addFields: {
+          outstanding_paise: { $subtract: ['$net_paise', '$received_paise'] },
+          age_days: {
+            $max: [
+              0,
+              {
+                $floor: {
+                  $divide: [{ $subtract: [new Date(nowMs), '$sale_date'] }, 86_400_000]
+                }
+              }
+            ]
+          },
+          normalized_buyer: {
+            $cond: [
+              { $gt: [{ $strLenCP: { $trim: { input: { $ifNull: ['$buyer_name', ''] } } } }, 0] },
+              { $trim: { input: '$buyer_name' } },
+              'Walk-in Buyer'
+            ]
+          }
+        }
+      },
+      { $match: { outstanding_paise: { $gt: 0 } } },
+      {
+        $group: {
+          _id: { buyer_name: '$normalized_buyer', buyer_type: '$buyer_type' },
+          outstanding_paise: { $sum: '$outstanding_paise' },
+          oldest_sale_date: { $min: '$sale_date' },
+          sales_count: { $sum: 1 },
+          bucket_0_15_paise: {
+            $sum: { $cond: [{ $lte: ['$age_days', 15] }, '$outstanding_paise', 0] }
+          },
+          bucket_16_30_paise: {
+            $sum: {
+              $cond: [
+                { $and: [{ $gt: ['$age_days', 15] }, { $lte: ['$age_days', 30] }] },
+                '$outstanding_paise',
+                0
+              ]
+            }
+          },
+          bucket_31_60_paise: {
+            $sum: {
+              $cond: [
+                { $and: [{ $gt: ['$age_days', 30] }, { $lte: ['$age_days', 60] }] },
+                '$outstanding_paise',
+                0
+              ]
+            }
+          },
+          bucket_60_plus_paise: {
+            $sum: { $cond: [{ $gt: ['$age_days', 60] }, '$outstanding_paise', 0] }
+          }
+        }
+      },
+      { $sort: { outstanding_paise: -1 } }
+    ]),
+    scope.farmId ? Farm.findById(scope.farmId).select('name village district').lean() : null
+  ]);
+
+  const summary = {
+    bucket_0_15_paise: 0,
+    bucket_16_30_paise: 0,
+    bucket_31_60_paise: 0,
+    bucket_60_plus_paise: 0,
+    total_outstanding_paise: 0
+  };
+
+  const buyers = rows.map((row) => {
+    summary.bucket_0_15_paise += row.bucket_0_15_paise;
+    summary.bucket_16_30_paise += row.bucket_16_30_paise;
+    summary.bucket_31_60_paise += row.bucket_31_60_paise;
+    summary.bucket_60_plus_paise += row.bucket_60_plus_paise;
+    summary.total_outstanding_paise += row.outstanding_paise;
+
+    return {
+      buyer_name: row._id.buyer_name,
+      buyer_type: row._id.buyer_type ?? 'trader',
+      outstanding_paise: row.outstanding_paise,
+      oldest_sale_date: row.oldest_sale_date,
+      oldest_age_days: Math.max(
+        0,
+        Math.floor((nowMs - new Date(row.oldest_sale_date).getTime()) / 86_400_000)
+      ),
+      bucket_0_15_paise: row.bucket_0_15_paise,
+      bucket_16_30_paise: row.bucket_16_30_paise,
+      bucket_31_60_paise: row.bucket_31_60_paise,
+      bucket_60_plus_paise: row.bucket_60_plus_paise,
+      sales_count: row.sales_count
+    };
+  });
+
+  return {
+    farm: farmDoc
+      ? {
+          id: farmDoc._id.toString(),
+          name: farmDoc.name,
+          village: farmDoc.village ?? '',
+          district: farmDoc.district ?? ''
+        }
+      : null,
+    summary,
+    buyers
+  };
+}
+
+export interface CategorySpendReport {
+  farm_id: string | null;
+  season: string | null;
+  total_spend_paise: number;
+  categories: Array<{
+    category_id: string;
+    category_name: string;
+    local_name: string;
+    group: string;
+    total_paise: number;
+    share_pct: number;
+    count: number;
+  }>;
+}
+
+export async function categorySpend(
+  req: Request,
+  options: { season?: string } = {}
+): Promise<CategorySpendReport> {
+  const scope = getScope(req);
+  const farmMatch = getAggregateFarmMatch(req);
+
+  const matchStage: Record<string, unknown> = {
+    ...farmMatch,
+    status: { $ne: 'void' }
+  };
+  if (scope.role === 'partner') {
+    matchStage.cycle_id = {
+      $in: scope.cycleIds.map((id) => new mongoose.Types.ObjectId(id))
+    };
+  }
+
+  const pipeline: mongoose.PipelineStage[] = [
+    { $match: matchStage },
+    {
+      $lookup: {
+        from: 'crop_cycles',
+        localField: 'cycle_id',
+        foreignField: '_id',
+        as: 'cycle'
+      }
+    },
+    { $unwind: { path: '$cycle', preserveNullAndEmptyArrays: false } }
+  ];
+
+  const season = options.season?.trim();
+  if (season) {
+    pipeline.push({
+      $match: {
+        'cycle.season_label': season
+      }
+    });
+  }
+
+  pipeline.push(
+    {
+      $lookup: {
+        from: 'expense_categories',
+        localField: 'category_id',
+        foreignField: '_id',
+        as: 'cat'
+      }
+    },
+    {
+      $group: {
+        _id: '$category_id',
+        category_name: { $first: { $ifNull: [{ $arrayElemAt: ['$cat.name', 0] }, 'Other'] } },
+        local_name: {
+          $first: {
+            $ifNull: [
+              { $arrayElemAt: ['$cat.local_name', 0] },
+              { $ifNull: [{ $arrayElemAt: ['$cat.name', 0] }, 'इतर'] }
+            ]
+          }
+        },
+        group: { $first: { $ifNull: [{ $arrayElemAt: ['$cat.group', 0] }, 'other'] } },
+        total_paise: { $sum: '$amount_paise' },
+        count: { $sum: 1 }
+      }
+    },
+    { $sort: { total_paise: -1 } }
+  );
+
+  const rows = await Expense.aggregate<{
+    _id: mongoose.Types.ObjectId;
+    category_name: string;
+    local_name: string;
+    group: string;
+    total_paise: number;
+    count: number;
+  }>(pipeline);
+
+  const totalSpend = rows.reduce((sum, r) => sum + r.total_paise, 0);
+  const categories = rows.map((r) => ({
+    category_id: r._id.toString(),
+    category_name: r.category_name,
+    local_name: r.local_name,
+    group: r.group,
+    total_paise: r.total_paise,
+    share_pct: totalSpend > 0 ? Math.round((r.total_paise / totalSpend) * 1000) / 10 : 0,
+    count: r.count
+  }));
+
+  return {
+    farm_id: scope.farmId,
+    season: season || null,
+    total_spend_paise: totalSpend,
+    categories
+  };
+}
+
+export interface LabourByEmployerReport {
+  cycle_id: string;
+  crop_name: string;
+  total_days: number;
+  total_wages_paise: number;
+  employers: Array<{
+    employer_type: 'farmer' | 'partner';
+    employer_user_id: string | null;
+    employer_name: string;
+    days: number;
+    hours: number;
+    pieces: number;
+    wages_paise: number;
+    entries_count: number;
+  }>;
+}
+
+export async function labourByEmployer(
+  req: Request,
+  cycleId: string
+): Promise<LabourByEmployerReport> {
+  if (!mongoose.Types.ObjectId.isValid(cycleId)) {
+    throw new AppError(404, 'NOT_FOUND', 'Crop cycle not found');
+  }
+  assertPartnerCycleAccess(req, cycleId);
+  const farmMatch = getAggregateFarmMatch(req);
+
+  const rows = await Attendance.aggregate<{
+    _id: { employer_type: 'farmer' | 'partner'; employer_user_id: mongoose.Types.ObjectId | null };
+    employer_name: string;
+    crop_name: string;
+    days: number;
+    hours: number;
+    pieces: number;
+    wages_paise: number;
+    entries_count: number;
+  }>([
+    {
+      $match: {
+        ...farmMatch,
+        cycle_id: new mongoose.Types.ObjectId(cycleId),
+        status: 'approved'
+      }
+    },
+    { $lookup: { from: 'users', localField: 'employer_user_id', foreignField: '_id', as: 'emp' } },
+    { $lookup: { from: 'crop_cycles', localField: 'cycle_id', foreignField: '_id', as: 'cycle' } },
+    {
+      $group: {
+        _id: { employer_type: '$employer_type', employer_user_id: '$employer_user_id' },
+        employer_name: { $first: { $arrayElemAt: ['$emp.name', 0] } },
+        crop_name: { $first: { $arrayElemAt: ['$cycle.crop_name', 0] } },
+        days: { $sum: '$day_fraction' },
+        hours: { $sum: '$hours_worked' },
+        pieces: { $sum: '$pieces' },
+        wages_paise: { $sum: { $add: ['$wage_paise', '$overtime_paise'] } },
+        entries_count: { $sum: 1 }
+      }
+    },
+    { $sort: { wages_paise: -1 } }
+  ]);
+
+  let cropName = rows[0]?.crop_name ?? '';
+  if (!cropName) {
+    const cycle = await CropCycle.findOne({ ...farmMatch, _id: cycleId })
+      .select('crop_name')
+      .lean();
+    if (!cycle) {
+      throw new AppError(404, 'NOT_FOUND', 'Crop cycle not found');
+    }
+    cropName = cycle.crop_name;
+  }
+
+  let totalDays = 0;
+  let totalWages = 0;
+  const employers = rows.map((r) => {
+    totalDays += r.days;
+    totalWages += r.wages_paise;
+    return {
+      employer_type: r._id.employer_type ?? 'farmer',
+      employer_user_id: r._id.employer_user_id ? r._id.employer_user_id.toString() : null,
+      employer_name:
+        r.employer_name || (r._id.employer_type === 'partner' ? 'Partner' : 'Farmer'),
+      days: Math.round(r.days * 100) / 100,
+      hours: Math.round(r.hours * 100) / 100,
+      pieces: r.pieces,
+      wages_paise: r.wages_paise,
+      entries_count: r.entries_count
+    };
+  });
+
+  return {
+    cycle_id: cycleId,
+    crop_name: cropName,
+    total_days: Math.round(totalDays * 100) / 100,
+    total_wages_paise: totalWages,
+    employers
+  };
+}
