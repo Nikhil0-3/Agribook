@@ -26,6 +26,8 @@ mandiPriceSchema.index(
   { commodity_key: 1, market: 1, arrival_date: 1 },
   { unique: true }
 );
+mandiPriceSchema.index({ arrival_date: -1, commodity_key: 1 });
+mandiPriceSchema.index({ market: 1, arrival_date: -1 });
 
 export type MandiPriceDoc = InferSchemaType<typeof mandiPriceSchema>;
 

@@ -6,7 +6,9 @@ const farmSettingsSchema = new Schema(
     overtime_multiplier: { type: Number, default: 1.5 },
     labour_advance_limit_paise: { type: Number, default: 0, min: 0 },
     transport_as_deduction: { type: Boolean, default: true },
-    worker_self_mark: { type: Boolean, default: false }
+    worker_self_mark: { type: Boolean, default: false },
+    mandi_transport_paise_per_qtl_km: { type: Number, default: 300, min: 0 },
+    road_distance_factor: { type: Number, default: 1.3, min: 1, max: 5 }
   },
   { _id: false }
 );

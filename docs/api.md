@@ -312,9 +312,17 @@ All routes under `/api/v1/admin` require `role === 'superadmin'` (`403` for any 
 All `/api/v1/market/*` mandi endpoints return `503 MARKET_NOT_CONFIGURED` when `APMC_API_KEY` is missing, and include `arrival_date` and `fetched_at` in every response. `GET /api/v1/auth/me` and login responses include `market_enabled` boolean.
 
 - `POST /api/v1/market/refresh` (`owner | superadmin`)
-  - Syncs active cycle crops + watchlist for the farm's state from `api.data.gov.in` with 2s retry backoff (max 3 retries) and a 60-second per-farm cooldown returning the cached sync summary.
-- `GET /api/v1/market/prices?commodity=&district=&date=&page=&limit=` (`authenticated`)
-  - Returns cached `mandi_prices` in integer paise per quintal (`min_paise`, `max_paise`, `modal_paise`, `prev_modal_paise`, `change_paise`), defaulting to the latest available `arrival_date` (or falling back to yesterday/latest with `is_fallback_date: true`).
+  - Runs a paginated state-wide sync (`filters[state]`, up to 15 pages × 1000 rows) from `api.data.gov.in` with 2s retry backoff (max 3 retries), canonicalizes commodity keys while preserving raw `commodity` names, auto-registers unseen commodities in `commodities`, logs `pages_fetched`, `rows_upserted`, `distinct_commodities`, `distinct_markets`, `duration_ms`, and enforces a 60-second per-farm cooldown.
+- `GET /api/v1/market/search?q=&category=&district=&date=` (`authenticated`)
+  - Read-only local DB search across `commodities` (`canonical_name`, `local_name`, `aliases`) and `mandi_prices`, returning matching commodities with best modal price, market count, `arrival_date`, and `is_fallback_date`.
+- `GET /api/v1/market/commodity/:key?district=&date=&days=30&radius_km=150` (`authenticated`)
+  - Read-only local DB detail for a canonical commodity key or alias: returns straight-line `distance_km` and estimated `road_distance_km` (`distance_km * settings.road_distance_factor`, default `1.3`), computes estimated `transport_paise` (`Math.round(road_distance_km * rate_paise_per_qtl_km)`, using farm `settings.mandi_transport_paise_per_qtl_km` defaulting to `300` paise/qtl/km) and `net_paise` (`modal_paise - transport_paise`), filters to mandis within straight-line `radius_km` (`50`, `150`, `300`, or `'all'`/`0` for unlimited; default `150`), sorts by `net_paise` descending, marks `is_best_price` only on the top net mandi inside the active radius, and includes `total_mandis_all_radii`, `transport_rate_paise_per_qtl_km`, `road_distance_factor`, the `days`-day **state-level** average modal price trend, and `farm_realised_paise_per_quintal`.
+- `GET /api/v1/market/mandis?district=&q=` (`authenticated`)
+  - Read-only searchable list of distinct cached mandis with `district`, `state`, `commodity_count`, `latest_arrival_date`, straight-line `distance_km`, and estimated `road_distance_km`.
+- `GET /api/v1/market/commodities-master?category=&q=` (`authenticated`) & `PATCH /api/v1/market/commodities-master/:key` (`owner | superadmin`)
+  - Lists and edits seeded commodity master records (`canonical_name`, `local_name`, `category`, `aliases[]`, `is_active`).
+- `GET /api/v1/market/prices?commodity=&district=&market=&date=&page=&limit=` (`authenticated`)
+  - Returns cached `mandi_prices` in integer paise per quintal (`min_paise`, `max_paise`, `modal_paise`, `prev_modal_paise`, `change_paise`), defaulting to the latest available `arrival_date` (or falling back to latest available with `is_fallback_date: true`).
 - `GET /api/v1/market/commodities` (`authenticated`)
   - Distinct cached commodities with `arrival_date` and `fetched_at`.
 - `GET /api/v1/market/districts?commodity=` (`authenticated`)
@@ -333,7 +341,7 @@ All `/api/v1/market/*` mandi endpoints return `503 MARKET_NOT_CONFIGURED` when `
 - `GET /api/v1/weather/advisories?place_id=&cycle_id=` (`authenticated`)
   - Computes heavy rain (`>=10mm`), fungal humidity (`RH2M >= 85%` & `20-30°C`), heat stress (`T2M_MAX >= 38°C`), and wind drift (`>=15 km/h`) advisories in the user's language, plus optional `cycle_id` pre-harvest spray interval block (`SPRAY_PHI_BLOCKED`).
 - `GET /api/v1/places`, `POST /api/v1/places`, `PATCH /api/v1/places/:id`, `DELETE /api/v1/places/:id`, `POST /api/v1/places/:id/default`, `GET /api/v1/places/search?q=` (`authenticated`)
-  - Manages the user's saved places (auto-seeding the farm's village/district coordinates as default if none exist), enforcing exactly one `is_default` place. Place search uses OpenWeather Geocoding when configured and falls back to the built-in Maharashtra districts/talukas catalog.
+  - Manages the user's saved places (auto-seeding the farm's village via the local `villages` gazetteer or `lgd_taluka_centre` fallback when none exist), enforcing exactly one `is_default` place per user inside a MongoDB transaction. Normalized `source` enum: `pinned | lgd | lgd_taluka_centre | nominatim | openweather | manual`. `POST /api/v1/places` accepts optional `source` and `accuracy_m` (geolocation accuracy in metres), defaulting pinned places to active/default while preserving existing LGD entries for comparison. `GET /api/v1/places/search?q=` returns user `pinned` matches first, then local `villages` with GeoNames (`lgd`) or cached OSM `nominatim` coordinates, then `openweather` Geocoding, then live rate-limited (`<= 1 req/sec`, `KrishiOS/2.0` User-Agent, cached in `villages`) OpenStreetMap Nominatim lookup, and finally LGD `"<Village> (approx, taluka centre)"` (`source: "lgd_taluka_centre"`) and built-in Maharashtra presets (`manual`).
 
 ## Financial Reports, PDFs & WhatsApp Share
 

@@ -16,6 +16,7 @@
     "test:watch": "vitest",
     "seed": "tsx src/db/seed.ts",
     "seed:demo": "tsx src/db/seed-demo.ts",
+    "seed:villages": "tsx src/db/seed-villages.ts",
     "migrate:money": "tsx src/db/migrate-money.ts"
   },
   "dependencies": {

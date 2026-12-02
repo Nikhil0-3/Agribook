@@ -1,12 +1,25 @@
 import axios from 'axios';
 import type { Request } from 'express';
+import { z } from 'zod';
 import { env } from '../config/env.js';
 import { logger } from '../config/logger.js';
+import {
+  ensureCommoditiesSeeded,
+  normalizeCommodityToken,
+  resolveCanonicalCommodity,
+  upsertDiscoveredCommodities
+} from '../db/commoditiesCatalog.js';
+import { findMaharashtraCoords, haversineDistanceKm } from '../db/maharashtraPlaces.js';
 import AuditLog from '../db/models/AuditLog.js';
+import CommodityMaster, {
+  COMMODITY_CATEGORIES,
+  type CommodityCategory
+} from '../db/models/CommodityMaster.js';
 import CropCycle from '../db/models/CropCycle.js';
 import Farm from '../db/models/Farm.js';
 import MandiPrice from '../db/models/MandiPrice.js';
 import Sale from '../db/models/Sale.js';
+import UserPlace from '../db/models/UserPlace.js';
 import { getScope } from '../db/scope.js';
 import { AppError } from '../utils/errors.js';
 import { buildMeta, parseDateInput, parsePagination } from '../utils/pagination.js';
@@ -14,18 +27,20 @@ import { recordAudit } from './auditService.js';
 import { convertRateToPerQuintalPaise } from './sale.service.js';
 
 const DEFAULT_RESOURCE_ID = '9ef84268-d588-465a-a308-a864a43d0070';
-const MAX_PAGES_PER_COMMODITY = 10;
+const MAX_PAGES_STATE = 15;
 const PAGE_LIMIT = 1000;
 const RETRY_DELAY_MS = 2000;
 const MAX_RETRIES = 3;
 const COOLDOWN_MS = 60 * 1000;
 const SIX_HOURS_MS = 6 * 60 * 60 * 1000;
-const WATCHLIST_COMMODITIES = ['Tomato', 'Onion', 'Soybean'] as const;
 
 export interface FarmSyncSummary {
   farm_id: string;
   skipped: boolean;
   cooldown_active: boolean;
+  pages_fetched: number;
+  distinct_commodities: number;
+  distinct_markets: number;
   commodities_synced: string[];
   rows_upserted: number;
   duration_ms: number;
@@ -58,11 +73,19 @@ function getApmcBaseUrl(): string {
   return `https://api.data.gov.in/resource/${resId}`;
 }
 
+function escapeRegex(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function getTodayUtcMidnight(): Date {
+  const now = new Date();
+  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+}
+
 export function parseApmcArrivalDate(rawDate: unknown): Date | null {
   const s = typeof rawDate === 'string' ? rawDate.trim() : '';
   if (!s) return null;
 
-  // Observed live format: DD/MM/YYYY (e.g. "27/11/2026")
   const ddmmyyyy = s.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/);
   if (ddmmyyyy) {
     const day = Number(ddmmyyyy[1]);
@@ -103,12 +126,23 @@ function pickField(raw: Record<string, unknown>, keys: readonly string[]): unkno
   return undefined;
 }
 
+type MasterLookupDoc = {
+  canonical_key: string;
+  canonical_name: string;
+  local_name?: string;
+  category: CommodityCategory;
+  aliases?: string[];
+};
+
 /**
- * Maps a raw data.gov.in APMC record using the observed lowercase keys
- * (`state`, `district`, `market`, `commodity`, `variety`, `grade`, `arrival_date`,
- * `min_price`, `max_price`, `modal_price`) with fallbacks for PascalCase/XML names.
+ * Maps a raw data.gov.in APMC record, keeping the raw source string on `commodity`
+ * while normalizing `commodity_key` via the commodities master / normalizer.
  */
-export function mapApmcRecord(raw: Record<string, unknown>, fetchedAt: Date) {
+export function mapApmcRecord(
+  raw: Record<string, unknown>,
+  fetchedAt: Date,
+  runtimeMasters?: ReadonlyArray<MasterLookupDoc>
+) {
   const commodity = String(pickField(raw, ['commodity', 'Commodity']) ?? '').trim();
   const market = String(pickField(raw, ['market', 'Market']) ?? '').trim();
   const arrivalDate = parseApmcArrivalDate(pickField(raw, ['arrival_date', 'Arrival_Date']));
@@ -117,9 +151,11 @@ export function mapApmcRecord(raw: Record<string, unknown>, fetchedAt: Date) {
     return null;
   }
 
+  const resolved = resolveCanonicalCommodity(commodity, runtimeMasters);
+
   return {
     commodity,
-    commodity_key: commodity.toLowerCase(),
+    commodity_key: resolved.canonical_key,
     market,
     district: String(pickField(raw, ['district', 'District']) ?? '').trim(),
     state: String(pickField(raw, ['state', 'State']) ?? '').trim(),
@@ -150,7 +186,7 @@ async function fetchApmcPageWithBackoff(params: Record<string, string | number>)
         records?: Array<Record<string, unknown>>;
       }>(url, {
         params,
-        timeout: 15_000
+        timeout: 20_000
       });
       return response.data;
     } catch (err) {
@@ -164,47 +200,68 @@ async function fetchApmcPageWithBackoff(params: Record<string, string | number>)
         continue;
       }
 
-      logger.error({ status, err: err instanceof Error ? err.message : String(err) }, 'APMC API request failed');
+      logger.error(
+        { status, err: err instanceof Error ? err.message : String(err) },
+        'APMC API request failed'
+      );
       return null;
     }
   }
 }
 
-export async function syncCommodityFromApmc(filters: {
+export async function syncStateFromApmc(filters: {
   state?: string;
-  commodity?: string;
-  market?: string;
-}): Promise<{ upserted: number; fetched_at: Date }> {
+}): Promise<{
+  pages_fetched: number;
+  upserted: number;
+  distinct_commodities: number;
+  distinct_markets: number;
+  commodities: string[];
+  fetched_at: Date;
+}> {
   assertMarketConfigured();
+  await ensureCommoditiesSeeded();
+  const runtimeMasters = await CommodityMaster.find({ is_active: true })
+    .select('canonical_key canonical_name local_name category aliases')
+    .lean();
+
   const apiKey = getApmcApiKey();
   const fetchedAt = new Date();
   let offset = 0;
-  let page = 0;
+  let pagesFetched = 0;
   let total = Infinity;
   let upserted = 0;
 
-  while (page < MAX_PAGES_PER_COMMODITY && offset < total) {
+  const commodityKeys = new Set<string>();
+  const rawCommodities = new Set<string>();
+  const markets = new Set<string>();
+
+  while (pagesFetched < MAX_PAGES_STATE && offset < total) {
     const params: Record<string, string | number> = {
       'api-key': apiKey,
       format: 'json',
       limit: PAGE_LIMIT,
       offset
     };
-    if (filters.state?.trim()) params['filters[state]'] = filters.state.trim();
-    if (filters.commodity?.trim()) params['filters[commodity]'] = filters.commodity.trim();
-    if (filters.market?.trim()) params['filters[market]'] = filters.market.trim();
+    if (filters.state?.trim()) {
+      params['filters[state]'] = filters.state.trim();
+    }
 
     const data = await fetchApmcPageWithBackoff(params);
     if (!data || !Array.isArray(data.records) || data.records.length === 0) {
       break;
     }
 
+    pagesFetched += 1;
     total = typeof data.total === 'number' ? data.total : data.records.length;
 
     const ops = [];
     for (const raw of data.records) {
-      const mapped = mapApmcRecord(raw, fetchedAt);
+      const mapped = mapApmcRecord(raw, fetchedAt, runtimeMasters);
       if (!mapped) continue;
+      commodityKeys.add(mapped.commodity_key);
+      rawCommodities.add(mapped.commodity);
+      markets.add(mapped.market);
       ops.push({
         updateOne: {
           filter: {
@@ -212,9 +269,7 @@ export async function syncCommodityFromApmc(filters: {
             market: mapped.market,
             arrival_date: mapped.arrival_date
           },
-          update: {
-            $set: mapped
-          },
+          update: { $set: mapped },
           upsert: true
         }
       });
@@ -226,13 +281,21 @@ export async function syncCommodityFromApmc(filters: {
     }
 
     offset += data.records.length;
-    page += 1;
     if (data.records.length < PAGE_LIMIT) {
       break;
     }
   }
 
-  return { upserted, fetched_at: fetchedAt };
+  await upsertDiscoveredCommodities(Array.from(rawCommodities));
+
+  return {
+    pages_fetched: pagesFetched,
+    upserted,
+    distinct_commodities: commodityKeys.size,
+    distinct_markets: markets.size,
+    commodities: Array.from(commodityKeys).sort(),
+    fetched_at: fetchedAt
+  };
 }
 
 export async function syncFarmMandiPrices(
@@ -266,10 +329,15 @@ export async function syncFarmMandiPrices(
         farm_id: farmId,
         skipped: true,
         cooldown_active: false,
+        pages_fetched: 0,
+        distinct_commodities: 0,
+        distinct_markets: 0,
         commodities_synced: [],
         rows_upserted: 0,
         duration_ms: Date.now() - startedAt,
-        fetched_at: recentSync.created_at ? recentSync.created_at.toISOString() : new Date().toISOString()
+        fetched_at: recentSync.created_at
+          ? recentSync.created_at.toISOString()
+          : new Date().toISOString()
       };
       logger.info(summary, 'Mandi sync skipped (synced within last 6 hours)');
       return summary;
@@ -279,40 +347,20 @@ export async function syncFarmMandiPrices(
   const farm = await Farm.findById(farmId).select('state district').lean();
   const stateFilter = farm?.state?.trim() || 'Maharashtra';
 
-  const activeCycleCrops = await CropCycle.distinct<string>('crop_name', {
-    farm_id: farmId,
-    status: { $in: ['active', 'planned', 'harvested'] }
-  });
-
-  const commodityMap = new Map<string, string>();
-  for (const name of [...activeCycleCrops, ...WATCHLIST_COMMODITIES]) {
-    const clean = String(name ?? '').trim();
-    if (!clean) continue;
-    const key = clean.toLowerCase();
-    if (!commodityMap.has(key)) {
-      commodityMap.set(key, clean);
-    }
-  }
-
-  const commodities = Array.from(commodityMap.values());
-  let totalUpserted = 0;
-  let lastFetchedAt = new Date();
-
-  for (const commodity of commodities) {
-    const res = await syncCommodityFromApmc({ state: stateFilter, commodity });
-    totalUpserted += res.upserted;
-    lastFetchedAt = res.fetched_at;
-  }
-
+  const res = await syncStateFromApmc({ state: stateFilter });
   const durationMs = Date.now() - startedAt;
+
   const summary: FarmSyncSummary = {
     farm_id: farmId,
     skipped: false,
     cooldown_active: false,
-    commodities_synced: commodities,
-    rows_upserted: totalUpserted,
+    pages_fetched: res.pages_fetched,
+    distinct_commodities: res.distinct_commodities,
+    distinct_markets: res.distinct_markets,
+    commodities_synced: res.commodities,
+    rows_upserted: res.upserted,
     duration_ms: durationMs,
-    fetched_at: lastFetchedAt.toISOString()
+    fetched_at: res.fetched_at.toISOString()
   };
 
   refreshCooldownCache.set(farmId, { at: Date.now(), summary });
@@ -323,21 +371,157 @@ export async function syncFarmMandiPrices(
     action: 'SYNC_MANDI_FARM',
     entity: 'mandi_prices',
     entityId: farmId,
-    after: summary,
+    after: {
+      pages_fetched: summary.pages_fetched,
+      rows_upserted: summary.rows_upserted,
+      distinct_commodities: summary.distinct_commodities,
+      distinct_markets: summary.distinct_markets,
+      duration_ms: summary.duration_ms
+    },
     source: options.actorUserId ? 'farmer' : 'system'
   });
 
   logger.info(
     {
       farm_id: farmId,
-      commodities_synced: commodities.length,
-      rows_upserted: totalUpserted,
+      state: stateFilter,
+      pages_fetched: res.pages_fetched,
+      rows_upserted: res.upserted,
+      distinct_commodities: res.distinct_commodities,
+      distinct_markets: res.distinct_markets,
       duration_ms: durationMs
     },
-    'Mandi sync completed for farm'
+    'Mandi state-wide sync completed'
   );
 
   return summary;
+}
+
+async function resolveCommodityMasterAndKey(rawInput: string) {
+  await ensureCommoditiesSeeded();
+  const masters = await CommodityMaster.find({ is_active: true })
+    .select('canonical_key canonical_name local_name category aliases')
+    .lean();
+  const resolved = resolveCanonicalCommodity(rawInput, masters);
+  const master = masters.find((m) => m.canonical_key === resolved.canonical_key) ?? null;
+  return {
+    canonical_key: resolved.canonical_key,
+    canonical_name: master?.canonical_name ?? resolved.canonical_name,
+    local_name: master?.local_name ?? resolved.local_name,
+    category: master?.category ?? resolved.category,
+    aliases: master?.aliases ?? []
+  };
+}
+
+export const DEFAULT_MANDI_TRANSPORT_PAISE_PER_QTL_KM = 300;
+export const DEFAULT_ROAD_DISTANCE_FACTOR = 1.3;
+
+export function parseRadiusKmParam(radiusParam?: string | number | null): number | null {
+  if (radiusParam === undefined || radiusParam === null || String(radiusParam).trim() === '') {
+    return 150;
+  }
+  const str = String(radiusParam).trim().toLowerCase();
+  if (str === 'all' || str === '0') {
+    return null;
+  }
+  const num = Number(str);
+  return Number.isFinite(num) && num > 0 ? Math.round(num) : 150;
+}
+
+export function computeRoadDistanceKm(
+  straightLineKm: number | null,
+  roadDistanceFactor: number
+): number | null {
+  if (straightLineKm === null || !Number.isFinite(straightLineKm) || straightLineKm < 0) {
+    return null;
+  }
+  const factor = Number.isFinite(roadDistanceFactor) && roadDistanceFactor >= 1 ? roadDistanceFactor : 1;
+  return Math.round(straightLineKm * factor * 10) / 10;
+}
+
+export function computeTransportPaise(
+  distanceKm: number | null,
+  ratePaisePerQtlKm: number
+): number | null {
+  if (distanceKm === null || !Number.isFinite(distanceKm) || distanceKm < 0) {
+    return null;
+  }
+  return Math.round(distanceKm * Math.max(0, Math.round(ratePaisePerQtlKm)));
+}
+
+export function computeNetPaise(modalPaise: number, transportPaise: number | null): number {
+  return transportPaise !== null ? modalPaise - transportPaise : modalPaise;
+}
+
+async function resolveFarmMarketSettings(farmId: string | null): Promise<{
+  transportRatePaisePerQtlKm: number;
+  roadDistanceFactor: number;
+}> {
+  if (!farmId) {
+    return {
+      transportRatePaisePerQtlKm: DEFAULT_MANDI_TRANSPORT_PAISE_PER_QTL_KM,
+      roadDistanceFactor: DEFAULT_ROAD_DISTANCE_FACTOR
+    };
+  }
+  const farm = await Farm.findById(farmId)
+    .select('settings.mandi_transport_paise_per_qtl_km settings.road_distance_factor')
+    .lean();
+  const rate = farm?.settings?.mandi_transport_paise_per_qtl_km;
+  const factor = farm?.settings?.road_distance_factor;
+  return {
+    transportRatePaisePerQtlKm:
+      typeof rate === 'number' && Number.isFinite(rate) && rate >= 0
+        ? Math.round(rate)
+        : DEFAULT_MANDI_TRANSPORT_PAISE_PER_QTL_KM,
+    roadDistanceFactor:
+      typeof factor === 'number' && Number.isFinite(factor) && factor >= 1 && factor <= 5
+        ? Number(factor)
+        : DEFAULT_ROAD_DISTANCE_FACTOR
+  };
+}
+
+async function resolveFarmReferenceCoords(
+  farmId: string | null
+): Promise<{ lat: number; lng: number } | null> {
+  if (!farmId) return null;
+  const farm = await Farm.findById(farmId).select('owner_user_id village district').lean();
+  if (!farm) return null;
+
+  if (farm.owner_user_id) {
+    const defaultPlace = await UserPlace.findOne({
+      user_id: farm.owner_user_id,
+      is_default: true
+    })
+      .select('lat lng')
+      .lean();
+    if (defaultPlace) {
+      return { lat: defaultPlace.lat, lng: defaultPlace.lng };
+    }
+  }
+
+  const coords = findMaharashtraCoords(farm.village, farm.district);
+  return coords ? { lat: coords.lat, lng: coords.lng } : null;
+}
+
+function extractMarketTown(marketName: string): string {
+  return marketName
+    .replace(/^apmc\s+/i, '')
+    .replace(/\([^)]*\)/g, ' ')
+    .replace(/[-,/].*$/, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function computeDistanceFromFarm(
+  farmCoords: { lat: number; lng: number } | null,
+  market: string,
+  district: string
+): number | null {
+  if (!farmCoords) return null;
+  const town = extractMarketTown(market);
+  const targetCoords = findMaharashtraCoords(town, district);
+  if (!targetCoords) return null;
+  return haversineDistanceKm(farmCoords.lat, farmCoords.lng, targetCoords.lat, targetCoords.lng);
 }
 
 async function getLatestMarketTimestamps(filter: Record<string, unknown> = {}) {
@@ -351,6 +535,464 @@ async function getLatestMarketTimestamps(filter: Record<string, unknown> = {}) {
   };
 }
 
+export async function searchMarketCommodities(params: {
+  farmId: string | null;
+  q?: string;
+  category?: string;
+  district?: string;
+  date?: string;
+}) {
+  assertMarketConfigured();
+  await ensureCommoditiesSeeded();
+
+  const q = params.q?.trim() ?? '';
+  const category = params.category?.trim().toLowerCase() ?? '';
+  const district = params.district?.trim() ?? '';
+  const dateStr = params.date?.trim() ?? '';
+
+  const masterFilter: Record<string, unknown> = { is_active: true };
+  if (category && COMMODITY_CATEGORIES.includes(category as CommodityCategory)) {
+    masterFilter.category = category;
+  }
+  if (q) {
+    const escaped = escapeRegex(q);
+    const norm = normalizeCommodityToken(q);
+    const normEscaped = norm ? escapeRegex(norm) : escaped;
+    const pattern = new RegExp(escaped, 'i');
+    const normPattern = new RegExp(normEscaped, 'i');
+    masterFilter.$or = [
+      { canonical_name: pattern },
+      { canonical_key: normPattern },
+      { local_name: pattern },
+      { aliases: pattern },
+      { aliases: normPattern }
+    ];
+  }
+
+  const masters = await CommodityMaster.find(masterFilter)
+    .sort({ canonical_name: 1 })
+    .lean();
+
+  let matchedKeys = masters.map((m) => m.canonical_key);
+
+  if (matchedKeys.length === 0 && q && !category) {
+    const rawRegex = new RegExp(escapeRegex(q), 'i');
+    const distinctKeys = await MandiPrice.distinct('commodity_key', {
+      $or: [{ commodity: rawRegex }, { commodity_key: rawRegex }]
+    });
+    matchedKeys = distinctKeys.map((k) => String(k));
+  }
+
+  if (matchedKeys.length === 0) {
+    return {
+      items: [],
+      arrival_date: null,
+      is_fallback_date: false
+    };
+  }
+
+  const baseMatch: Record<string, unknown> = {
+    commodity_key: { $in: matchedKeys }
+  };
+  if (district) {
+    baseMatch.district = new RegExp(`^${escapeRegex(district)}$`, 'i');
+  }
+
+  const todayMidnight = getTodayUtcMidnight();
+  const requestedDate = dateStr ? parseDateInput(dateStr) : todayMidnight;
+
+  // Aggregate best quote on requestedDate (if present), otherwise latest available date per commodity.
+  const allRows = await MandiPrice.aggregate<{
+    _id: string;
+    arrival_date: Date;
+    best_modal_paise: number;
+    best_market: string;
+    best_district: string;
+    min_paise: number;
+    max_paise: number;
+    market_count: number;
+    sample_raw: string;
+  }>([
+    { $match: { ...baseMatch, arrival_date: { $lte: requestedDate } } },
+    { $sort: { arrival_date: -1, modal_paise: -1, market: 1 } },
+    {
+      $group: {
+        _id: { commodity_key: '$commodity_key', arrival_date: '$arrival_date' },
+        best_modal_paise: { $first: '$modal_paise' },
+        best_market: { $first: '$market' },
+        best_district: { $first: '$district' },
+        min_paise: { $min: '$min_paise' },
+        max_paise: { $max: '$max_paise' },
+        market_count: { $sum: 1 },
+        sample_raw: { $first: '$commodity' }
+      }
+    },
+    { $sort: { '_id.arrival_date': -1 } },
+    {
+      $group: {
+        _id: '$_id.commodity_key',
+        arrival_date: { $first: '$_id.arrival_date' },
+        best_modal_paise: { $first: '$best_modal_paise' },
+        best_market: { $first: '$best_market' },
+        best_district: { $first: '$best_district' },
+        min_paise: { $first: '$min_paise' },
+        max_paise: { $first: '$max_paise' },
+        market_count: { $first: '$market_count' },
+        sample_raw: { $first: '$sample_raw' }
+      }
+    }
+  ]);
+
+  const quoteByKey = new Map(allRows.map((r) => [r._id, r]));
+  const masterByKey = new Map(masters.map((m) => [m.canonical_key, m]));
+
+  let latestArrival: Date | null = null;
+  let anyFallback = false;
+
+  const items = matchedKeys
+    .map((key) => {
+      const m = masterByKey.get(key);
+      const quote = quoteByKey.get(key);
+      const arrivalDate = quote?.arrival_date ?? null;
+      const isFallback = Boolean(
+        arrivalDate && arrivalDate.getTime() < requestedDate.getTime()
+      );
+      if (isFallback) anyFallback = true;
+      if (arrivalDate && (!latestArrival || arrivalDate > latestArrival)) {
+        latestArrival = arrivalDate;
+      }
+
+      return {
+        commodity_key: key,
+        canonical_name: m?.canonical_name ?? quote?.sample_raw ?? key,
+        local_name: m?.local_name ?? '',
+        category: m?.category ?? 'other',
+        aliases: m?.aliases ?? [],
+        best_modal_paise: quote?.best_modal_paise ?? null,
+        best_market: quote?.best_market ?? null,
+        best_district: quote?.best_district ?? null,
+        min_paise: quote?.min_paise ?? null,
+        max_paise: quote?.max_paise ?? null,
+        market_count: quote?.market_count ?? 0,
+        arrival_date: arrivalDate,
+        is_fallback_date: isFallback
+      };
+    })
+    // Hide unquoted commodities when filtering by district/date, or sort quoted first when searching generally
+    .filter((item) => (!district && !dateStr ? true : item.market_count > 0))
+    .sort((a, b) => {
+      if (b.market_count !== a.market_count) return b.market_count - a.market_count;
+      return a.canonical_name.localeCompare(b.canonical_name);
+    });
+
+  return {
+    items,
+    arrival_date: latestArrival,
+    is_fallback_date: anyFallback
+  };
+}
+
+export async function getMarketCommodityDetail(params: {
+  farmId: string | null;
+  key: string;
+  district?: string;
+  date?: string;
+  days?: number;
+  radius_km?: string | number | null;
+}) {
+  assertMarketConfigured();
+  const days = Math.min(90, Math.max(1, params.days ?? 30));
+  const radiusKm = parseRadiusKmParam(params.radius_km);
+  const resolved = await resolveCommodityMasterAndKey(params.key);
+  const district = params.district?.trim() ?? '';
+
+  const baseFilter: Record<string, unknown> = { commodity_key: resolved.canonical_key };
+  if (district) {
+    baseFilter.district = new RegExp(`^${escapeRegex(district)}$`, 'i');
+  }
+
+  const todayMidnight = getTodayUtcMidnight();
+  const requestedDate = params.date?.trim() ? parseDateInput(params.date.trim()) : todayMidnight;
+
+  let latestRow = await MandiPrice.findOne({ ...baseFilter, arrival_date: requestedDate })
+    .sort({ arrival_date: -1 })
+    .select('arrival_date fetched_at')
+    .lean();
+
+  let isFallbackDate = false;
+  if (!latestRow) {
+    latestRow = await MandiPrice.findOne({ ...baseFilter, arrival_date: { $lte: requestedDate } })
+      .sort({ arrival_date: -1 })
+      .select('arrival_date fetched_at')
+      .lean();
+    if (!latestRow) {
+      latestRow = await MandiPrice.findOne(baseFilter)
+        .sort({ arrival_date: -1 })
+        .select('arrival_date fetched_at')
+        .lean();
+    }
+    if (latestRow && latestRow.arrival_date.getTime() < requestedDate.getTime()) {
+      isFallbackDate = true;
+    }
+  }
+
+  const targetDate = latestRow?.arrival_date ?? null;
+  const [farmCoords, farmMarketSettings] = await Promise.all([
+    resolveFarmReferenceCoords(params.farmId),
+    resolveFarmMarketSettings(params.farmId)
+  ]);
+  const { transportRatePaisePerQtlKm, roadDistanceFactor } = farmMarketSettings;
+
+  const mandiRows = targetDate
+    ? await MandiPrice.find({ ...baseFilter, arrival_date: targetDate })
+        .sort({ modal_paise: -1, market: 1 })
+        .lean()
+    : [];
+
+  // Previous date prices per market
+  const prevMap = new Map<string, number>();
+  if (targetDate && mandiRows.length > 0) {
+    const prevAgg = await MandiPrice.aggregate<{ _id: string; modal_paise: number }>([
+      {
+        $match: {
+          commodity_key: resolved.canonical_key,
+          market: { $in: mandiRows.map((r) => r.market) },
+          arrival_date: { $lt: targetDate }
+        }
+      },
+      { $sort: { arrival_date: -1 } },
+      { $group: { _id: '$market', modal_paise: { $first: '$modal_paise' } } }
+    ]);
+    for (const p of prevAgg) {
+      prevMap.set(p._id, p.modal_paise);
+    }
+  }
+
+  const enriched = mandiRows.map((r) => {
+    const prevPaise = prevMap.get(r.market) ?? null;
+    const changePaise = prevPaise !== null ? r.modal_paise - prevPaise : 0;
+    const distanceKm = computeDistanceFromFarm(farmCoords, r.market, r.district);
+    const roadDistanceKm = computeRoadDistanceKm(distanceKm, roadDistanceFactor);
+    const transportPaise = computeTransportPaise(roadDistanceKm, transportRatePaisePerQtlKm);
+    const netPaise = computeNetPaise(r.modal_paise, transportPaise);
+    return {
+      id: r._id.toString(),
+      commodity: r.commodity,
+      commodity_key: r.commodity_key,
+      market: r.market,
+      district: r.district,
+      state: r.state,
+      variety: r.variety,
+      grade: r.grade,
+      arrival_date: r.arrival_date,
+      min_paise: r.min_paise,
+      max_paise: r.max_paise,
+      modal_paise: r.modal_paise,
+      prev_modal_paise: prevPaise,
+      change_paise: changePaise,
+      unit: r.unit,
+      fetched_at: r.fetched_at,
+      distance_km: distanceKm,
+      road_distance_km: roadDistanceKm,
+      transport_paise: transportPaise,
+      net_paise: netPaise,
+      is_best_price: false
+    };
+  });
+
+  const withinRadius =
+    radiusKm !== null && farmCoords
+      ? enriched.filter((item) => item.distance_km !== null && item.distance_km <= radiusKm)
+      : enriched;
+
+  withinRadius.sort(
+    (a, b) =>
+      b.net_paise - a.net_paise ||
+      b.modal_paise - a.modal_paise ||
+      a.market.localeCompare(b.market)
+  );
+
+  const mandis = withinRadius.map((item, index) => ({
+    ...item,
+    is_best_price: index === 0 && item.net_paise > 0
+  }));
+
+  // 30-day state modal price trend (daily average across mandis)
+  const sinceDate = new Date(
+    Date.UTC(
+      todayMidnight.getUTCFullYear(),
+      todayMidnight.getUTCMonth(),
+      todayMidnight.getUTCDate() - days
+    )
+  );
+
+  const stateTrendRows = await MandiPrice.aggregate<{
+    _id: Date;
+    modal_paise: number;
+    min_paise: number;
+    max_paise: number;
+    market_count: number;
+  }>([
+    {
+      $match: {
+        commodity_key: resolved.canonical_key,
+        arrival_date: { $gte: sinceDate }
+      }
+    },
+    {
+      $group: {
+        _id: '$arrival_date',
+        modal_paise: { $avg: '$modal_paise' },
+        min_paise: { $min: '$min_paise' },
+        max_paise: { $max: '$max_paise' },
+        market_count: { $sum: 1 }
+      }
+    },
+    { $sort: { _id: 1 } }
+  ]);
+
+  const farmRealisedPaisePerQuintal = await computeFarmRealisedPrice(
+    params.farmId,
+    resolved.canonical_key
+  );
+
+  return {
+    commodity: {
+      commodity_key: resolved.canonical_key,
+      canonical_name: resolved.canonical_name,
+      local_name: resolved.local_name,
+      category: resolved.category,
+      aliases: resolved.aliases
+    },
+    arrival_date: targetDate,
+    fetched_at: latestRow?.fetched_at ?? null,
+    is_fallback_date: isFallbackDate,
+    days,
+    radius_km: radiusKm,
+    transport_rate_paise_per_qtl_km: transportRatePaisePerQtlKm,
+    road_distance_factor: roadDistanceFactor,
+    total_mandis_all_radii: enriched.length,
+    farm_realised_paise_per_quintal: farmRealisedPaisePerQuintal,
+    mandis,
+    trend: stateTrendRows.map((r) => ({
+      arrival_date: r._id,
+      modal_paise: Math.round(r.modal_paise),
+      min_paise: Math.round(r.min_paise),
+      max_paise: Math.round(r.max_paise),
+      market_count: r.market_count
+    }))
+  };
+}
+
+export async function listMarketMandis(params: {
+  farmId: string | null;
+  district?: string;
+  q?: string;
+}) {
+  assertMarketConfigured();
+  const district = params.district?.trim() ?? '';
+  const q = params.q?.trim() ?? '';
+
+  const match: Record<string, unknown> = {};
+  if (district) {
+    match.district = new RegExp(`^${escapeRegex(district)}$`, 'i');
+  }
+  if (q) {
+    const regex = new RegExp(escapeRegex(q), 'i');
+    match.$or = [{ market: regex }, { district: regex }];
+  }
+
+  const [rows, farmCoords, farmMarketSettings] = await Promise.all([
+    MandiPrice.aggregate<{
+      _id: string;
+      district: string;
+      state: string;
+      latest_arrival_date: Date;
+      commodity_keys: string[];
+    }>([
+      ...(Object.keys(match).length > 0 ? [{ $match: match }] : []),
+      { $sort: { arrival_date: -1 } },
+      {
+        $group: {
+          _id: '$market',
+          district: { $first: '$district' },
+          state: { $first: '$state' },
+          latest_arrival_date: { $max: '$arrival_date' },
+          commodity_keys: { $addToSet: '$commodity_key' }
+        }
+      }
+    ]),
+    resolveFarmReferenceCoords(params.farmId),
+    resolveFarmMarketSettings(params.farmId)
+  ]);
+
+  const items = rows
+    .map((r) => {
+      const distanceKm = computeDistanceFromFarm(farmCoords, r._id, r.district);
+      const roadDistanceKm = computeRoadDistanceKm(
+        distanceKm,
+        farmMarketSettings.roadDistanceFactor
+      );
+      return {
+        market: r._id,
+        district: r.district,
+        state: r.state,
+        commodity_count: r.commodity_keys.length,
+        latest_arrival_date: r.latest_arrival_date,
+        distance_km: distanceKm,
+        road_distance_km: roadDistanceKm
+      };
+    })
+    .sort((a, b) => {
+      if (a.distance_km !== null && b.distance_km !== null && a.distance_km !== b.distance_km) {
+        return a.distance_km - b.distance_km;
+      }
+      if (a.distance_km !== null && b.distance_km === null) return -1;
+      if (a.distance_km === null && b.distance_km !== null) return 1;
+      return a.market.localeCompare(b.market);
+    });
+
+  return { items };
+}
+
+export async function listCommoditiesMaster(filters: { category?: string; q?: string }) {
+  await ensureCommoditiesSeeded();
+  const query: Record<string, unknown> = {};
+  if (
+    filters.category &&
+    COMMODITY_CATEGORIES.includes(filters.category.trim().toLowerCase() as CommodityCategory)
+  ) {
+    query.category = filters.category.trim().toLowerCase();
+  }
+  if (filters.q?.trim()) {
+    const regex = new RegExp(escapeRegex(filters.q.trim()), 'i');
+    query.$or = [{ canonical_name: regex }, { local_name: regex }, { aliases: regex }];
+  }
+  return CommodityMaster.find(query).sort({ canonical_name: 1 }).lean();
+}
+
+const updateCommodityMasterSchema = z.object({
+  canonical_name: z.string().trim().min(1).optional(),
+  local_name: z.string().trim().optional(),
+  category: z.enum(COMMODITY_CATEGORIES).optional(),
+  aliases: z.array(z.string().trim().min(1)).optional(),
+  is_active: z.boolean().optional()
+});
+
+export async function updateCommodityMaster(key: string, rawBody: unknown) {
+  await ensureCommoditiesSeeded();
+  const patch = updateCommodityMasterSchema.parse(rawBody);
+  const updated = await CommodityMaster.findOneAndUpdate(
+    { canonical_key: key.trim().toLowerCase() },
+    { $set: patch },
+    { new: true }
+  ).lean();
+  if (!updated) {
+    throw new AppError(404, 'NOT_FOUND', 'Commodity not found');
+  }
+  return updated;
+}
+
 export async function getMarketPrices(req: Request) {
   assertMarketConfigured();
   const { page, limit, skip } = parsePagination(req);
@@ -359,12 +1001,18 @@ export async function getMarketPrices(req: Request) {
   const rawCommodity =
     typeof req.query.commodity === 'string' ? req.query.commodity.trim() : '';
   if (rawCommodity) {
-    baseFilter.commodity_key = rawCommodity.toLowerCase();
+    const resolved = await resolveCommodityMasterAndKey(rawCommodity);
+    baseFilter.commodity_key = resolved.canonical_key;
   }
   const rawDistrict =
     typeof req.query.district === 'string' ? req.query.district.trim() : '';
   if (rawDistrict) {
-    baseFilter.district = new RegExp(`^${rawDistrict.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i');
+    baseFilter.district = new RegExp(`^${escapeRegex(rawDistrict)}$`, 'i');
+  }
+  const rawMarket =
+    typeof req.query.market === 'string' ? req.query.market.trim() : '';
+  if (rawMarket) {
+    baseFilter.market = new RegExp(`^${escapeRegex(rawMarket)}$`, 'i');
   }
 
   let targetDate: Date | null = null;
@@ -402,10 +1050,7 @@ export async function getMarketPrices(req: Request) {
     };
   }
 
-  const todayUtc = new Date();
-  const todayMidnight = new Date(
-    Date.UTC(todayUtc.getUTCFullYear(), todayUtc.getUTCMonth(), todayUtc.getUTCDate())
-  );
+  const todayMidnight = getTodayUtcMidnight();
   if (!requestedDateStr && targetDate.getTime() < todayMidnight.getTime()) {
     isFallbackDate = true;
   }
@@ -416,7 +1061,6 @@ export async function getMarketPrices(req: Request) {
     MandiPrice.countDocuments(queryFilter)
   ]);
 
-  // Look up previous arrival_date prices per (commodity_key, market) for day-over-day change
   const marketKeys = rows.map((r) => ({ commodity_key: r.commodity_key, market: r.market }));
   const prevMap = new Map<string, number>();
 
@@ -470,20 +1114,29 @@ export async function getMarketPrices(req: Request) {
 
 export async function getMarketCommodities() {
   assertMarketConfigured();
-  const [agg, metaDates] = await Promise.all([
+  await ensureCommoditiesSeeded();
+  const [agg, masters, metaDates] = await Promise.all([
     MandiPrice.aggregate<{ _id: string; commodity: string; count: number }>([
       { $group: { _id: '$commodity_key', commodity: { $first: '$commodity' }, count: { $sum: 1 } } },
       { $sort: { commodity: 1 } }
     ]),
+    CommodityMaster.find({ is_active: true }).lean(),
     getLatestMarketTimestamps()
   ]);
 
+  const masterByKey = new Map(masters.map((m) => [m.canonical_key, m]));
+
   return {
-    items: agg.map((c) => ({
-      commodity_key: c._id,
-      commodity: c.commodity,
-      count: c.count
-    })),
+    items: agg.map((c) => {
+      const m = masterByKey.get(c._id);
+      return {
+        commodity_key: c._id,
+        commodity: m?.canonical_name ?? c.commodity,
+        local_name: m?.local_name ?? '',
+        category: m?.category ?? 'other',
+        count: c.count
+      };
+    }),
     ...metaDates
   };
 }
@@ -492,7 +1145,8 @@ export async function getMarketDistricts(commodity?: string) {
   assertMarketConfigured();
   const filter: Record<string, unknown> = { district: { $ne: '' } };
   if (commodity?.trim()) {
-    filter.commodity_key = commodity.trim().toLowerCase();
+    const resolved = await resolveCommodityMasterAndKey(commodity.trim());
+    filter.commodity_key = resolved.canonical_key;
   }
   const [districts, metaDates] = await Promise.all([
     MandiPrice.distinct('district', filter),
@@ -508,6 +1162,46 @@ export async function getMarketDistricts(commodity?: string) {
   };
 }
 
+async function computeFarmRealisedPrice(
+  farmId: string | null,
+  commodityKey: string
+): Promise<number | null> {
+  if (!farmId || !commodityKey) return null;
+  const farmCycles = await CropCycle.find({
+    farm_id: farmId,
+    crop_name: new RegExp(escapeRegex(commodityKey), 'i')
+  })
+    .select('_id')
+    .lean();
+  const cIds = farmCycles.map((c) => c._id);
+  if (cIds.length === 0) return null;
+
+  const sales = await Sale.find({
+    farm_id: farmId,
+    cycle_id: { $in: cIds },
+    status: { $ne: 'void' }
+  })
+    .select('net_paise quantity unit')
+    .lean();
+
+  let totalNetPaise = 0;
+  let totalQuintals = 0;
+  for (const s of sales) {
+    const unitLower = s.unit.toLowerCase();
+    const conv = convertRateToPerQuintalPaise(100, unitLower);
+    if (!conv.convertible || s.quantity <= 0) continue;
+    const quintals =
+      unitLower === 'kg' || unitLower === 'kgs' || unitLower === 'kilogram'
+        ? s.quantity / 100
+        : unitLower === 'tonne' || unitLower === 'ton' || unitLower === 'mt'
+          ? s.quantity * 10
+          : s.quantity;
+    totalNetPaise += s.net_paise;
+    totalQuintals += quintals;
+  }
+  return totalQuintals > 0 ? Math.round(totalNetPaise / totalQuintals) : null;
+}
+
 export async function getMarketTrend(params: {
   farmId: string | null;
   commodity: string;
@@ -516,7 +1210,8 @@ export async function getMarketTrend(params: {
 }) {
   assertMarketConfigured();
   const days = Math.min(90, Math.max(1, params.days ?? 30));
-  const commodityKey = params.commodity.trim().toLowerCase();
+  const resolved = await resolveCommodityMasterAndKey(params.commodity);
+  const commodityKey = resolved.canonical_key;
 
   let selectedMarket = params.market?.trim() || '';
   if (!selectedMarket) {
@@ -539,50 +1234,10 @@ export async function getMarketTrend(params: {
 
   const chronological = [...rows].reverse();
   const latestRow = rows[0] ?? null;
-
-  // Compute farm's realised average sale price per quintal for matching crop cycles
-  let farmRealisedPaisePerQuintal: number | null = null;
-  if (params.farmId && commodityKey) {
-    const farmCycles = await CropCycle.find({
-      farm_id: params.farmId,
-      crop_name: new RegExp(commodityKey.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i')
-    })
-      .select('_id')
-      .lean();
-    const cIds = farmCycles.map((c) => c._id);
-    if (cIds.length > 0) {
-      const sales = await Sale.find({
-        farm_id: params.farmId,
-        cycle_id: { $in: cIds },
-        status: { $ne: 'void' }
-      })
-        .select('net_paise quantity unit')
-        .lean();
-
-      let totalNetPaise = 0;
-      let totalQuintals = 0;
-      for (const s of sales) {
-        const unitLower = s.unit.toLowerCase();
-        const conv = convertRateToPerQuintalPaise(100, unitLower);
-        if (!conv.convertible || s.quantity <= 0) continue;
-        // convertRateToPerQuintalPaise(rate, unit): 100 paise/kg -> 10000 paise/qtl (100x), 100 paise/qtl -> 100, 100 paise/tonne -> 10
-        const quintals =
-          unitLower === 'kg' || unitLower === 'kgs' || unitLower === 'kilogram'
-            ? s.quantity / 100
-            : unitLower === 'tonne' || unitLower === 'ton' || unitLower === 'mt'
-              ? s.quantity * 10
-              : s.quantity;
-        totalNetPaise += s.net_paise;
-        totalQuintals += quintals;
-      }
-      if (totalQuintals > 0) {
-        farmRealisedPaisePerQuintal = Math.round(totalNetPaise / totalQuintals);
-      }
-    }
-  }
+  const farmRealisedPaisePerQuintal = await computeFarmRealisedPrice(params.farmId, commodityKey);
 
   return {
-    commodity: latestRow?.commodity ?? params.commodity,
+    commodity: latestRow?.commodity ?? resolved.canonical_name,
     commodity_key: commodityKey,
     market: selectedMarket,
     days,
@@ -641,11 +1296,12 @@ export async function getYourCropsToday(req: Request) {
   let latestFetched: Date | null = null;
 
   for (const crop of cropNames) {
-    const key = crop.toLowerCase();
+    const resolved = await resolveCommodityMasterAndKey(crop);
+    const key = resolved.canonical_key;
     const districtMatch = farm?.district
       ? await MandiPrice.findOne({
           commodity_key: key,
-          district: new RegExp(farm.district.trim(), 'i')
+          district: new RegExp(escapeRegex(farm.district.trim()), 'i')
         })
           .sort({ arrival_date: -1, fetched_at: -1 })
           .lean()

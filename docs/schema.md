@@ -19,7 +19,7 @@ Generated from Mongoose models in `server/src/db/models/`. Every collection uses
 | `language` | String | enum: [mr, hi, en]; default: "mr" |
 | `plan` | String | default: "free" |
 | `is_active` | Boolean | default: true |
-| `settings` | Embedded | day_hours, overtime_multiplier, labour_advance_limit_paise, transport_as_deduction, worker_self_mark (default false) |
+| `settings` | Embedded | day_hours, overtime_multiplier, labour_advance_limit_paise, transport_as_deduction, worker_self_mark (default false), mandi_transport_paise_per_qtl_km (default 300), road_distance_factor (default 1.3) |
 | `_id` | ObjectId | - |
 | `created_at` | Date | - |
 | `updated_at` | Date | - |
@@ -532,6 +532,8 @@ Generated from Mongoose models in `server/src/db/models/`. Every collection uses
 
 **Indexes:**
 - `{"commodity_key":1,"market":1,"arrival_date":1}` ({"unique":true,"background":true})
+- `{"arrival_date":-1,"commodity_key":1}` ({"background":true})
+- `{"market":1,"arrival_date":-1}` ({"background":true})
 
 ## 20. `weather_cache`
 
@@ -562,6 +564,8 @@ Generated from Mongoose models in `server/src/db/models/`. Every collection uses
 | `label` | String | required |
 | `lat` | Number | required |
 | `lng` | Number | required |
+| `source` | String | enum: [`pinned`, `lgd`, `lgd_taluka_centre`, `nominatim`, `openweather`, `manual`]; default: `"manual"` |
+| `accuracy_m` | Number | default: null (browser geolocation accuracy in metres for `pinned` places) |
 | `is_default` | Boolean | default: false |
 | `sort_order` | Number | default: 0 |
 | `_id` | ObjectId | - |
@@ -570,3 +574,54 @@ Generated from Mongoose models in `server/src/db/models/`. Every collection uses
 
 **Indexes:**
 - `{"user_id":1}` ({"background":true})
+
+## 22. `commodities`
+
+**Purpose:** Seeded and editable commodity master used to canonicalize raw APMC commodity names and support English/Marathi/alias search.
+
+| Field | Type | Constraints / Default |
+| --- | --- | --- |
+| `canonical_name` | String | required |
+| `canonical_key` | String | required; unique; lowercase |
+| `local_name` | String | default: "" (Marathi) |
+| `category` | String | required; enum: [vegetable, fruit, grain, pulse, spice, other] |
+| `aliases` | Array&lt;String&gt; | default: [] |
+| `is_active` | Boolean | default: true |
+| `_id` | ObjectId | - |
+| `created_at` | Date | - |
+| `updated_at` | Date | - |
+
+**Indexes:**
+- `{"canonical_key":1}` ({"unique":true,"background":true})
+- `{"category":1,"canonical_name":1}` ({"background":true})
+- `{"aliases":1}` ({"background":true})
+
+## 23. `villages`
+
+**Purpose:** Local village gazetteer imported from India LGD (`data.gov.in`) and matched with GeoNames India coordinates (`CC BY 4.0`).
+
+| Field | Type | Constraints / Default |
+| --- | --- | --- |
+| `lgd_code` | Number | optional; unique sparse |
+| `name` | String | required |
+| `name_local` | String | default: "" (Marathi / Devanagari) |
+| `aliases` | Array&lt;String&gt; | default: [] |
+| `district` | String | default: "" |
+| `subdistrict` | String | default: "" |
+| `state` | String | default: "Maharashtra" |
+| `pincode` | String | default: "" |
+| `lat` | Number | default: null |
+| `lng` | Number | default: null |
+| `source` | String | required; enum: [lgd, geonames, lgd+geonames, nominatim] |
+| `_id` | ObjectId | - |
+| `created_at` | Date | - |
+| `updated_at` | Date | - |
+
+**Indexes:**
+- `{"lgd_code":1}` ({"unique":true,"sparse":true,"background":true})
+- `{"name":1}` ({"background":true})
+- `{"name_local":1}` ({"background":true})
+- `{"pincode":1}` ({"background":true})
+- `{"aliases":1}` ({"background":true})
+- `{"district":1,"subdistrict":1}` ({"background":true})
+- Text index on `name`, `name_local`, `aliases`, `district`, `subdistrict` (`default_language: "none"`)

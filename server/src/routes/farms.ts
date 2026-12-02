@@ -20,7 +20,9 @@ const updateFarmSchema = z.object({
       overtime_multiplier: z.coerce.number().positive().max(5).optional(),
       labour_advance_limit_paise: z.coerce.number().int().nonnegative().optional(),
       transport_as_deduction: z.boolean().optional(),
-      worker_self_mark: z.boolean().optional()
+      worker_self_mark: z.boolean().optional(),
+      mandi_transport_paise_per_qtl_km: z.coerce.number().int().nonnegative().max(10000).optional(),
+      road_distance_factor: z.coerce.number().min(1).max(5).optional()
     })
     .optional()
 });

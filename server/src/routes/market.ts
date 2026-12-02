@@ -4,11 +4,16 @@ import { authenticate, authorize } from '../middleware/auth.js';
 import { attachScope } from '../middleware/scope.js';
 import {
   getMarketCommodities,
+  getMarketCommodityDetail,
   getMarketDistricts,
   getMarketPrices,
   getMarketTrend,
   getYourCropsToday,
-  syncFarmMandiPrices
+  listCommoditiesMaster,
+  listMarketMandis,
+  searchMarketCommodities,
+  syncFarmMandiPrices,
+  updateCommodityMaster
 } from '../services/mandi.service.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { AppError } from '../utils/errors.js';
@@ -16,6 +21,78 @@ import { ok } from '../utils/respond.js';
 
 const router = Router();
 router.use(authenticate, attachScope);
+
+router.get(
+  '/search',
+  asyncHandler(async (req, res) => {
+    const scope = getScope(req);
+    const data = await searchMarketCommodities({
+      farmId: scope.farmId,
+      q: typeof req.query.q === 'string' ? req.query.q : undefined,
+      category: typeof req.query.category === 'string' ? req.query.category : undefined,
+      district: typeof req.query.district === 'string' ? req.query.district : undefined,
+      date: typeof req.query.date === 'string' ? req.query.date : undefined
+    });
+    ok(res, data);
+  })
+);
+
+router.get(
+  '/commodity/:key',
+  asyncHandler(async (req, res) => {
+    const scope = getScope(req);
+    const key = String(req.params.key ?? '').trim();
+    if (!key) {
+      throw new AppError(400, 'VALIDATION_FAILED', 'Commodity key is required');
+    }
+    const daysRaw = req.query.days ? Number(req.query.days) : 30;
+    const radiusRaw =
+      typeof req.query.radius_km === 'string' ? req.query.radius_km.trim() : undefined;
+    const data = await getMarketCommodityDetail({
+      farmId: scope.farmId,
+      key,
+      district: typeof req.query.district === 'string' ? req.query.district : undefined,
+      date: typeof req.query.date === 'string' ? req.query.date : undefined,
+      days: Number.isFinite(daysRaw) ? daysRaw : 30,
+      radius_km: radiusRaw
+    });
+    ok(res, data);
+  })
+);
+
+router.get(
+  '/mandis',
+  asyncHandler(async (req, res) => {
+    const scope = getScope(req);
+    const data = await listMarketMandis({
+      farmId: scope.farmId,
+      district: typeof req.query.district === 'string' ? req.query.district : undefined,
+      q: typeof req.query.q === 'string' ? req.query.q : undefined
+    });
+    ok(res, data);
+  })
+);
+
+router.get(
+  '/commodities-master',
+  asyncHandler(async (req, res) => {
+    const items = await listCommoditiesMaster({
+      category: typeof req.query.category === 'string' ? req.query.category : undefined,
+      q: typeof req.query.q === 'string' ? req.query.q : undefined
+    });
+    ok(res, { items });
+  })
+);
+
+router.patch(
+  '/commodities-master/:key',
+  authorize('owner', 'superadmin'),
+  asyncHandler(async (req, res) => {
+    const key = String(req.params.key ?? '').trim();
+    const updated = await updateCommodityMaster(key, req.body);
+    ok(res, updated);
+  })
+);
 
 router.get(
   '/prices',

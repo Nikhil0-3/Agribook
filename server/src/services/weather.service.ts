@@ -3,11 +3,14 @@ import mongoose from 'mongoose';
 import { env } from '../config/env.js';
 import { logger } from '../config/logger.js';
 import { MAHARASHTRA_PLACES, resolveMaharashtraCoords } from '../db/maharashtraPlaces.js';
+import { lookupNominatimVillage } from '../db/nominatimClient.js';
+import { normalizeGazetteerName, searchLocalVillages } from '../db/villageGazetteer.js';
 import CropCycle from '../db/models/CropCycle.js';
 import Expense from '../db/models/Expense.js';
 import Farm from '../db/models/Farm.js';
 import User from '../db/models/User.js';
-import UserPlace from '../db/models/UserPlace.js';
+import UserPlace, { type UserPlaceSource } from '../db/models/UserPlace.js';
+import Village from '../db/models/Village.js';
 import WeatherCache from '../db/models/WeatherCache.js';
 import { AppError } from '../utils/errors.js';
 
@@ -473,25 +476,157 @@ async function fetchOpenWeatherForecastCached(lat: number, lng: number): Promise
   }
 }
 
+export function normalizePlaceSource(rawSource?: string | null, label?: string | null): UserPlaceSource {
+  const s = (rawSource ?? '').trim().toLowerCase();
+  if (s === 'pinned') return 'pinned';
+  if (s === 'lgd_taluka_centre' || s.includes('taluka')) return 'lgd_taluka_centre';
+  if (label && /taluka\s+cent(?:re|er)/i.test(label) && s !== 'nominatim' && s !== 'openweather') {
+    return 'lgd_taluka_centre';
+  }
+  if (s === 'lgd' || s === 'geonames' || s === 'lgd+geonames' || s.startsWith('lgd')) return 'lgd';
+  if (s === 'nominatim') return 'nominatim';
+  if (s === 'openweather') return 'openweather';
+  return 'manual';
+}
+
+export async function backfillTalukaCentrePlaceSources(): Promise<{
+  checked: number;
+  updated_sources: number;
+  deduped_defaults: number;
+}> {
+  const centroidAgg = await Village.aggregate<{ lat: number; lng: number }>([
+    {
+      $match: {
+        source: { $ne: 'nominatim' },
+        subdistrict: { $nin: ['', null] },
+        lat: { $ne: null },
+        lng: { $ne: null }
+      }
+    },
+    {
+      $group: {
+        _id: { district: { $toLower: '$district' }, subdistrict: { $toLower: '$subdistrict' } },
+        lat: { $avg: '$lat' },
+        lng: { $avg: '$lng' }
+      }
+    }
+  ]);
+
+  const centroidKeys = new Set<string>();
+  const addKey = (lat: number, lng: number) => {
+    centroidKeys.add(`${lat.toFixed(4)},${lng.toFixed(4)}`);
+  };
+  for (const c of centroidAgg) {
+    if (Number.isFinite(c.lat) && Number.isFinite(c.lng)) {
+      addKey(Number(c.lat.toFixed(5)), Number(c.lng.toFixed(5)));
+    }
+  }
+  for (const p of MAHARASHTRA_PLACES) {
+    addKey(p.lat, p.lng);
+  }
+
+  const allPlaces = await UserPlace.find({}).sort({ is_default: -1, sort_order: 1, created_at: 1 });
+  let updatedSources = 0;
+  let dedupedDefaults = 0;
+
+  const seenDefaultUsers = new Set<string>();
+  for (const doc of allPlaces) {
+    let dirty = false;
+    const coordKey = `${Number(doc.lat).toFixed(4)},${Number(doc.lng).toFixed(4)}`;
+    const hasTalukaLabel = /taluka\s+cent(?:re|er)/i.test(doc.label);
+    const isCentroidMatch = centroidKeys.has(coordKey);
+
+    if (doc.source !== 'pinned') {
+      if (hasTalukaLabel || isCentroidMatch) {
+        if (doc.source !== 'lgd_taluka_centre') {
+          doc.source = 'lgd_taluka_centre';
+          dirty = true;
+          updatedSources += 1;
+        }
+      } else {
+        const norm = normalizePlaceSource(doc.source, doc.label);
+        if (doc.source !== norm) {
+          doc.source = norm;
+          dirty = true;
+          updatedSources += 1;
+        }
+      }
+    }
+
+    const uid = String(doc.user_id);
+    if (doc.is_default) {
+      if (seenDefaultUsers.has(uid)) {
+        doc.is_default = false;
+        dirty = true;
+        dedupedDefaults += 1;
+      } else {
+        seenDefaultUsers.add(uid);
+      }
+    }
+
+    if (dirty) {
+      await doc.save();
+    }
+  }
+
+  return {
+    checked: allPlaces.length,
+    updated_sources: updatedSources,
+    deduped_defaults: dedupedDefaults
+  };
+}
+
 export async function ensureDefaultPlaceForUser(userId: string, farmId: string | null) {
   const existing = await UserPlace.find({ user_id: userId })
     .sort({ is_default: -1, sort_order: 1, created_at: 1 })
     .lean();
 
   if (existing.length > 0) {
-    return existing.map((p) => ({ ...p, id: p._id.toString() }));
+    const staleIds: string[] = [];
+    const normalized = existing.map((p) => {
+      const nextSource = normalizePlaceSource(p.source, p.label);
+      if (p.source !== nextSource) {
+        staleIds.push(p._id.toString());
+        void UserPlace.updateOne({ _id: p._id }, { $set: { source: nextSource } }).catch(() => {});
+      }
+      return { ...p, source: nextSource, id: p._id.toString() };
+    });
+    return normalized;
   }
 
   const farm = farmId
-    ? await Farm.findById(farmId).select('village district name').lean()
+    ? await Farm.findById(farmId).select('village taluka district name').lean()
     : null;
-  const resolved = resolveMaharashtraCoords(farm?.village, farm?.district);
+
+  if (farm?.village) {
+    const villageHits = await searchLocalVillages(farm.village, {
+      districtHint: farm.district,
+      limit: 1
+    });
+    if (villageHits[0]) {
+      const created = await UserPlace.create({
+        user_id: userId,
+        label: villageHits[0].name,
+        lat: villageHits[0].lat,
+        lng: villageHits[0].lng,
+        source: normalizePlaceSource(villageHits[0].source, villageHits[0].name),
+        accuracy_m: null,
+        is_default: true,
+        sort_order: 0
+      });
+      return [{ ...created.toObject(), id: created._id.toString() }];
+    }
+  }
+
+  const resolved = resolveMaharashtraCoords(farm?.village || farm?.taluka, farm?.district);
 
   const created = await UserPlace.create({
     user_id: userId,
     label: resolved.label,
     lat: resolved.lat,
     lng: resolved.lng,
+    source: 'lgd_taluka_centre',
+    accuracy_m: null,
     is_default: true,
     sort_order: 0
   });
@@ -508,7 +643,7 @@ export async function resolvePlaceForUser(userId: string, farmId: string | null,
     }
     return found;
   }
-  return places.find((p) => p.is_default) ?? places[0]!;
+  return places.find((p) => p.is_default) ?? places.find((p) => p.source === 'pinned') ?? places[0]!;
 }
 
 export async function getWeatherCurrent(userId: string, farmId: string | null, placeId?: string) {
@@ -517,7 +652,15 @@ export async function getWeatherCurrent(userId: string, farmId: string | null, p
   const nasa = await fetchNasaDailyCached(place.lat, place.lng);
 
   return {
-    place: { id: place.id, label: place.label, lat: place.lat, lng: place.lng, is_default: place.is_default },
+    place: {
+      id: place.id,
+      label: place.label,
+      lat: place.lat,
+      lng: place.lng,
+      source: place.source ?? 'manual',
+      accuracy_m: place.accuracy_m ?? null,
+      is_default: place.is_default
+    },
     weather_api_enabled: isWeatherApiConfigured(),
     current: owm.current,
     latest_nasa: nasa.points[nasa.points.length - 1] ?? null,
@@ -759,144 +902,417 @@ export async function listUserPlaces(userId: string, farmId: string | null) {
   return ensureDefaultPlaceForUser(userId, farmId);
 }
 
+export interface SerializedUserPlace {
+  id: string;
+  user_id: unknown;
+  label: string;
+  lat: number;
+  lng: number;
+  source: UserPlaceSource;
+  accuracy_m: number | null;
+  is_default: boolean;
+  sort_order: number;
+  created_at?: Date;
+  updated_at?: Date;
+}
+
+function serializeUserPlaceDoc(raw: Record<string, unknown>): SerializedUserPlace {
+  const label = String(raw.label ?? '');
+  const idVal = raw._id ? String(raw._id) : String(raw.id ?? '');
+  return {
+    id: idVal,
+    user_id: raw.user_id,
+    label,
+    lat: Number(raw.lat),
+    lng: Number(raw.lng),
+    source: normalizePlaceSource(typeof raw.source === 'string' ? raw.source : undefined, label),
+    accuracy_m: typeof raw.accuracy_m === 'number' ? raw.accuracy_m : null,
+    is_default: Boolean(raw.is_default),
+    sort_order: typeof raw.sort_order === 'number' ? raw.sort_order : 0,
+    created_at: raw.created_at instanceof Date ? raw.created_at : undefined,
+    updated_at: raw.updated_at instanceof Date ? raw.updated_at : undefined
+  };
+}
+
 export async function createUserPlace(
   userId: string,
   farmId: string | null,
-  input: { label: string; lat: number; lng: number; is_default?: boolean }
-) {
-  await ensureDefaultPlaceForUser(userId, farmId);
-  if (input.is_default) {
-    await UserPlace.updateMany({ user_id: userId }, { $set: { is_default: false } });
+  input: {
+    label: string;
+    lat: number;
+    lng: number;
+    source?: string;
+    accuracy_m?: number | null;
+    is_default?: boolean;
   }
-  const count = await UserPlace.countDocuments({ user_id: userId });
-  const place = await UserPlace.create({
-    user_id: userId,
-    label: input.label.trim(),
-    lat: input.lat,
-    lng: input.lng,
-    is_default: input.is_default ?? count === 0,
-    sort_order: count
-  });
-  return { ...place.toObject(), id: place._id.toString() };
+): Promise<SerializedUserPlace> {
+  await ensureDefaultPlaceForUser(userId, farmId);
+  const cleanSource = normalizePlaceSource(input.source, input.label);
+  const session = await mongoose.startSession();
+  const holder: { place?: SerializedUserPlace } = {};
+  try {
+    await session.withTransaction(async () => {
+      const existing = await UserPlace.find({ user_id: userId }).session(session);
+      const hasDefault = existing.some((p) => p.is_default);
+      const makeDefault = input.is_default ?? (cleanSource === 'pinned' || !hasDefault);
+      if (makeDefault) {
+        await UserPlace.updateMany(
+          { user_id: userId, is_default: true },
+          { $set: { is_default: false } },
+          { session }
+        );
+      }
+      const [place] = await UserPlace.create(
+        [
+          {
+            user_id: userId,
+            label: input.label.trim(),
+            lat: input.lat,
+            lng: input.lng,
+            source: cleanSource,
+            accuracy_m: input.accuracy_m ?? null,
+            is_default: makeDefault,
+            sort_order: existing.length
+          }
+        ],
+        { session }
+      );
+      if (!place) {
+        throw new AppError(500, 'INTERNAL_ERROR', 'Failed to save place');
+      }
+      holder.place = serializeUserPlaceDoc(place.toObject() as unknown as Record<string, unknown>);
+    });
+  } finally {
+    await session.endSession();
+  }
+  if (!holder.place) {
+    throw new AppError(500, 'INTERNAL_ERROR', 'Failed to save place');
+  }
+  return holder.place;
 }
 
 export async function updateUserPlace(
   userId: string,
   placeId: string,
-  input: { label?: string; lat?: number; lng?: number; is_default?: boolean }
-) {
+  input: {
+    label?: string;
+    lat?: number;
+    lng?: number;
+    source?: string;
+    accuracy_m?: number | null;
+    is_default?: boolean;
+  }
+): Promise<SerializedUserPlace> {
   if (!mongoose.Types.ObjectId.isValid(placeId)) {
     throw new AppError(404, 'NOT_FOUND', 'Place not found');
   }
-  const place = await UserPlace.findOne({ _id: placeId, user_id: userId });
-  if (!place) {
+  const session = await mongoose.startSession();
+  const holder: { place?: SerializedUserPlace } = {};
+  try {
+    await session.withTransaction(async () => {
+      const place = await UserPlace.findOne({ _id: placeId, user_id: userId }).session(session);
+      if (!place) {
+        throw new AppError(404, 'NOT_FOUND', 'Place not found');
+      }
+      if (input.label !== undefined) place.label = input.label.trim();
+      if (input.lat !== undefined) place.lat = input.lat;
+      if (input.lng !== undefined) place.lng = input.lng;
+      if (input.source !== undefined) {
+        place.source = normalizePlaceSource(input.source, input.label ?? place.label);
+      } else if (input.label !== undefined) {
+        place.source = normalizePlaceSource(place.source, place.label);
+      }
+      if (input.accuracy_m !== undefined) place.accuracy_m = input.accuracy_m;
+      if (input.is_default) {
+        await UserPlace.updateMany(
+          { user_id: userId, _id: { $ne: place._id }, is_default: true },
+          { $set: { is_default: false } },
+          { session }
+        );
+        place.is_default = true;
+      }
+      await place.save({ session });
+      holder.place = serializeUserPlaceDoc(place.toObject() as unknown as Record<string, unknown>);
+    });
+  } finally {
+    await session.endSession();
+  }
+  if (!holder.place) {
     throw new AppError(404, 'NOT_FOUND', 'Place not found');
   }
-  if (input.label !== undefined) place.label = input.label.trim();
-  if (input.lat !== undefined) place.lat = input.lat;
-  if (input.lng !== undefined) place.lng = input.lng;
-  if (input.is_default) {
-    await UserPlace.updateMany(
-      { user_id: userId, _id: { $ne: place._id } },
-      { $set: { is_default: false } }
-    );
-    place.is_default = true;
-  }
-  await place.save();
-  return { ...place.toObject(), id: place._id.toString() };
+  return holder.place;
 }
 
-export async function setDefaultUserPlace(userId: string, placeId: string) {
+export async function setDefaultUserPlace(
+  userId: string,
+  placeId: string
+): Promise<SerializedUserPlace> {
   if (!mongoose.Types.ObjectId.isValid(placeId)) {
     throw new AppError(404, 'NOT_FOUND', 'Place not found');
   }
-  const place = await UserPlace.findOne({ _id: placeId, user_id: userId });
-  if (!place) {
+  const session = await mongoose.startSession();
+  const holder: { place?: SerializedUserPlace } = {};
+  try {
+    await session.withTransaction(async () => {
+      const place = await UserPlace.findOne({ _id: placeId, user_id: userId }).session(session);
+      if (!place) {
+        throw new AppError(404, 'NOT_FOUND', 'Place not found');
+      }
+      await UserPlace.updateMany(
+        { user_id: userId, _id: { $ne: place._id }, is_default: true },
+        { $set: { is_default: false } },
+        { session }
+      );
+      place.is_default = true;
+      await place.save({ session });
+      holder.place = serializeUserPlaceDoc(place.toObject() as unknown as Record<string, unknown>);
+    });
+  } finally {
+    await session.endSession();
+  }
+  if (!holder.place) {
     throw new AppError(404, 'NOT_FOUND', 'Place not found');
   }
-  await UserPlace.updateMany(
-    { user_id: userId, _id: { $ne: place._id } },
-    { $set: { is_default: false } }
-  );
-  place.is_default = true;
-  await place.save();
-  return { ...place.toObject(), id: place._id.toString() };
+  return holder.place;
 }
 
 export async function deleteUserPlace(userId: string, placeId: string) {
   if (!mongoose.Types.ObjectId.isValid(placeId)) {
     throw new AppError(404, 'NOT_FOUND', 'Place not found');
   }
-  const place = await UserPlace.findOne({ _id: placeId, user_id: userId });
-  if (!place) {
-    throw new AppError(404, 'NOT_FOUND', 'Place not found');
-  }
-  const wasDefault = place.is_default;
-  await UserPlace.deleteOne({ _id: place._id });
+  const session = await mongoose.startSession();
+  try {
+    await session.withTransaction(async () => {
+      const place = await UserPlace.findOne({ _id: placeId, user_id: userId }).session(session);
+      if (!place) {
+        throw new AppError(404, 'NOT_FOUND', 'Place not found');
+      }
+      const wasDefault = place.is_default;
+      await UserPlace.deleteOne({ _id: place._id }, { session });
 
-  if (wasDefault) {
-    const nextPlace = await UserPlace.findOne({ user_id: userId }).sort({ sort_order: 1, created_at: 1 });
-    if (nextPlace) {
-      nextPlace.is_default = true;
-      await nextPlace.save();
-    }
+      if (wasDefault) {
+        const nextPlace = await UserPlace.findOne({ user_id: userId })
+          .sort({ sort_order: 1, created_at: 1 })
+          .session(session);
+        if (nextPlace) {
+          await UserPlace.updateMany(
+            { user_id: userId, _id: { $ne: nextPlace._id }, is_default: true },
+            { $set: { is_default: false } },
+            { session }
+          );
+          nextPlace.is_default = true;
+          await nextPlace.save({ session });
+        }
+      }
+    });
+  } finally {
+    await session.endSession();
   }
 
   return { deleted: true, id: placeId };
 }
 
-export async function searchPlaces(query: string) {
+export interface PlaceSearchResultItem {
+  name: string;
+  name_local: string;
+  district: string;
+  subdistrict: string;
+  state: string;
+  pincode: string;
+  country: string;
+  lat: number;
+  lng: number;
+  source: string;
+  approx: boolean;
+  accuracy_m?: number | null;
+}
+
+export async function searchPlaces(query: string, userId?: string): Promise<PlaceSearchResultItem[]> {
   const q = query.trim();
-  if (!q) {
-    return MAHARASHTRA_PLACES.slice(0, 12).map((p) => ({
-      name: p.name,
-      district: p.district,
-      state: p.state,
-      country: 'IN',
-      lat: p.lat,
-      lng: p.lng
-    }));
+  const normQ = normalizeGazetteerName(q);
+
+  const pinnedHits: PlaceSearchResultItem[] = [];
+  if (userId) {
+    const pinnedPlaces = await UserPlace.find({ user_id: userId, source: 'pinned' })
+      .sort({ is_default: -1, sort_order: 1, created_at: 1 })
+      .lean();
+    for (const p of pinnedPlaces) {
+      const matches =
+        !q ||
+        p.label.toLowerCase().includes(q.toLowerCase()) ||
+        (normQ.length > 0 && normalizeGazetteerName(p.label).includes(normQ));
+      if (!matches) continue;
+      pinnedHits.push({
+        name: p.label,
+        name_local: '',
+        district: '',
+        subdistrict: '',
+        state: 'Maharashtra',
+        pincode: '',
+        country: 'IN',
+        lat: p.lat,
+        lng: p.lng,
+        source: 'pinned',
+        approx: false,
+        accuracy_m: p.accuracy_m ?? null
+      });
+    }
   }
 
-  if (isWeatherApiConfigured()) {
+  if (!q) {
+    return [
+      ...pinnedHits,
+      ...MAHARASHTRA_PLACES.slice(0, 12).map((p) => ({
+        name: p.name,
+        name_local: '',
+        district: p.district,
+        subdistrict: '',
+        state: p.state,
+        pincode: '',
+        country: 'IN',
+        lat: p.lat,
+        lng: p.lng,
+        source: 'manual',
+        approx: false
+      }))
+    ];
+  }
+
+  // 1. Local village gazetteer (exact -> prefix -> fuzzy on name, name_local, aliases)
+  const localHits = await searchLocalVillages(q, { limit: 10 });
+  const toSearchResult = (v: (typeof localHits)[number]): PlaceSearchResultItem => ({
+    name: v.name,
+    name_local: v.name_local,
+    district: v.district,
+    subdistrict: v.subdistrict,
+    state: v.state,
+    pincode: v.pincode,
+    country: v.country,
+    lat: v.lat,
+    lng: v.lng,
+    source: v.source,
+    approx: v.approx
+  });
+
+  const coordinatedLocalHits = localHits
+    .filter((v) => !v.approx && v.source !== 'nominatim')
+    .map(toSearchResult);
+  const cachedNominatimHits = localHits
+    .filter((v) => !v.approx && v.source === 'nominatim')
+    .map(toSearchResult);
+  const talukaFallbackHits = localHits.filter((v) => v.approx).map(toSearchResult);
+
+  const exactCoordinatedHits = coordinatedLocalHits.filter(
+    (h) => normalizeGazetteerName(h.name) === normQ || normalizeGazetteerName(h.name_local) === normQ
+  );
+  const partialCoordinatedHits = coordinatedLocalHits.filter(
+    (h) => normalizeGazetteerName(h.name) !== normQ && normalizeGazetteerName(h.name_local) !== normQ
+  );
+  const hasExactCoordinatedGazetteer = exactCoordinatedHits.length > 0;
+
+  // 2. OpenStreetMap Nominatim (rate-limited <= 1 req/sec, cached in villages) when no exact local coord exists
+  let fetchedNominatimHit: PlaceSearchResultItem | null = null;
+  if (!hasExactCoordinatedGazetteer && normQ.length >= 3) {
+    const exactFallback = talukaFallbackHits.find(
+      (h) => normalizeGazetteerName(h.name.replace(/\s*\(approx, taluka centre\)\s*$/i, '')) === normQ
+    );
+    const contextHint =
+      exactFallback?.subdistrict ||
+      exactFallback?.district ||
+      talukaFallbackHits[0]?.subdistrict ||
+      talukaFallbackHits[0]?.district ||
+      undefined;
+    const nominatimHit = await lookupNominatimVillage(q, contextHint);
+    if (nominatimHit) {
+      fetchedNominatimHit = toSearchResult(nominatimHit);
+    }
+  }
+
+  const nominatimResults = [...cachedNominatimHits];
+  if (
+    fetchedNominatimHit &&
+    !nominatimResults.some(
+      (n) =>
+        Math.abs(n.lat - fetchedNominatimHit!.lat) < 0.0001 &&
+        Math.abs(n.lng - fetchedNominatimHit!.lng) < 0.0001
+    )
+  ) {
+    nominatimResults.unshift(fetchedNominatimHit);
+  }
+
+  const results: PlaceSearchResultItem[] = [
+    ...pinnedHits,
+    ...exactCoordinatedHits,
+    ...nominatimResults,
+    ...partialCoordinatedHits
+  ];
+
+  // 3. OpenWeatherMap geocoding for towns (if configured and local exact coords are insufficient)
+  if (isWeatherApiConfigured() && (!hasExactCoordinatedGazetteer || results.length < 5)) {
     try {
       const resp = await axios.get<
         Array<{ name: string; state?: string; country?: string; lat: number; lon: number }>
       >(OWM_GEO_URL, {
         params: {
           q,
-          limit: 8,
+          limit: 6,
           appid: getWeatherApiKey()
         },
         timeout: 8000
       });
       if (Array.isArray(resp.data) && resp.data.length > 0) {
-        return resp.data.map((item) => ({
-          name: item.name,
-          district: '',
-          state: item.state ?? '',
-          country: item.country ?? 'IN',
-          lat: item.lat,
-          lng: item.lon
-        }));
+        const seenCoords = new Set(results.map((r) => `${r.lat.toFixed(3)},${r.lng.toFixed(3)}`));
+        for (const item of resp.data) {
+          const coordKey = `${item.lat.toFixed(3)},${item.lon.toFixed(3)}`;
+          if (seenCoords.has(coordKey)) continue;
+          seenCoords.add(coordKey);
+          results.push({
+            name: item.name,
+            name_local: '',
+            district: item.state ?? '',
+            subdistrict: '',
+            state: item.state ?? '',
+            pincode: '',
+            country: item.country ?? 'IN',
+            lat: item.lat,
+            lng: item.lon,
+            source: 'openweather',
+            approx: false
+          });
+        }
       }
     } catch (err) {
       logger.warn(
         { q, err: err instanceof Error ? err.message : String(err) },
-        'OpenWeather geo search failed, falling back to Maharashtra list'
+        'OpenWeather geo search failed'
       );
     }
   }
 
+  // 4. Keep LGD taluka centre fallback visible as a labelled alternative for comparison
+  for (const fallbackHit of talukaFallbackHits) {
+    results.push(fallbackHit);
+  }
+
+  if (results.length > 0) {
+    return results;
+  }
+
+  // 5. Built-in Maharashtra district/taluka preset catalog fallback
   const lower = q.toLowerCase();
   return MAHARASHTRA_PLACES.filter(
     (p) => p.name.toLowerCase().includes(lower) || p.district.toLowerCase().includes(lower)
   ).map((p) => ({
     name: p.name,
+    name_local: '',
     district: p.district,
+    subdistrict: '',
     state: p.state,
+    pincode: '',
     country: 'IN',
     lat: p.lat,
-    lng: p.lng
+    lng: p.lng,
+    source: 'manual',
+    approx: false
   }));
 }

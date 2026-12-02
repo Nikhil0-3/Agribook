@@ -3,7 +3,9 @@ import {
   ArrowDown,
   ArrowUp,
   Calendar,
+  MapPin,
   RefreshCw,
+  Search,
   Store,
   TrendingUp
 } from 'lucide-react';
@@ -19,10 +21,11 @@ import {
 } from 'recharts';
 import { useTranslation } from 'react-i18next';
 import {
-  useMarketCommodities,
+  useMarketCommodityDetail,
   useMarketDistricts,
+  useMarketMandis,
   useMarketPrices,
-  useMarketTrend,
+  useMarketSearch,
   useMarketYourCrops,
   useRefreshMarket,
   type MarketPriceRow
@@ -35,7 +38,10 @@ import {
   Badge,
   Button,
   Card,
+  ChipGroup,
+  DateField,
   EmptyState,
+  Input,
   SectionCard,
   Select,
   Table,
@@ -62,62 +68,112 @@ export default function Market() {
   const canRefresh = user?.role === 'owner' || user?.role === 'superadmin';
   const farmDistrict = typeof farm?.district === 'string' ? farm.district : '';
 
+  const [commodityQuery, setCommodityQuery] = useState('');
+  const [mandiQuery, setMandiQuery] = useState('');
+  const [category, setCategory] = useState('');
+  const [selectedDistrict, setSelectedDistrict] = useState('');
+  const [selectedDate, setSelectedDate] = useState('');
+  const [selectedCommodityKey, setSelectedCommodityKey] = useState('');
+  const [selectedMandiName, setSelectedMandiName] = useState('');
+  const [radiusKm, setRadiusKm] = useState<'50' | '150' | '300' | 'all'>('150');
+
   const { data: cycles } = useCycles(season);
   const { data: yourCrops } = useMarketYourCrops(marketEnabled);
-  const { data: commoditiesData } = useMarketCommodities(marketEnabled);
-
-  const defaultCommodity = useMemo(() => {
-    const activeCycle = cycles?.find((c) => c.status === 'active') ?? cycles?.[0];
-    if (activeCycle?.crop_name) return activeCycle.crop_name;
-    return commoditiesData?.items?.[0]?.commodity ?? '';
-  }, [cycles, commoditiesData?.items]);
-
-  const [selectedCommodity, setSelectedCommodity] = useState('');
-  const [selectedDistrict, setSelectedDistrict] = useState(farmDistrict);
-  const [selectedMarket, setSelectedMarket] = useState('');
-
-  useEffect(() => {
-    if (!selectedCommodity && defaultCommodity) {
-      setSelectedCommodity(defaultCommodity);
-    }
-  }, [selectedCommodity, defaultCommodity]);
-
-  const { data: districtsData } = useMarketDistricts(
-    selectedCommodity || undefined,
-    marketEnabled
-  );
+  const { data: districtsData } = useMarketDistricts(undefined, marketEnabled);
 
   const {
-    data: pricesData,
-    isLoading: pricesLoading,
-    isError: pricesError,
-    refetch: refetchPrices
-  } = useMarketPrices(
+    data: searchData,
+    isLoading: searchLoading,
+    isError: searchError,
+    refetch: refetchSearch
+  } = useMarketSearch(
     {
-      commodity: selectedCommodity || undefined,
-      district: selectedDistrict || undefined
+      q: commodityQuery.trim() || undefined,
+      category: category || undefined,
+      district: selectedDistrict || undefined,
+      date: selectedDate || undefined
     },
     marketEnabled && tab === 'mandi'
   );
 
+  const { data: mandisData, isLoading: mandisLoading } = useMarketMandis(
+    {
+      district: selectedDistrict || undefined,
+      q: mandiQuery.trim() || undefined
+    },
+    marketEnabled && tab === 'mandi'
+  );
+
+  // Default arrival date picker to the latest available date from synced data
+  useEffect(() => {
+    if (!selectedDate && searchData?.arrival_date) {
+      setSelectedDate(String(searchData.arrival_date).slice(0, 10));
+    }
+  }, [selectedDate, searchData?.arrival_date]);
+
+  const searchItems = useMemo(() => searchData?.items ?? [], [searchData?.items]);
+  const quotedItems = useMemo(
+    () => searchItems.filter((item) => item.market_count > 0),
+    [searchItems]
+  );
+
+  useEffect(() => {
+    if (selectedCommodityKey && searchItems.some((i) => i.commodity_key === selectedCommodityKey)) {
+      return;
+    }
+    const activeCrop = cycles?.find((c) => c.status === 'active')?.crop_name?.trim().toLowerCase();
+    const activeMatch = activeCrop
+      ? quotedItems.find(
+          (i) =>
+            i.commodity_key === activeCrop || i.canonical_name.toLowerCase() === activeCrop
+        )
+      : undefined;
+    const next = activeMatch ?? quotedItems[0] ?? searchItems[0];
+    if (next) {
+      setSelectedCommodityKey(next.commodity_key);
+    }
+  }, [selectedCommodityKey, searchItems, quotedItems, cycles]);
+
+  const {
+    data: commodityDetail,
+    isLoading: detailLoading,
+    isError: detailError,
+    refetch: refetchDetail
+  } = useMarketCommodityDetail(
+    {
+      key: selectedCommodityKey,
+      district: selectedDistrict || undefined,
+      date: selectedDate || undefined,
+      days: 30,
+      radius_km: radiusKm
+    },
+    marketEnabled && tab === 'mandi' && Boolean(selectedCommodityKey) && !selectedMandiName
+  );
+
+  const {
+    data: mandiPricesData,
+    isLoading: mandiPricesLoading
+  } = useMarketPrices(
+    {
+      market: selectedMandiName || undefined,
+      date: selectedDate || undefined
+    },
+    marketEnabled && tab === 'mandi' && Boolean(selectedMandiName)
+  );
+
   const refreshMutation = useRefreshMarket();
 
-  const commodityOptions = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const c of cycles ?? []) {
-      const clean = c.crop_name.trim();
-      if (clean && !map.has(clean.toLowerCase())) map.set(clean.toLowerCase(), clean);
-    }
-    for (const c of commoditiesData?.items ?? []) {
-      if (c.commodity && !map.has(c.commodity_key)) {
-        map.set(c.commodity_key, c.commodity);
-      }
-    }
-    return [
-      { value: '', label: t('marketPage.allCommodities') },
-      ...Array.from(map.values()).map((name) => ({ value: name, label: name }))
-    ];
-  }, [cycles, commoditiesData?.items, t]);
+  const categoryItems = useMemo(
+    () => [
+      { value: '', label: t('marketPage.catAll') },
+      { value: 'vegetable', label: t('marketPage.catVegetable') },
+      { value: 'fruit', label: t('marketPage.catFruit') },
+      { value: 'grain', label: t('marketPage.catGrain') },
+      { value: 'pulse', label: t('marketPage.catPulse') },
+      { value: 'spice', label: t('marketPage.catSpice') }
+    ],
+    [t]
+  );
 
   const districtOptions = useMemo(() => {
     const set = new Set<string>(districtsData?.items ?? []);
@@ -129,23 +185,6 @@ export default function Market() {
         .map((d) => ({ value: d, label: d }))
     ];
   }, [districtsData?.items, farmDistrict, t]);
-
-  const priceRows = useMemo(() => pricesData?.items ?? [], [pricesData?.items]);
-
-  useEffect(() => {
-    if (priceRows.length > 0 && !priceRows.some((r) => r.market === selectedMarket)) {
-      setSelectedMarket(priceRows[0]!.market);
-    }
-  }, [priceRows, selectedMarket]);
-
-  const { data: trendData, isLoading: trendLoading } = useMarketTrend(
-    {
-      commodity: selectedCommodity || defaultCommodity,
-      market: selectedMarket || undefined,
-      days: 30
-    },
-    marketEnabled && tab === 'mandi' && Boolean(selectedCommodity || defaultCommodity)
-  );
 
   const handleRefresh = async () => {
     try {
@@ -164,7 +203,7 @@ export default function Market() {
     }
   };
 
-  const formatShortDate = (iso: string | null) => {
+  const formatShortDate = (iso: string | null | undefined) => {
     if (!iso) return '—';
     return new Date(iso).toLocaleDateString(i18n.language === 'mr' ? 'mr-IN' : 'en-IN', {
       day: 'numeric',
@@ -173,24 +212,38 @@ export default function Market() {
     });
   };
 
+  const detailRows = useMemo(() => commodityDetail?.mandis ?? [], [commodityDetail?.mandis]);
+  const mandiQuoteRows = useMemo(() => mandiPricesData?.items ?? [], [mandiPricesData?.items]);
+  const activeRows = selectedMandiName ? mandiQuoteRows : detailRows;
+
   const columns = useMemo<TableColumn<MarketPriceRow>[]>(
     () => [
       {
         key: 'market',
-        header: t('marketPage.colMarket'),
+        header: selectedMandiName ? t('marketPage.commodityLabel') : t('marketPage.colMarket'),
         render: (row) => (
-          <button
-            type="button"
-            onClick={() => setSelectedMarket(row.market)}
-            className={`text-left hover:underline ${
-              row.market === selectedMarket ? 'font-bold text-brand-800' : 'font-medium text-ink-900'
-            }`}
-          >
-            <div>{row.market}</div>
-            <div className="text-caption text-ink-500">
-              {[row.district, row.variety].filter(Boolean).join(' • ')}
+          <div className={row.is_best_price ? 'border-l-4 border-brand-700 pl-2' : ''}>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className={row.is_best_price ? 'font-bold text-brand-800' : 'font-medium text-ink-900'}>
+                {selectedMandiName ? row.commodity : row.market}
+              </span>
+              {row.is_best_price ? (
+                <Badge tone="success">{t('marketPage.bestPriceBadge')}</Badge>
+              ) : null}
             </div>
-          </button>
+            <div className="text-caption text-ink-500">
+              {[
+                row.district,
+                (row.road_distance_km ?? row.distance_km) != null
+                  ? t('marketPage.roadDistanceEstKm', { km: row.road_distance_km ?? row.distance_km })
+                  : '',
+                !selectedMandiName && row.commodity ? row.commodity : '',
+                row.variety
+              ]
+                .filter(Boolean)
+                .join(' • ')}
+            </div>
+          </div>
         )
       },
       {
@@ -198,8 +251,20 @@ export default function Market() {
         header: t('marketPage.colModal'),
         align: 'right',
         render: (row) => (
-          <div className="tabular-nums font-bold text-ink-900">
-            {formatINR(row.modal_paise)}
+          <div className="space-y-0.5 text-right">
+            <div className={`tabular-nums font-bold ${row.is_best_price ? 'text-brand-800' : 'text-ink-900'}`}>
+              {formatINR(row.modal_paise)}{' '}
+              {typeof row.net_paise === 'number' && row.transport_paise != null ? (
+                <span className="text-xs font-medium text-ink-700">
+                  {t('marketPage.netAfterTransport', { net: formatINR(row.net_paise) })}
+                </span>
+              ) : null}
+            </div>
+            {row.transport_paise != null ? (
+              <div className="text-[11px] text-ink-500 tabular-nums">
+                {t('marketPage.transportDeducted', { amount: formatINR(row.transport_paise) })}
+              </div>
+            ) : null}
           </div>
         )
       },
@@ -256,12 +321,12 @@ export default function Market() {
       }
     ],
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [t, selectedMarket, i18n.language]
+    [t, selectedMandiName, i18n.language]
   );
 
   const chartSeries = useMemo(() => {
-    if (!trendData?.points) return [];
-    return trendData.points.map((pt) => ({
+    if (!commodityDetail?.trend) return [];
+    return commodityDetail.trend.map((pt) => ({
       date: new Date(pt.arrival_date).toLocaleDateString('en-IN', {
         day: '2-digit',
         month: 'short'
@@ -270,11 +335,11 @@ export default function Market() {
       minRs: Math.round(pt.min_paise / 100),
       maxRs: Math.round(pt.max_paise / 100)
     }));
-  }, [trendData?.points]);
+  }, [commodityDetail?.trend]);
 
   const farmRealisedRs =
-    trendData?.farm_realised_paise_per_quintal != null
-      ? Math.round(trendData.farm_realised_paise_per_quintal / 100)
+    commodityDetail?.farm_realised_paise_per_quintal != null
+      ? Math.round(commodityDetail.farm_realised_paise_per_quintal / 100)
       : null;
 
   const pageTabs = useMemo(() => {
@@ -288,6 +353,19 @@ export default function Market() {
     );
     return list;
   }, [marketEnabled, t]);
+
+  const activeArrivalDate = selectedMandiName
+    ? mandiPricesData?.arrival_date
+    : commodityDetail?.arrival_date ?? searchData?.arrival_date;
+  const activeFallbackFlag = selectedMandiName
+    ? mandiPricesData?.is_fallback_date
+    : commodityDetail?.is_fallback_date ?? searchData?.is_fallback_date;
+
+  const displayCommodityName = commodityDetail
+    ? i18n.language === 'mr' && commodityDetail.commodity.local_name
+      ? `${commodityDetail.commodity.local_name} (${commodityDetail.commodity.canonical_name})`
+      : commodityDetail.commodity.canonical_name
+    : selectedCommodityKey;
 
   return (
     <div className="space-y-6">
@@ -324,7 +402,11 @@ export default function Market() {
                 {yourCrops.items.map((crop) => (
                   <Card
                     key={crop.commodity_key}
-                    className="p-4 flex items-center justify-between gap-3 bg-brand-50/60 border-brand-100"
+                    className="p-4 flex items-center justify-between gap-3 bg-brand-50/60 border-brand-100 cursor-pointer hover:border-brand-600"
+                    onClick={() => {
+                      setSelectedMandiName('');
+                      setSelectedCommodityKey(crop.commodity_key);
+                    }}
                   >
                     <div className="min-w-0">
                       <div className="font-bold text-ink-900 truncate">{crop.crop_name}</div>
@@ -351,14 +433,23 @@ export default function Market() {
             </SectionCard>
           ) : null}
 
-          {/* Filters + Prominent As-Of Date */}
-          <Card className="p-4 space-y-3">
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 items-end">
-              <Select
-                label={t('marketPage.commodityLabel')}
-                value={selectedCommodity}
-                onChange={(e) => setSelectedCommodity(e.target.value)}
-                options={commodityOptions}
+          {/* Search Boxes + Category Pills + District + Date Picker */}
+          <Card className="p-4 space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 items-end">
+              <Input
+                label={t('marketPage.searchCommodityLabel')}
+                value={commodityQuery}
+                onChange={(e) => {
+                  setSelectedMandiName('');
+                  setCommodityQuery(e.target.value);
+                }}
+                placeholder={t('marketPage.searchCommodityPlaceholder')}
+              />
+              <Input
+                label={t('marketPage.searchMandiLabel')}
+                value={mandiQuery}
+                onChange={(e) => setMandiQuery(e.target.value)}
+                placeholder={t('marketPage.searchMandiPlaceholder')}
               />
               <Select
                 label={t('marketPage.districtLabel')}
@@ -366,123 +457,330 @@ export default function Market() {
                 onChange={(e) => setSelectedDistrict(e.target.value)}
                 options={districtOptions}
               />
-              <div className="flex items-center justify-start lg:justify-end gap-2 min-h-[44px]">
-                {pricesData?.arrival_date ? (
-                  <Badge tone={pricesData.is_fallback_date ? 'warning' : 'info'}>
-                    <Calendar className="w-3.5 h-3.5 mr-1 inline" aria-hidden="true" />
-                    {t('marketPage.asOfDate', { date: formatShortDate(pricesData.arrival_date) })}
-                  </Badge>
-                ) : null}
-              </div>
+              <DateField
+                label={t('marketPage.dateLabel')}
+                value={selectedDate}
+                onChange={(v) => setSelectedDate(v)}
+              />
             </div>
 
-            {pricesData?.is_fallback_date && pricesData.arrival_date ? (
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+              <ChipGroup
+                label={t('marketPage.categoryFilterLabel')}
+                items={categoryItems}
+                value={category}
+                onChange={(v) => {
+                  setSelectedMandiName('');
+                  setCategory(v);
+                }}
+              />
+              {activeArrivalDate ? (
+                <Badge tone={activeFallbackFlag ? 'warning' : 'info'}>
+                  <Calendar className="w-3.5 h-3.5 mr-1 inline" aria-hidden="true" />
+                  {t('marketPage.asOfDate', { date: formatShortDate(activeArrivalDate) })}
+                </Badge>
+              ) : null}
+            </div>
+
+            {activeFallbackFlag && activeArrivalDate ? (
               <div className="rounded bg-amber-50 border border-amber-600/20 px-3 py-2 text-xs font-medium text-amber-600">
                 {t('marketPage.fallbackDateNotice', {
-                  date: formatShortDate(pricesData.arrival_date)
+                  date: formatShortDate(activeArrivalDate)
                 })}
               </div>
             ) : null}
           </Card>
 
-          {/* Mandis Table */}
-          {pricesLoading ? (
-            <Card className="h-56 animate-pulse bg-sand-100" />
-          ) : pricesError ? (
-            <Card className="py-10 text-center space-y-3">
-              <p className="text-sm text-red-600">{t('plots.loadError')}</p>
-              <Button variant="secondary" onClick={() => void refetchPrices()}>
-                {t('common.retry')}
-              </Button>
-            </Card>
-          ) : priceRows.length === 0 ? (
-            <EmptyState
-              icon={<Store className="w-6 h-6" aria-hidden="true" />}
-              title={t('marketPage.emptyTitle')}
-              hint={t('marketPage.emptyHint')}
-            />
-          ) : (
-            <Table columns={columns} rows={priceRows} rowKey={(r) => r.id} />
-          )}
-
-          {/* 30-Day Trend Line Chart */}
-          {selectedCommodity || defaultCommodity ? (
+          {/* Searchable Mandis Panel (when user types in Mandi search or picks a mandi) */}
+          {mandiQuery.trim() || selectedMandiName ? (
             <SectionCard
-              title={t('marketPage.trendTitle', {
-                commodity: selectedCommodity || defaultCommodity,
-                market: selectedMarket || t('marketPage.allMarkets')
-              })}
+              title={t('marketPage.mandiListTitle', { count: mandisData?.items.length ?? 0 })}
               action={
-                priceRows.length > 0 ? (
-                  <div className="w-52">
-                    <Select
-                      label={t('marketPage.colMarket')}
-                      value={selectedMarket}
-                      onChange={(e) => setSelectedMarket(e.target.value)}
-                      options={priceRows.map((r) => ({ value: r.market, label: r.market }))}
-                    />
-                  </div>
+                selectedMandiName ? (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => setSelectedMandiName('')}
+                  >
+                    {t('marketPage.clearMandiFilter')}
+                  </Button>
                 ) : null
               }
             >
-              {trendLoading ? (
-                <Card className="h-64 animate-pulse bg-sand-100" />
-              ) : chartSeries.length === 0 ? (
+              {mandisLoading ? (
+                <Card className="h-24 animate-pulse bg-sand-100" />
+              ) : !mandisData?.items.length ? (
                 <EmptyState
-                  icon={<TrendingUp className="w-6 h-6" aria-hidden="true" />}
-                  title={t('marketPage.trendEmptyTitle')}
-                  hint={t('marketPage.trendEmptyHint')}
+                  icon={<Store className="w-6 h-6" aria-hidden="true" />}
+                  title={t('marketPage.noSearchMatchTitle')}
+                  hint={t('marketPage.emptyMandiSearchHint')}
                 />
               ) : (
-                <div className="space-y-2">
-                  {trendData?.arrival_date ? (
-                    <div className="text-caption text-ink-500">
-                      {t('marketPage.asOfDate', {
-                        date: formatShortDate(trendData.arrival_date)
-                      })}
-                      {farmRealisedRs !== null
-                        ? ` • ${t('marketPage.farmRealisedRef', {
-                            price: formatINR(trendData.farm_realised_paise_per_quintal ?? 0)
-                          })}`
-                        : ''}
-                    </div>
-                  ) : null}
-
-                  <LazyChart heightClass="h-72">
-                    <ResponsiveContainer width="100%" height="100%">
-                      <LineChart data={chartSeries} margin={{ top: 12, right: 20, left: 4, bottom: 4 }}>
-                        <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border)" />
-                        <XAxis dataKey="date" tick={{ fontSize: 12 }} />
-                        <YAxis tick={{ fontSize: 12 }} />
-                        <Tooltip formatter={(val: unknown) => `Rs ${Number(val).toLocaleString('en-IN')}/qtl`} />
-                        <Line
-                          type="monotone"
-                          dataKey="modalRs"
-                          name={t('marketPage.colModal')}
-                          stroke="var(--color-brand)"
-                          strokeWidth={2.5}
-                          dot={false}
-                        />
-                        {farmRealisedRs !== null ? (
-                          <ReferenceLine
-                            y={farmRealisedRs}
-                            stroke="var(--color-amber)"
-                            strokeDasharray="6 3"
-                            strokeWidth={2}
-                            label={{
-                              value: `Your Sale Rs ${farmRealisedRs.toLocaleString('en-IN')}`,
-                              position: 'insideTopRight',
-                              fill: 'var(--color-amber)',
-                              fontSize: 12
-                            }}
-                          />
-                        ) : null}
-                      </LineChart>
-                    </ResponsiveContainer>
-                  </LazyChart>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 max-h-60 overflow-y-auto">
+                  {mandisData.items.slice(0, 24).map((m) => {
+                    const isSelected = m.market === selectedMandiName;
+                    return (
+                      <button
+                        key={m.market}
+                        type="button"
+                        onClick={() => setSelectedMandiName(isSelected ? '' : m.market)}
+                        className={`text-left rounded-lg border p-3 min-h-[44px] transition-colors ${
+                          isSelected
+                            ? 'border-brand-700 bg-brand-50'
+                            : 'border-sand-200 bg-surface hover:bg-sand-50'
+                        }`}
+                      >
+                        <div className="font-semibold text-ink-900 truncate">{m.market}</div>
+                        <div className="text-xs text-ink-500 flex items-center justify-between gap-2 mt-1">
+                          <span className="inline-flex items-center gap-1 truncate">
+                            <MapPin className="w-3 h-3 shrink-0" aria-hidden="true" />
+                            {m.district || m.state}
+                            {(m.road_distance_km ?? m.distance_km) != null
+                              ? ` • ${t('marketPage.roadDistanceEstKm', {
+                                  km: m.road_distance_km ?? m.distance_km
+                                })}`
+                              : ''}
+                          </span>
+                          <span className="tabular-nums font-medium shrink-0">
+                            {t('marketPage.mandiCommoditiesCount', { count: m.commodity_count })}
+                          </span>
+                        </div>
+                      </button>
+                    );
+                  })}
                 </div>
               )}
             </SectionCard>
+          ) : null}
+
+          {/* Commodity Search Results Strip */}
+          {!selectedMandiName ? (
+            <SectionCard
+              title={t('marketPage.matchingCommodities', { count: searchItems.length })}
+            >
+              {searchLoading ? (
+                <Card className="h-24 animate-pulse bg-sand-100" />
+              ) : searchError ? (
+                <Card className="py-8 text-center space-y-3">
+                  <p className="text-sm text-red-600">{t('plots.loadError')}</p>
+                  <Button variant="secondary" onClick={() => void refetchSearch()}>
+                    {t('common.retry')}
+                  </Button>
+                </Card>
+              ) : searchItems.length === 0 ? (
+                <EmptyState
+                  icon={<Search className="w-6 h-6" aria-hidden="true" />}
+                  title={t('marketPage.noSearchMatchTitle')}
+                  hint={t('marketPage.noSearchMatchHint')}
+                />
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 max-h-72 overflow-y-auto">
+                  {searchItems.slice(0, 60).map((item) => {
+                    const isSelected = item.commodity_key === selectedCommodityKey;
+                    const label =
+                      i18n.language === 'mr' && item.local_name
+                        ? item.local_name
+                        : item.canonical_name;
+                    const secondaryLabel =
+                      i18n.language === 'mr' && item.local_name
+                        ? item.canonical_name
+                        : item.local_name;
+                    return (
+                      <button
+                        key={item.commodity_key}
+                        type="button"
+                        onClick={() => setSelectedCommodityKey(item.commodity_key)}
+                        className={`text-left rounded-lg border p-3 min-h-[44px] flex items-center justify-between gap-2 transition-colors ${
+                          isSelected
+                            ? 'border-brand-700 bg-brand-50'
+                            : 'border-sand-200 bg-surface hover:bg-sand-50'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <div className="font-semibold text-ink-900 truncate">{label}</div>
+                          <div className="text-xs text-ink-500 truncate">
+                            {[
+                              secondaryLabel,
+                              item.market_count > 0
+                                ? t('marketPage.marketCount', { count: item.market_count })
+                                : t('marketPage.noNearbyRate')
+                            ]
+                              .filter(Boolean)
+                              .join(' • ')}
+                          </div>
+                        </div>
+                        <div className="text-right shrink-0">
+                          <div className="text-sm font-bold tabular-nums text-brand-800">
+                            {item.best_modal_paise !== null
+                              ? formatINR(item.best_modal_paise)
+                              : '—'}
+                          </div>
+                          {item.arrival_date ? (
+                            <div className="text-[11px] text-ink-500 tabular-nums">
+                              {formatShortDate(item.arrival_date)}
+                            </div>
+                          ) : null}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </SectionCard>
+          ) : null}
+
+          {/* Selected Commodity (or Selected Mandi) Quotes Table */}
+          {selectedMandiName ? (
+            <SectionCard title={t('marketPage.mandiQuotesTitle', { market: selectedMandiName })}>
+              {mandiPricesLoading ? (
+                <Card className="h-56 animate-pulse bg-sand-100" />
+              ) : activeRows.length === 0 ? (
+                <EmptyState
+                  icon={<Store className="w-6 h-6" aria-hidden="true" />}
+                  title={t('marketPage.noSearchMatchTitle')}
+                  hint={t('marketPage.emptyMandiSearchHint')}
+                />
+              ) : (
+                <Table columns={columns} rows={activeRows} rowKey={(r) => r.id} />
+              )}
+            </SectionCard>
+          ) : selectedCommodityKey ? (
+            <>
+              <Card className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="space-y-1">
+                  <div className="text-xs font-medium text-ink-600">
+                    {t('marketPage.radiusLabel')}
+                  </div>
+                  <ChipGroup
+                    value={radiusKm}
+                    onChange={(v) => setRadiusKm(v as '50' | '150' | '300' | 'all')}
+                    items={[
+                      { value: '50', label: t('marketPage.radiusKmOption', { km: 50 }) },
+                      { value: '150', label: t('marketPage.radiusKmOption', { km: 150 }) },
+                      { value: '300', label: t('marketPage.radiusKmOption', { km: 300 }) },
+                      { value: 'all', label: t('marketPage.radiusAllOption') }
+                    ]}
+                  />
+                </div>
+                {commodityDetail ? (
+                  <div className="text-xs text-ink-500 tabular-nums">
+                    {t('marketPage.radiusSummary', {
+                      rate: ((commodityDetail.transport_rate_paise_per_qtl_km ?? 300) / 100).toLocaleString('en-IN'),
+                      factor: commodityDetail.road_distance_factor ?? 1.3,
+                      shown: activeRows.length,
+                      total: commodityDetail.total_mandis_all_radii ?? activeRows.length
+                    })}
+                  </div>
+                ) : null}
+              </Card>
+
+              {detailLoading ? (
+                <Card className="h-56 animate-pulse bg-sand-100" />
+              ) : detailError ? (
+                <Card className="py-10 text-center space-y-3">
+                  <p className="text-sm text-red-600">{t('plots.loadError')}</p>
+                  <Button variant="secondary" onClick={() => void refetchDetail()}>
+                    {t('common.retry')}
+                  </Button>
+                </Card>
+              ) : activeRows.length === 0 ? (
+                radiusKm !== 'all' && (commodityDetail?.total_mandis_all_radii ?? 0) > 0 ? (
+                  <EmptyState
+                    icon={<Store className="w-6 h-6" aria-hidden="true" />}
+                    title={t('marketPage.noSearchMatchTitle')}
+                    hint={t('marketPage.noMandisInRadiusHint', { km: radiusKm })}
+                    action={
+                      <Button variant="secondary" onClick={() => setRadiusKm('all')}>
+                        {t('marketPage.widenRadiusBtn')}
+                      </Button>
+                    }
+                  />
+                ) : (
+                  <EmptyState
+                    icon={<Store className="w-6 h-6" aria-hidden="true" />}
+                    title={t('marketPage.noSearchMatchTitle')}
+                    hint={t('marketPage.noSearchMatchHint')}
+                  />
+                )
+              ) : (
+                <Table columns={columns} rows={activeRows} rowKey={(r) => r.id} />
+              )}
+
+              {/* 30-Day State Average Modal Trend */}
+              <SectionCard
+                title={t('marketPage.stateTrendTitle', {
+                  commodity: displayCommodityName
+                })}
+              >
+                {detailLoading ? (
+                  <Card className="h-64 animate-pulse bg-sand-100" />
+                ) : chartSeries.length === 0 ? (
+                  <EmptyState
+                    icon={<TrendingUp className="w-6 h-6" aria-hidden="true" />}
+                    title={t('marketPage.trendEmptyTitle')}
+                    hint={t('marketPage.trendEmptyHint')}
+                  />
+                ) : (
+                  <div className="space-y-2">
+                    <div className="text-caption text-ink-500">
+                      {t('marketPage.stateTrendNote')}
+                    </div>
+                    {commodityDetail?.arrival_date ? (
+                      <div className="text-caption text-ink-500">
+                        {t('marketPage.asOfDate', {
+                          date: formatShortDate(commodityDetail.arrival_date)
+                        })}
+                        {farmRealisedRs !== null
+                          ? ` • ${t('marketPage.farmRealisedRef', {
+                              price: formatINR(commodityDetail.farm_realised_paise_per_quintal ?? 0)
+                            })}`
+                          : ''}
+                      </div>
+                    ) : null}
+
+                    <LazyChart heightClass="h-72">
+                      <ResponsiveContainer width="100%" height="100%">
+                        <LineChart
+                          data={chartSeries}
+                          margin={{ top: 12, right: 20, left: 4, bottom: 4 }}
+                        >
+                          <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border)" />
+                          <XAxis dataKey="date" tick={{ fontSize: 12 }} />
+                          <YAxis tick={{ fontSize: 12 }} />
+                          <Tooltip
+                            formatter={(val: unknown) =>
+                              `Rs ${Number(val).toLocaleString('en-IN')}/qtl`
+                            }
+                          />
+                          <Line
+                            type="monotone"
+                            dataKey="modalRs"
+                            name={t('marketPage.colModal')}
+                            stroke="var(--color-brand)"
+                            strokeWidth={2.5}
+                            dot={{ r: 3 }}
+                          />
+                          {farmRealisedRs !== null ? (
+                            <ReferenceLine
+                              y={farmRealisedRs}
+                              stroke="var(--color-amber)"
+                              strokeDasharray="6 3"
+                              strokeWidth={2}
+                              label={{
+                                value: `Your Sale Rs ${farmRealisedRs.toLocaleString('en-IN')}`,
+                                position: 'insideTopRight',
+                                fill: 'var(--color-amber)',
+                                fontSize: 12
+                              }}
+                            />
+                          ) : null}
+                        </LineChart>
+                      </ResponsiveContainer>
+                    </LazyChart>
+                  </div>
+                )}
+              </SectionCard>
+            </>
           ) : null}
         </div>
       ) : tab === 'sales' ? (

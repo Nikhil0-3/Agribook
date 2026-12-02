@@ -3,12 +3,14 @@ import { CheckCircle2, MapPin, Plus, Save, Star, Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { apiClient } from '../api/client';
 import {
+  getPlaceSourceLabel,
   useCreatePlace,
   useDeletePlace,
   usePlaceSearch,
   usePlaces,
   useSetDefaultPlace
 } from '../api/weather';
+import { PinFieldMap, type PinFieldSavePayload } from '../components/domain/PinFieldMap';
 import { PageHeader } from '../components/layout/PageHeader';
 import {
   Badge,
@@ -34,6 +36,17 @@ export default function Settings() {
   const [workerSelfMark, setWorkerSelfMark] = useState(
     Boolean((farm?.settings as { worker_self_mark?: boolean } | undefined)?.worker_self_mark)
   );
+  const [mandiTransportRateRs, setMandiTransportRateRs] = useState(
+    String(
+      ((farm?.settings as { mandi_transport_paise_per_qtl_km?: number } | undefined)
+        ?.mandi_transport_paise_per_qtl_km ?? 300) / 100
+    )
+  );
+  const [roadDistanceFactor, setRoadDistanceFactor] = useState(
+    String(
+      (farm?.settings as { road_distance_factor?: number } | undefined)?.road_distance_factor ?? 1.3
+    )
+  );
   const [savingFarm, setSavingFarm] = useState(false);
 
   const { data: places } = usePlaces();
@@ -42,6 +55,7 @@ export default function Settings() {
   const deletePlace = useDeletePlace();
 
   const [addOpen, setAddOpen] = useState(false);
+  const [pinOpen, setPinOpen] = useState(false);
   const [searchQ, setSearchQ] = useState('');
   const [manualLabel, setManualLabel] = useState('');
   const [manualLat, setManualLat] = useState('');
@@ -57,11 +71,29 @@ export default function Settings() {
       setWorkerSelfMark(
         Boolean((farm.settings as { worker_self_mark?: boolean } | undefined)?.worker_self_mark)
       );
+      setMandiTransportRateRs(
+        String(
+          ((farm.settings as { mandi_transport_paise_per_qtl_km?: number } | undefined)
+            ?.mandi_transport_paise_per_qtl_km ?? 300) / 100
+        )
+      );
+      setRoadDistanceFactor(
+        String(
+          (farm.settings as { road_distance_factor?: number } | undefined)?.road_distance_factor ??
+            1.3
+        )
+      );
     }
   }, [farm]);
 
   const handleSaveFarm = async (e: React.FormEvent) => {
     e.preventDefault();
+    const rateNum = Number(mandiTransportRateRs);
+    const ratePaise =
+      Number.isFinite(rateNum) && rateNum >= 0 ? Math.round(rateNum * 100) : 300;
+    const factorNum = Number(roadDistanceFactor);
+    const clampedFactor =
+      Number.isFinite(factorNum) && factorNum >= 1 && factorNum <= 5 ? factorNum : 1.3;
     setSavingFarm(true);
     try {
       await apiClient.patch('/farms/current', {
@@ -69,7 +101,9 @@ export default function Settings() {
         village: village.trim(),
         district: district.trim(),
         settings: {
-          worker_self_mark: workerSelfMark
+          worker_self_mark: workerSelfMark,
+          mandi_transport_paise_per_qtl_km: ratePaise,
+          road_distance_factor: clampedFactor
         }
       });
       await refreshAuthContext();
@@ -81,17 +115,40 @@ export default function Settings() {
     }
   };
 
-  const handleAddPlace = async (payload: { label: string; lat: number; lng: number }) => {
+  const handleAddPlace = async (payload: {
+    label: string;
+    lat: number;
+    lng: number;
+    source?: string;
+    accuracy_m?: number | null;
+    is_default?: boolean;
+  }) => {
     try {
       await createPlace.mutateAsync(payload);
       setAddOpen(false);
+      setPinOpen(false);
       setManualLabel('');
       setManualLat('');
       setManualLng('');
-      notify.success(t('weatherPage.placeAddedMsg', { name: payload.label }));
+      notify.success(
+        payload.source === 'pinned'
+          ? t('weatherPage.pinnedSavedMsg', { name: payload.label })
+          : t('weatherPage.placeAddedMsg', { name: payload.label })
+      );
     } catch (err) {
       notify.error(err instanceof Error ? err.message : t('plots.loadError'));
     }
+  };
+
+  const handleSavePinnedField = async (payload: PinFieldSavePayload) => {
+    await handleAddPlace({
+      label: payload.label,
+      lat: payload.lat,
+      lng: payload.lng,
+      source: 'pinned',
+      accuracy_m: payload.accuracy_m,
+      is_default: true
+    });
   };
 
   return (
@@ -125,6 +182,28 @@ export default function Settings() {
             onChange={setWorkerSelfMark}
           />
 
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <Input
+              label={t('settingsPage.mandiTransportRateLabel')}
+              hint={t('settingsPage.mandiTransportRateHint')}
+              type="number"
+              min="0"
+              step="0.5"
+              value={mandiTransportRateRs}
+              onChange={(e) => setMandiTransportRateRs(e.target.value)}
+            />
+            <Input
+              label={t('settingsPage.roadDistanceFactorLabel')}
+              hint={t('settingsPage.roadDistanceFactorHint')}
+              type="number"
+              min="1"
+              max="5"
+              step="0.05"
+              value={roadDistanceFactor}
+              onChange={(e) => setRoadDistanceFactor(e.target.value)}
+            />
+          </div>
+
           <Button
             type="submit"
             variant="primary"
@@ -139,14 +218,24 @@ export default function Settings() {
       <SectionCard
         title={t('settingsPage.placesTitle')}
         action={
-          <Button
-            variant="secondary"
-            size="sm"
-            leftIcon={<Plus className="w-4 h-4" aria-hidden="true" />}
-            onClick={() => setAddOpen(true)}
-          >
-            {t('weatherPage.addPlaceBtn')}
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              variant="primary"
+              size="sm"
+              leftIcon={<MapPin className="w-4 h-4" aria-hidden="true" />}
+              onClick={() => setPinOpen(true)}
+            >
+              {t('weatherPage.pinFieldBtn')}
+            </Button>
+            <Button
+              variant="secondary"
+              size="sm"
+              leftIcon={<Plus className="w-4 h-4" aria-hidden="true" />}
+              onClick={() => setAddOpen(true)}
+            >
+              {t('weatherPage.addPlaceBtn')}
+            </Button>
+          </div>
         }
       >
         <div className="space-y-3">
@@ -156,6 +245,17 @@ export default function Settings() {
                 <div className="flex items-center gap-2 flex-wrap">
                   <MapPin className="w-4 h-4 text-brand-700 shrink-0" aria-hidden="true" />
                   <span className="font-semibold text-ink-900">{p.label}</span>
+                  <Badge
+                    tone={
+                      p.source === 'pinned'
+                        ? 'success'
+                        : p.source === 'lgd_taluka_centre'
+                          ? 'warning'
+                          : 'neutral'
+                    }
+                  >
+                    {getPlaceSourceLabel(p.source, t)}
+                  </Badge>
                   {p.is_default ? (
                     <Badge tone="success">
                       <CheckCircle2 className="w-3 h-3 mr-1 inline" aria-hidden="true" />
@@ -213,13 +313,32 @@ export default function Settings() {
                 key={`${item.name}-${idx}`}
                 type="button"
                 onClick={() =>
-                  void handleAddPlace({ label: item.name, lat: item.lat, lng: item.lng })
+                  void handleAddPlace({
+                    label: item.name,
+                    lat: item.lat,
+                    lng: item.lng,
+                    source: item.source,
+                    accuracy_m: item.accuracy_m ?? null
+                  })
                 }
-                className="w-full text-left px-3 py-2 hover:bg-sand-50 flex items-center justify-between text-sm"
+                className="w-full text-left px-3 py-2 hover:bg-sand-50 flex items-center justify-between text-sm gap-2"
               >
-                <span>
-                  {item.name}
-                  {item.state ? `, ${item.state}` : ''}
+                <span className="flex items-center gap-1.5 flex-wrap">
+                  <span>
+                    {item.name}
+                    {item.state ? `, ${item.state}` : ''}
+                  </span>
+                  <Badge
+                    tone={
+                      item.source === 'pinned'
+                        ? 'success'
+                        : item.source === 'lgd_taluka_centre' || item.approx
+                          ? 'warning'
+                          : 'neutral'
+                    }
+                  >
+                    {getPlaceSourceLabel(item.source, t)}
+                  </Badge>
                 </span>
                 <span className="text-xs text-ink-500 tabular-nums">
                   {item.lat.toFixed(2)}, {item.lng.toFixed(2)}
@@ -264,6 +383,28 @@ export default function Settings() {
             </Button>
           </div>
         </div>
+      </Modal>
+
+      <Modal
+        open={pinOpen}
+        onClose={() => setPinOpen(false)}
+        title={t('weatherPage.pinModalTitle')}
+        size="lg"
+      >
+        {pinOpen ? (
+          <PinFieldMap
+            initialLat={places?.find((p) => p.is_default)?.lat ?? places?.[0]?.lat}
+            initialLng={places?.find((p) => p.is_default)?.lng ?? places?.[0]?.lng}
+            defaultLabel={
+              village
+                ? `${village} (${t('weatherPage.pinFieldDefaultLabel')})`
+                : t('weatherPage.pinFieldDefaultLabel')
+            }
+            saving={createPlace.isPending}
+            onSave={handleSavePinnedField}
+            onCancel={() => setPinOpen(false)}
+          />
+        ) : null}
       </Modal>
 
       <ConfirmDialog

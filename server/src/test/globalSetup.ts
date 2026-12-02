@@ -7,6 +7,7 @@ import globalTeardown, { setMemoryServer } from './globalTeardown.js';
 import '../db/models/Attendance.js';
 import '../db/models/AuditLog.js';
 import '../db/models/ChangeRequest.js';
+import '../db/models/CommodityMaster.js';
 import '../db/models/Crop.js';
 import '../db/models/CropCycle.js';
 import '../db/models/Expense.js';
@@ -23,6 +24,7 @@ import '../db/models/Sale.js';
 import '../db/models/SplitRule.js';
 import '../db/models/User.js';
 import '../db/models/UserPlace.js';
+import '../db/models/Village.js';
 import '../db/models/WeatherCache.js';
 import '../db/models/WorkerPayment.js';
 

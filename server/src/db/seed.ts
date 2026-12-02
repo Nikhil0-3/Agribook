@@ -2,6 +2,7 @@ import bcrypt from 'bcryptjs';
 import mongoose from 'mongoose';
 import { env } from '../config/env.js';
 import { logger } from '../config/logger.js';
+import { ensureCommoditiesSeeded } from './commoditiesCatalog.js';
 import Crop from './models/Crop.js';
 import ExpenseCategory from './models/ExpenseCategory.js';
 import User from './models/User.js';
@@ -54,6 +55,8 @@ async function seed(): Promise<void> {
     if (res.upsertedCount > 0) cropsCreated++;
   }
 
+  const commoditiesRes = await ensureCommoditiesSeeded();
+
   const pinHash = await bcrypt.hash(seedPin, 10);
   const adminRes = await User.updateOne(
     { farm_id: null, phone: seedPhone },
@@ -78,6 +81,8 @@ async function seed(): Promise<void> {
       categoriesTotal: GLOBAL_EXPENSE_CATEGORIES.length,
       cropsCreated,
       cropsTotal: CROP_MASTER.length,
+      commoditiesInserted: commoditiesRes.inserted,
+      commoditiesTotal: commoditiesRes.total,
       superadminCreated: adminRes.upsertedCount > 0
     },
     'Seed complete'

@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
+import { USER_PLACE_SOURCES } from '../db/models/UserPlace.js';
 import { getScope } from '../db/scope.js';
 import { authenticate } from '../middleware/auth.js';
 import {
@@ -20,6 +21,8 @@ const createPlaceSchema = z.object({
   label: z.string().trim().min(1, 'Place name is required'),
   lat: z.coerce.number().min(-90).max(90),
   lng: z.coerce.number().min(-180).max(180),
+  source: z.enum(USER_PLACE_SOURCES).optional(),
+  accuracy_m: z.coerce.number().min(0).nullable().optional(),
   is_default: z.boolean().optional()
 });
 
@@ -28,8 +31,9 @@ const updatePlaceSchema = createPlaceSchema.partial();
 router.get(
   '/search',
   asyncHandler(async (req, res) => {
+    const scope = getScope(req);
     const q = typeof req.query.q === 'string' ? req.query.q : '';
-    const results = await searchPlaces(q);
+    const results = await searchPlaces(q, scope.userId);
     ok(res, results);
   })
 );

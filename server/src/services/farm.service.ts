@@ -188,6 +188,8 @@ export interface FarmUpdateInput {
     labour_advance_limit_paise?: number;
     transport_as_deduction?: boolean;
     worker_self_mark?: boolean;
+    mandi_transport_paise_per_qtl_km?: number;
+    road_distance_factor?: number;
   };
 }
 
@@ -234,7 +236,9 @@ export async function updateCurrentFarm(req: Request, input: FarmUpdateInput) {
       overtime_multiplier: 1.5,
       labour_advance_limit_paise: 500000,
       transport_as_deduction: false,
-      worker_self_mark: false
+      worker_self_mark: false,
+      mandi_transport_paise_per_qtl_km: 300,
+      road_distance_factor: 1.3
     };
     if (input.settings.day_hours !== undefined) {
       currentSettings.day_hours = input.settings.day_hours;
@@ -250,6 +254,12 @@ export async function updateCurrentFarm(req: Request, input: FarmUpdateInput) {
     }
     if (input.settings.worker_self_mark !== undefined) {
       currentSettings.worker_self_mark = input.settings.worker_self_mark;
+    }
+    if (input.settings.mandi_transport_paise_per_qtl_km !== undefined) {
+      currentSettings.mandi_transport_paise_per_qtl_km = input.settings.mandi_transport_paise_per_qtl_km;
+    }
+    if (input.settings.road_distance_factor !== undefined) {
+      currentSettings.road_distance_factor = input.settings.road_distance_factor;
     }
     farm.settings = currentSettings;
   }

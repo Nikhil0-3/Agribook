@@ -19,6 +19,7 @@ import { useTranslation } from 'react-i18next';
 import { useCycles } from '../api/plotsAndCycles';
 import {
   formatWeatherNumber,
+  getPlaceSourceLabel,
   useCreatePlace,
   usePlaceSearch,
   usePlaces,
@@ -27,6 +28,7 @@ import {
   useWeatherCurrent,
   useWeatherForecast
 } from '../api/weather';
+import { PinFieldMap, type PinFieldSavePayload } from '../components/domain/PinFieldMap';
 import { PageHeader } from '../components/layout/PageHeader';
 import {
   Badge,
@@ -66,8 +68,9 @@ export default function Weather() {
   const [selectedPlaceId, setSelectedPlaceId] = useState(initialPlaceId);
   const [selectedCycleId, setSelectedCycleId] = useState('');
 
-  // Add place modal
+  // Add place modal & field pin modal
   const [addOpen, setAddOpen] = useState(false);
+  const [pinOpen, setPinOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [manualLabel, setManualLabel] = useState('');
   const [manualLat, setManualLat] = useState('');
@@ -130,16 +133,38 @@ export default function Weather() {
     state?: string;
     lat: number;
     lng: number;
+    source?: string;
+    accuracy_m?: number | null;
   }) => {
     try {
       const created = await createPlaceMutation.mutateAsync({
         label: item.name,
         lat: item.lat,
-        lng: item.lng
+        lng: item.lng,
+        source: item.source,
+        accuracy_m: item.accuracy_m ?? null
       });
       handleSelectPlace(created.id);
       setAddOpen(false);
       notify.success(t('weatherPage.placeAddedMsg', { name: created.label }));
+    } catch (err) {
+      notify.error(err instanceof Error ? err.message : t('plots.loadError'));
+    }
+  };
+
+  const handleSavePinnedField = async (payload: PinFieldSavePayload) => {
+    try {
+      const created = await createPlaceMutation.mutateAsync({
+        label: payload.label,
+        lat: payload.lat,
+        lng: payload.lng,
+        source: 'pinned',
+        accuracy_m: payload.accuracy_m,
+        is_default: true
+      });
+      handleSelectPlace(created.id);
+      setPinOpen(false);
+      notify.success(t('weatherPage.pinnedSavedMsg', { name: created.label }));
     } catch (err) {
       notify.error(err instanceof Error ? err.message : t('plots.loadError'));
     }
@@ -182,14 +207,24 @@ export default function Weather() {
         title={t('weatherPage.title')}
         subtitle={t('weatherPage.subtitle')}
         action={
-          <Button
-            variant="secondary"
-            size="sm"
-            leftIcon={<Plus className="w-4 h-4" aria-hidden="true" />}
-            onClick={() => setAddOpen(true)}
-          >
-            {t('weatherPage.addPlaceBtn')}
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              variant="primary"
+              size="sm"
+              leftIcon={<MapPin className="w-4 h-4" aria-hidden="true" />}
+              onClick={() => setPinOpen(true)}
+            >
+              {t('weatherPage.pinFieldBtn')}
+            </Button>
+            <Button
+              variant="secondary"
+              size="sm"
+              leftIcon={<Plus className="w-4 h-4" aria-hidden="true" />}
+              onClick={() => setAddOpen(true)}
+            >
+              {t('weatherPage.addPlaceBtn')}
+            </Button>
+          </div>
         }
       />
 
@@ -200,10 +235,16 @@ export default function Weather() {
             label={t('weatherPage.placeLabel')}
             value={activePlace?.id ?? ''}
             onChange={(e) => handleSelectPlace(e.target.value)}
-            options={(places ?? []).map((p) => ({
-              value: p.id,
-              label: p.is_default ? `${p.label} (${t('weatherPage.defaultBadge')})` : p.label
-            }))}
+            options={(places ?? []).map((p) => {
+              const srcLabel = getPlaceSourceLabel(p.source, t);
+              const suffix = p.is_default
+                ? `${srcLabel} • ${t('weatherPage.defaultBadge')}`
+                : srcLabel;
+              return {
+                value: p.id,
+                label: `${p.label} [${suffix}]`
+              };
+            })}
           />
 
           <Select
@@ -268,9 +309,27 @@ export default function Weather() {
                     {weatherIcon(currentData.current.condition, null)}
                   </div>
                   <div>
-                    <div className="text-caption text-ink-500 flex items-center gap-1">
+                    <div className="text-caption text-ink-500 flex flex-wrap items-center gap-1.5">
                       <MapPin className="w-3.5 h-3.5" aria-hidden="true" />
-                      {activePlace?.label}
+                      <span>{activePlace?.label}</span>
+                      {activePlace ? (
+                        <Badge
+                          tone={
+                            activePlace.source === 'pinned'
+                              ? 'success'
+                              : activePlace.source === 'lgd_taluka_centre'
+                                ? 'warning'
+                                : 'neutral'
+                          }
+                        >
+                          {getPlaceSourceLabel(activePlace.source, t)}
+                        </Badge>
+                      ) : null}
+                      {activePlace?.accuracy_m != null ? (
+                        <span className="tabular-nums text-xs text-ink-500">
+                          (±{activePlace.accuracy_m}m)
+                        </span>
+                      ) : null}
                     </div>
                     <div className="text-display-lg font-bold text-ink-900 tabular-nums">
                       {formatWeatherNumber(currentData.current.temp, '°C')}
@@ -431,18 +490,34 @@ export default function Weather() {
             <div className="max-h-48 overflow-y-auto border border-sand-200 rounded divide-y divide-sand-200">
               {(searchResults ?? []).map((item, idx) => (
                 <button
-                  key={`${item.name}-${idx}`}
+                  key={`${item.name}-${item.district}-${idx}`}
                   type="button"
                   onClick={() => void handleAddSearchedPlace(item)}
-                  className="w-full text-left px-3 py-2.5 hover:bg-sand-50 flex items-center justify-between gap-2 text-sm"
+                  className="w-full text-left px-3 py-2.5 min-h-[44px] hover:bg-sand-50 flex items-center justify-between gap-2 text-sm"
                 >
-                  <div>
-                    <div className="font-medium text-ink-900">{item.name}</div>
-                    <div className="text-xs text-ink-500">
-                      {[item.district, item.state].filter(Boolean).join(', ')}
+                  <div className="min-w-0">
+                    <div className="font-medium text-ink-900 truncate">
+                      {item.name}
+                      {item.name_local ? ` (${item.name_local})` : ''}
+                    </div>
+                    <div className="text-xs text-ink-500 truncate flex items-center gap-1.5 flex-wrap">
+                      <span>
+                        {[item.subdistrict, item.district, item.state].filter(Boolean).join(' • ')}
+                      </span>
+                      <Badge
+                        tone={
+                          item.source === 'pinned'
+                            ? 'success'
+                            : item.source === 'lgd_taluka_centre' || item.approx
+                              ? 'warning'
+                              : 'neutral'
+                        }
+                      >
+                        {getPlaceSourceLabel(item.source, t)}
+                      </Badge>
                     </div>
                   </div>
-                  <span className="text-xs text-ink-500 tabular-nums">
+                  <span className="text-xs text-ink-500 tabular-nums shrink-0">
                     {item.lat.toFixed(2)}, {item.lng.toFixed(2)}
                   </span>
                 </button>
@@ -492,6 +567,29 @@ export default function Weather() {
             </Button>
           </form>
         </div>
+      </Modal>
+
+      {/* Set Field Location Map Modal */}
+      <Modal
+        open={pinOpen}
+        onClose={() => setPinOpen(false)}
+        title={t('weatherPage.pinModalTitle')}
+        size="lg"
+      >
+        {pinOpen ? (
+          <PinFieldMap
+            initialLat={activePlace?.lat}
+            initialLng={activePlace?.lng}
+            defaultLabel={
+              activePlace?.label
+                ? `${activePlace.label.replace(/\s*\(approx, taluka centre\)\s*$/i, '').trim()} (${t('weatherPage.pinFieldDefaultLabel')})`
+                : t('weatherPage.pinFieldDefaultLabel')
+            }
+            saving={createPlaceMutation.isPending}
+            onSave={handleSavePinnedField}
+            onCancel={() => setPinOpen(false)}
+          />
+        ) : null}
       </Modal>
     </div>
   );

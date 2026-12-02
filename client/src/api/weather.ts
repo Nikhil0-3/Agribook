@@ -2,23 +2,61 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiClient } from './client';
 import type { ApiEnvelope } from './plotsAndCycles';
 
+export type PlaceSource =
+  | 'pinned'
+  | 'lgd'
+  | 'lgd_taluka_centre'
+  | 'nominatim'
+  | 'openweather'
+  | 'manual';
+
 export interface SavedPlaceItem {
   id: string;
   user_id: string;
   label: string;
   lat: number;
   lng: number;
+  source?: PlaceSource | string;
+  accuracy_m?: number | null;
   is_default: boolean;
   sort_order: number;
 }
 
 export interface PlaceSearchResult {
   name: string;
+  name_local?: string;
   district: string;
+  subdistrict?: string;
   state: string;
+  pincode?: string;
   country: string;
   lat: number;
   lng: number;
+  source?: PlaceSource | string;
+  approx?: boolean;
+  accuracy_m?: number | null;
+}
+
+export function getPlaceSourceLabel(
+  source: string | undefined,
+  t: (key: string, opts?: Record<string, unknown>) => string
+): string {
+  switch ((source ?? '').toLowerCase()) {
+    case 'pinned':
+      return t('weatherPage.sourcePinned');
+    case 'lgd':
+      return t('weatherPage.sourceLgd');
+    case 'lgd_taluka_centre':
+      return t('weatherPage.sourceTalukaCentre');
+    case 'nominatim':
+      return t('weatherPage.sourceNominatim');
+    case 'openweather':
+      return t('weatherPage.sourceOpenweather');
+    case 'manual':
+      return t('weatherPage.sourceManual');
+    default:
+      return t('weatherPage.sourceManual');
+  }
 }
 
 export interface CurrentWeatherResponse {
@@ -119,12 +157,23 @@ export function usePlaceSearch(q: string) {
 export function useCreatePlace() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (payload: { label: string; lat: number; lng: number; is_default?: boolean }) => {
+    mutationFn: async (payload: {
+      label: string;
+      lat: number;
+      lng: number;
+      source?: string;
+      accuracy_m?: number | null;
+      is_default?: boolean;
+    }) => {
       const res = await apiClient.post<ApiEnvelope<SavedPlaceItem>>('/places', payload);
       return res.data.data;
     },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['places'] });
+      void queryClient.invalidateQueries({ queryKey: ['places-search'] });
+      void queryClient.invalidateQueries({ queryKey: ['weather-current'] });
+      void queryClient.invalidateQueries({ queryKey: ['weather-forecast'] });
+      void queryClient.invalidateQueries({ queryKey: ['weather-advisories'] });
     }
   });
 }

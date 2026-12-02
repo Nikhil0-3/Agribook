@@ -1,6 +1,8 @@
+import axios from 'axios';
 import mongoose from 'mongoose';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { assertTestDbName, getTestDbConfig } from '../test/dbGuard.js';
+import { _resetNominatimRateLimitForTests } from '../db/nominatimClient.js';
 import CropCycle from '../db/models/CropCycle.js';
 import Expense from '../db/models/Expense.js';
 import ExpenseCategory from '../db/models/ExpenseCategory.js';
@@ -8,8 +10,10 @@ import Farm from '../db/models/Farm.js';
 import Plot from '../db/models/Plot.js';
 import User from '../db/models/User.js';
 import UserPlace from '../db/models/UserPlace.js';
+import Village from '../db/models/Village.js';
 import WeatherCache from '../db/models/WeatherCache.js';
 import {
+  backfillTalukaCentrePlaceSources,
   computeWeatherAdvisories,
   createUserPlace,
   deleteUserPlace,
@@ -250,5 +254,215 @@ describe('weather, NASA POWER fill values, advisories, PHI & places (real test D
     await deleteUserPlace(ownerId, second.id);
     const afterDelete = await ensureDefaultPlaceForUser(ownerId, farmId);
     expect(afterDelete.some((p) => p.is_default)).toBe(true);
+  });
+
+  it('searches local villages in English and Devanagari with taluka centre fallback when uncoordinated', async () => {
+    await Village.insertMany([
+      {
+        lgd_code: 999557463,
+        name: 'Sawargaon Ghule',
+        name_local: 'सावरगाव घुले',
+        aliases: ['sawargaon ghule'],
+        district: 'Ahilyanagar',
+        subdistrict: 'Sangamner',
+        state: 'Maharashtra',
+        pincode: '422605',
+        lat: null,
+        lng: null,
+        source: 'lgd'
+      },
+      {
+        lgd_code: 999557001,
+        name: 'Ghulewadi',
+        name_local: 'घुलेवाडी',
+        aliases: ['ghulewadi'],
+        district: 'Ahilyanagar',
+        subdistrict: 'Sangamner',
+        state: 'Maharashtra',
+        pincode: '422608',
+        lat: 19.6031,
+        lng: 74.19356,
+        source: 'lgd+geonames'
+      }
+    ]);
+
+    // Simulate offline / no-Nominatim-match so LGD taluka fallback path is exercised deterministically
+    const axiosSpy = vi.spyOn(axios, 'get').mockResolvedValue({ data: [] });
+    try {
+      const enHits = await searchPlaces('Sawargaon Ghule');
+      expect(enHits[0]?.name).toBe('Sawargaon Ghule (approx, taluka centre)');
+      expect(enHits[0]?.district).toBe('Ahilyanagar');
+      expect(enHits[0]?.lat).toBeCloseTo(19.6031, 2);
+
+      const mrHits = await searchPlaces('सावरगाव घुले');
+      expect(mrHits[0]?.name).toBe('Sawargaon Ghule (approx, taluka centre)');
+
+      const geoHits = await searchPlaces('Ghulewadi');
+      expect(geoHits[0]?.name).toBe('Ghulewadi');
+      expect(geoHits[0]?.source).toBe('lgd');
+    } finally {
+      axiosSpy.mockRestore();
+      await Village.deleteMany({
+        $or: [
+          { lgd_code: { $in: [999557463, 999557001] } },
+          { source: 'nominatim' }
+        ]
+      });
+    }
+  });
+
+  it('pins field location as default alongside LGD entry and rate-limits + caches Nominatim lookups', async () => {
+    const uniqueSuffix = Date.now();
+    await Village.insertMany([
+      {
+        lgd_code: 999557901,
+        name: 'PinTest Village',
+        name_local: 'पिन चाचणी',
+        aliases: ['pintest village'],
+        district: 'Ahilyanagar',
+        subdistrict: 'Sangamner',
+        state: 'Maharashtra',
+        pincode: '422605',
+        lat: null,
+        lng: null,
+        source: 'lgd'
+      },
+      {
+        lgd_code: 999557902,
+        name: 'TalukaAnchor',
+        aliases: ['talukaanchor'],
+        district: 'Ahilyanagar',
+        subdistrict: 'Sangamner',
+        state: 'Maharashtra',
+        pincode: '422605',
+        lat: 19.44144,
+        lng: 74.33432,
+        source: 'lgd+geonames'
+      }
+    ]);
+
+    const prevKey = process.env.WEATHER_API_KEY;
+    process.env.WEATHER_API_KEY = '';
+    const seededBeforePin = await ensureDefaultPlaceForUser(ownerId, farmId);
+    expect(seededBeforePin.filter((p) => p.is_default).length).toBe(1);
+
+    const pinnedPlace = await createUserPlace(ownerId, farmId, {
+      label: `PinTest Village Field ${uniqueSuffix}`,
+      lat: 19.3859,
+      lng: 74.1412,
+      source: 'pinned',
+      accuracy_m: 12,
+      is_default: true
+    });
+
+    // Assert single-default invariant across all places for the user
+    const placesAfterPin = await UserPlace.find({ user_id: ownerId }).lean();
+    expect(placesAfterPin.length).toBeGreaterThanOrEqual(2);
+    expect(placesAfterPin.filter((p) => p.is_default).length).toBe(1);
+    expect(placesAfterPin.find((p) => p.is_default)?._id.toString()).toBe(pinnedPlace.id);
+
+    // Verify legacy taluka-centre backfill normalises 'manual' -> 'lgd_taluka_centre'
+    const legacyPlace = await UserPlace.create({
+      user_id: ownerId,
+      label: `LegacyVillage (approx, taluka centre) ${uniqueSuffix}`,
+      lat: 19.44144,
+      lng: 74.33432,
+      source: 'manual',
+      is_default: false,
+      sort_order: 99
+    });
+    await backfillTalukaCentrePlaceSources();
+    const backfilled = await UserPlace.findById(legacyPlace._id).lean();
+    expect(backfilled?.source).toBe('lgd_taluka_centre');
+    await UserPlace.deleteOne({ _id: legacyPlace._id });
+
+    const callTimestamps: number[] = [];
+    const seenUserAgents: string[] = [];
+    const axiosSpy = vi.spyOn(axios, 'get').mockImplementation(async (url, config) => {
+      if (typeof url === 'string' && url.includes('nominatim.openstreetmap.org')) {
+        callTimestamps.push(Date.now());
+        const headers = (config?.headers ?? {}) as Record<string, unknown>;
+        seenUserAgents.push(String(headers['User-Agent'] ?? ''));
+        const q = String((config?.params as Record<string, unknown> | undefined)?.q ?? '');
+        if (q.toLowerCase().includes('pintest')) {
+          return {
+            data: [
+              {
+                lat: '19.3859052',
+                lon: '74.1412313',
+                name: 'PinTest Village',
+                address: {
+                  village: 'PinTest Village',
+                  state_district: 'Ahilyanagar',
+                  subdistrict: 'Sangamner',
+                  state: 'Maharashtra',
+                  postcode: '422620'
+                }
+              }
+            ]
+          };
+        }
+        return {
+          data: [
+            {
+              lat: '19.419571',
+              lon: '74.1780212',
+              name: 'VarudiPatharTest',
+              address: {
+                village: 'VarudiPatharTest',
+                state_district: 'Ahilyanagar',
+                subdistrict: 'Sangamner',
+                state: 'Maharashtra',
+                postcode: '422620'
+              }
+            }
+          ]
+        };
+      }
+      return { data: {} };
+    });
+
+    try {
+      expect(pinnedPlace.source).toBe('pinned');
+      expect(pinnedPlace.accuracy_m).toBe(12);
+      expect(pinnedPlace.is_default).toBe(true);
+
+      const weather = await getWeatherCurrent(ownerId, farmId);
+      expect(weather.place.lat).toBeCloseTo(19.3859, 4);
+      expect(weather.place.lng).toBeCloseTo(74.1412, 4);
+      expect(weather.place.source).toBe('pinned');
+
+      _resetNominatimRateLimitForTests();
+      const firstHits = await searchPlaces('PinTest Village', ownerId);
+      expect(firstHits.some((h) => h.source === 'pinned')).toBe(true);
+      expect(firstHits.some((h) => h.source === 'nominatim')).toBe(true);
+      expect(firstHits.some((h) => h.source === 'lgd_taluka_centre')).toBe(true);
+
+      // Second uncached Nominatim query enforces >= 1000ms spacing
+      await searchPlaces(`VarudiPatharTest ${uniqueSuffix}`, ownerId);
+      expect(callTimestamps.length).toBe(2);
+      expect(seenUserAgents.every((ua) => ua.includes('KrishiOS/2.0'))).toBe(true);
+      const spacingMs = (callTimestamps[1] ?? 0) - (callTimestamps[0] ?? 0);
+      expect(spacingMs).toBeGreaterThanOrEqual(950);
+
+      // Repeat search for PinTest Village must hit `villages` cache with zero extra HTTP calls
+      const cachedHits = await searchPlaces('PinTest Village', ownerId);
+      expect(cachedHits.some((h) => h.source === 'nominatim')).toBe(true);
+      expect(callTimestamps.length).toBe(2);
+    } finally {
+      axiosSpy.mockRestore();
+      process.env.WEATHER_API_KEY = prevKey;
+      await deleteUserPlace(ownerId, pinnedPlace.id);
+      await WeatherCache.deleteMany({
+        lat_round: roundCoord(19.3859),
+        lng_round: roundCoord(74.1412)
+      });
+      await Village.deleteMany({
+        $or: [
+          { lgd_code: { $in: [999557901, 999557902] } },
+          { source: 'nominatim', name: { $in: ['PinTest Village', 'VarudiPatharTest'] } }
+        ]
+      });
+    }
   });
 });

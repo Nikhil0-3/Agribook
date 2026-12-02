@@ -6,6 +6,7 @@ import { createExpense } from '../services/expense.service.js';
 import { getLedger, recordManualLedgerTransaction } from '../services/ledger.service.js';
 import { createSaleWithLedger } from '../services/sale.service.js';
 import { resolveMaharashtraCoords } from './maharashtraPlaces.js';
+import { searchLocalVillages } from './villageGazetteer.js';
 import Attendance from './models/Attendance.js';
 import AuditLog from './models/AuditLog.js';
 import ChangeRequest from './models/ChangeRequest.js';
@@ -120,9 +121,9 @@ async function seedDemo(): Promise<void> {
   const farm = await Farm.create({
     name: DEMO_FARM_NAME,
     slug: DEMO_SLUG,
-    village: 'Pimpalgaon Baswant',
-    taluka: 'Niphad',
-    district: 'Nashik',
+    village: 'Sawargaon Ghule',
+    taluka: 'Sangamner',
+    district: 'Ahilyanagar',
     state: 'Maharashtra',
     area_unit: 'acre',
     language: 'en',
@@ -146,7 +147,7 @@ async function seedDemo(): Promise<void> {
       role: 'owner',
       pin_hash: defaultPinHash,
       language: 'en',
-      village: 'Pimpalgaon Baswant',
+      village: 'Sawargaon Ghule',
       is_active: true
     }),
     User.create({
@@ -156,7 +157,7 @@ async function seedDemo(): Promise<void> {
       role: 'partner',
       pin_hash: defaultPinHash,
       language: 'en',
-      village: 'Pimpalgaon Baswant',
+      village: 'Varudi Pathar',
       is_active: true
     }),
     User.create({
@@ -166,7 +167,7 @@ async function seedDemo(): Promise<void> {
       role: 'worker',
       pin_hash: defaultPinHash,
       language: 'mr',
-      village: 'Pimpalgaon Baswant',
+      village: 'Sawargaon Ghule',
       wage_type: 'daily',
       daily_rate_paise: 45_000,
       is_active: true
@@ -178,7 +179,7 @@ async function seedDemo(): Promise<void> {
       role: 'worker',
       pin_hash: defaultPinHash,
       language: 'mr',
-      village: 'Pimpalgaon Baswant',
+      village: 'Varudi Pathar',
       wage_type: 'daily',
       daily_rate_paise: 40_000,
       is_active: true
@@ -190,7 +191,7 @@ async function seedDemo(): Promise<void> {
       role: 'worker',
       pin_hash: defaultPinHash,
       language: 'mr',
-      village: 'Pimpalgaon Baswant',
+      village: 'Sawargaon Ghule',
       wage_type: 'daily',
       daily_rate_paise: 50_000,
       is_active: true
@@ -200,12 +201,21 @@ async function seedDemo(): Promise<void> {
   farm.set('owner_user_id', owner._id);
   await farm.save();
 
-  const coords = resolveMaharashtraCoords(farm.village, farm.district);
+  const villageHits = await searchLocalVillages(farm.village, {
+    districtHint: farm.district,
+    limit: 1
+  });
+  const talukaFallback = resolveMaharashtraCoords(farm.taluka, farm.district);
+  const defaultPlaceLabel = villageHits[0]?.name ?? `${farm.village} (approx, taluka centre)`;
+  const defaultPlaceLat = villageHits[0]?.lat ?? talukaFallback.lat;
+  const defaultPlaceLng = villageHits[0]?.lng ?? talukaFallback.lng;
+
   await UserPlace.create({
     user_id: owner._id,
-    label: coords.label,
-    lat: coords.lat,
-    lng: coords.lng,
+    label: defaultPlaceLabel,
+    lat: defaultPlaceLat,
+    lng: defaultPlaceLng,
+    source: villageHits[0]?.source ?? 'lgd_taluka_centre',
     is_default: true,
     sort_order: 0
   });

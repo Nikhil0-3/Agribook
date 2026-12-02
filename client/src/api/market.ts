@@ -19,6 +19,11 @@ export interface MarketPriceRow {
   change_paise: number;
   unit: string;
   fetched_at: string;
+  distance_km?: number | null;
+  road_distance_km?: number | null;
+  transport_paise?: number | null;
+  net_paise?: number;
+  is_best_price?: boolean;
 }
 
 export interface MarketPricesResponse {
@@ -36,6 +41,67 @@ export interface YourCropMarketRow {
   modal_paise: number | null;
   arrival_date: string | null;
   fetched_at: string | null;
+}
+
+export interface MarketSearchCommodityItem {
+  commodity_key: string;
+  canonical_name: string;
+  local_name: string;
+  category: 'vegetable' | 'fruit' | 'grain' | 'pulse' | 'spice' | 'other';
+  aliases: string[];
+  best_modal_paise: number | null;
+  best_market: string | null;
+  best_district: string | null;
+  min_paise: number | null;
+  max_paise: number | null;
+  market_count: number;
+  arrival_date: string | null;
+  is_fallback_date: boolean;
+}
+
+export interface MarketSearchResponse {
+  items: MarketSearchCommodityItem[];
+  arrival_date: string | null;
+  is_fallback_date: boolean;
+}
+
+export interface MarketStateTrendPoint {
+  arrival_date: string;
+  modal_paise: number;
+  min_paise: number;
+  max_paise: number;
+  market_count: number;
+}
+
+export interface MarketCommodityDetailResponse {
+  commodity: {
+    commodity_key: string;
+    canonical_name: string;
+    local_name: string;
+    category: string;
+    aliases: string[];
+  };
+  arrival_date: string | null;
+  fetched_at: string | null;
+  is_fallback_date: boolean;
+  days: number;
+  radius_km?: number | null;
+  transport_rate_paise_per_qtl_km?: number;
+  road_distance_factor?: number;
+  total_mandis_all_radii?: number;
+  farm_realised_paise_per_quintal: number | null;
+  mandis: MarketPriceRow[];
+  trend: MarketStateTrendPoint[];
+}
+
+export interface MarketMandiItem {
+  market: string;
+  district: string;
+  state: string;
+  commodity_count: number;
+  latest_arrival_date: string;
+  distance_km: number | null;
+  road_distance_km?: number | null;
 }
 
 export interface MarketTrendPoint {
@@ -61,6 +127,9 @@ export interface MarketRefreshSummary {
   farm_id: string;
   skipped: boolean;
   cooldown_active: boolean;
+  pages_fetched?: number;
+  distinct_commodities?: number;
+  distinct_markets?: number;
   commodities_synced: string[];
   rows_upserted: number;
   duration_ms: number;
@@ -83,6 +152,70 @@ export function useMarketYourCrops(enabled = true) {
           fetched_at: string | null;
         }>
       >('/market/your-crops');
+      return res.data.data;
+    }
+  });
+}
+
+export function useMarketSearch(
+  params: { q?: string; category?: string; district?: string; date?: string },
+  enabled = true
+) {
+  return useQuery({
+    queryKey: ['market-search', params],
+    enabled,
+    queryFn: async () => {
+      const res = await apiClient.get<ApiEnvelope<MarketSearchResponse>>('/market/search', {
+        params: {
+          ...(params.q ? { q: params.q } : {}),
+          ...(params.category ? { category: params.category } : {}),
+          ...(params.district ? { district: params.district } : {}),
+          ...(params.date ? { date: params.date } : {})
+        }
+      });
+      return res.data.data;
+    }
+  });
+}
+
+export function useMarketCommodityDetail(
+  params: { key: string; district?: string; date?: string; days?: number; radius_km?: string },
+  enabled = true
+) {
+  return useQuery({
+    queryKey: ['market-commodity-detail', params],
+    enabled: enabled && Boolean(params.key),
+    queryFn: async () => {
+      const res = await apiClient.get<ApiEnvelope<MarketCommodityDetailResponse>>(
+        `/market/commodity/${encodeURIComponent(params.key)}`,
+        {
+          params: {
+            days: params.days ?? 30,
+            radius_km: params.radius_km ?? '150',
+            ...(params.district ? { district: params.district } : {}),
+            ...(params.date ? { date: params.date } : {})
+          }
+        }
+      );
+      return res.data.data;
+    }
+  });
+}
+
+export function useMarketMandis(params: { district?: string; q?: string }, enabled = true) {
+  return useQuery({
+    queryKey: ['market-mandis', params],
+    enabled,
+    queryFn: async () => {
+      const res = await apiClient.get<ApiEnvelope<{ items: MarketMandiItem[] }>>(
+        '/market/mandis',
+        {
+          params: {
+            ...(params.district ? { district: params.district } : {}),
+            ...(params.q ? { q: params.q } : {})
+          }
+        }
+      );
       return res.data.data;
     }
   });
@@ -125,7 +258,7 @@ export function useMarketDistricts(commodity?: string, enabled = true) {
 }
 
 export function useMarketPrices(
-  params: { commodity?: string; district?: string; date?: string },
+  params: { commodity?: string; district?: string; market?: string; date?: string },
   enabled = true
 ) {
   return useQuery({
@@ -135,9 +268,10 @@ export function useMarketPrices(
       try {
         const res = await apiClient.get<ApiEnvelope<MarketPricesResponse>>('/market/prices', {
           params: {
-            limit: 100,
+            limit: 200,
             ...(params.commodity ? { commodity: params.commodity } : {}),
             ...(params.district ? { district: params.district } : {}),
+            ...(params.market ? { market: params.market } : {}),
             ...(params.date ? { date: params.date } : {})
           }
         });
@@ -192,6 +326,9 @@ export function useRefreshMarket() {
     },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['market-prices'] });
+      void queryClient.invalidateQueries({ queryKey: ['market-search'] });
+      void queryClient.invalidateQueries({ queryKey: ['market-commodity-detail'] });
+      void queryClient.invalidateQueries({ queryKey: ['market-mandis'] });
       void queryClient.invalidateQueries({ queryKey: ['market-your-crops'] });
       void queryClient.invalidateQueries({ queryKey: ['market-commodities'] });
       void queryClient.invalidateQueries({ queryKey: ['market-districts'] });

@@ -10,9 +10,16 @@ import Sale from '../db/models/Sale.js';
 import User from '../db/models/User.js';
 import {
   assertMarketConfigured,
+  computeNetPaise,
+  computeRoadDistanceKm,
+  computeTransportPaise,
+  getMarketCommodityDetail,
   getMarketTrend,
+  listMarketMandis,
   mapApmcRecord,
-  parseApmcArrivalDate
+  parseApmcArrivalDate,
+  parseRadiusKmParam,
+  searchMarketCommodities
 } from './mandi.service.js';
 
 describe('mandi service mapper, upserts, trend, and config guard (real test DB)', () => {
@@ -130,6 +137,23 @@ describe('mandi service mapper, upserts, trend, and config guard (real test DB)'
     expect(mappedFallback?.commodity_key).toBe('onion');
     expect(mappedFallback?.modal_paise).toBe(190_000);
     expect(mappedFallback?.arrival_date.toISOString()).toBe('2026-11-26T00:00:00.000Z');
+
+    const m1 = mapApmcRecord(
+      { market: 'APMC Mumbai', commodity: 'Mango(Raw-Ripe)', arrival_date: '01/12/2026', modal_price: 5500 },
+      now
+    );
+    const m2 = mapApmcRecord(
+      { market: 'APMC Pune', commodity: 'MANGO', arrival_date: '01/12/2026', modal_price: 6000 },
+      now
+    );
+    const m3 = mapApmcRecord(
+      { market: 'APMC Nashik', commodity: 'Mango', arrival_date: '01/12/2026', modal_price: 5800 },
+      now
+    );
+    expect(m1?.commodity).toBe('Mango(Raw-Ripe)');
+    expect(m1?.commodity_key).toBe('mango');
+    expect(m2?.commodity_key).toBe('mango');
+    expect(m3?.commodity_key).toBe('mango');
   });
 
   it('throws 503 MARKET_NOT_CONFIGURED when APMC_API_KEY is missing', () => {
@@ -190,6 +214,189 @@ describe('mandi service mapper, upserts, trend, and config guard (real test DB)'
       expect(trend.fetched_at).toBeTruthy();
     } finally {
       process.env.APMC_API_KEY = prevKey;
+    }
+  });
+
+  it('searches commodities in English and Marathi aliases and returns commodity mandis with distance', async () => {
+    const today = new Date();
+    const todayMidnight = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate()));
+    await MandiPrice.collection.bulkWrite([
+      {
+        updateOne: {
+          filter: { commodity_key: 'brinjal', market: `APMC Nashik ${tag}`, arrival_date: todayMidnight },
+          update: {
+            $set: {
+              commodity: 'Brinjal',
+              commodity_key: 'brinjal',
+              market: `APMC Nashik ${tag}`,
+              district: 'Nashik',
+              state: 'Maharashtra',
+              arrival_date: todayMidnight,
+              min_paise: 120_000,
+              max_paise: 200_000,
+              modal_paise: 160_000,
+              unit: 'quintal',
+              fetched_at: new Date()
+            }
+          },
+          upsert: true
+        }
+      },
+      {
+        updateOne: {
+          filter: { commodity_key: 'rice', market: `APMC Baramati ${tag}`, arrival_date: todayMidnight },
+          update: {
+            $set: {
+              commodity: 'Paddy(Common)',
+              commodity_key: 'rice',
+              market: `APMC Baramati ${tag}`,
+              district: 'Pune',
+              state: 'Maharashtra',
+              arrival_date: todayMidnight,
+              min_paise: 210_000,
+              max_paise: 250_000,
+              modal_paise: 230_000,
+              unit: 'quintal',
+              fetched_at: new Date()
+            }
+          },
+          upsert: true
+        }
+      }
+    ]);
+
+    const prevKey = process.env.APMC_API_KEY;
+    process.env.APMC_API_KEY = 'test-key-present';
+    try {
+      const enSearch = await searchMarketCommodities({ farmId, q: 'brinjal' });
+      expect(enSearch.items.some((i) => i.commodity_key === 'brinjal' && i.market_count >= 1)).toBe(true);
+
+      const mrSearch = await searchMarketCommodities({ farmId, q: 'पोहे' });
+      expect(mrSearch.items.some((i) => i.commodity_key === 'rice' && i.market_count >= 1)).toBe(true);
+
+      const detail = await getMarketCommodityDetail({
+        farmId,
+        key: 'brinjal',
+        days: 30,
+        radius_km: 'all'
+      });
+      expect(detail.commodity.commodity_key).toBe('brinjal');
+      expect(detail.mandis.length).toBeGreaterThanOrEqual(1);
+      expect(typeof detail.mandis[0]?.distance_km).toBe('number');
+      expect(detail.trend.length).toBeGreaterThanOrEqual(1);
+
+      const mandis = await listMarketMandis({ farmId, q: 'Nashik' });
+      expect(mandis.items.some((m) => m.market.includes('Nashik'))).toBe(true);
+    } finally {
+      process.env.APMC_API_KEY = prevKey;
+      await MandiPrice.deleteMany({ market: { $in: [`APMC Nashik ${tag}`, `APMC Baramati ${tag}`] } });
+    }
+  });
+
+  it('computes net_paise after road distance transport, sorts by net_paise descending, and applies radius_km filter', async () => {
+    expect(computeRoadDistanceKm(139.8, 1.3)).toBe(181.7);
+    expect(computeRoadDistanceKm(null, 1.3)).toBeNull();
+    expect(computeTransportPaise(551.8, 300)).toBe(165_540);
+    expect(computeTransportPaise(null, 300)).toBeNull();
+    expect(computeNetPaise(207_500, 215_190)).toBe(-7_690);
+    expect(parseRadiusKmParam(undefined)).toBe(150);
+    expect(parseRadiusKmParam('all')).toBeNull();
+
+    const today = new Date();
+    const todayMidnight = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate()));
+    await MandiPrice.collection.bulkWrite([
+      {
+        updateOne: {
+          filter: { commodity_key: 'onion', market: `APMC Baramati ${tag}`, arrival_date: todayMidnight },
+          update: {
+            $set: {
+              commodity: 'Onion',
+              commodity_key: 'onion',
+              market: `APMC Baramati ${tag}`,
+              district: 'Pune',
+              state: 'Maharashtra',
+              arrival_date: todayMidnight,
+              min_paise: 150_000,
+              max_paise: 210_000,
+              modal_paise: 190_000,
+              unit: 'quintal',
+              fetched_at: new Date()
+            }
+          },
+          upsert: true
+        }
+      },
+      {
+        updateOne: {
+          filter: { commodity_key: 'onion', market: `APMC Nagpur ${tag}`, arrival_date: todayMidnight },
+          update: {
+            $set: {
+              commodity: 'Onion',
+              commodity_key: 'onion',
+              market: `APMC Nagpur ${tag}`,
+              district: 'Nagpur',
+              state: 'Maharashtra',
+              arrival_date: todayMidnight,
+              min_paise: 180_000,
+              max_paise: 240_000,
+              modal_paise: 210_000,
+              unit: 'quintal',
+              fetched_at: new Date()
+            }
+          },
+          upsert: true
+        }
+      }
+    ]);
+
+    const prevKey = process.env.APMC_API_KEY;
+    process.env.APMC_API_KEY = 'test-key-present';
+    try {
+      const default150 = await getMarketCommodityDetail({ farmId, key: 'onion', days: 30 });
+      expect(default150.radius_km).toBe(150);
+      expect(default150.transport_rate_paise_per_qtl_km).toBe(300);
+      expect(default150.road_distance_factor).toBe(1.3);
+      expect(default150.mandis.some((m) => m.market.includes('Baramati'))).toBe(true);
+      expect(default150.mandis.some((m) => m.market.includes('Nagpur'))).toBe(false);
+
+      const widenedAll = await getMarketCommodityDetail({
+        farmId,
+        key: 'onion',
+        days: 30,
+        radius_km: 'all'
+      });
+      expect(widenedAll.radius_km).toBeNull();
+      const baramatiRow = widenedAll.mandis.find((m) => m.market === `APMC Baramati ${tag}`);
+      const nagpurRow = widenedAll.mandis.find((m) => m.market === `APMC Nagpur ${tag}`);
+      expect(baramatiRow).toBeDefined();
+      expect(nagpurRow).toBeDefined();
+      expect(baramatiRow!.road_distance_km).toBe(
+        computeRoadDistanceKm(baramatiRow!.distance_km, 1.3)
+      );
+      expect(baramatiRow!.transport_paise).toBe(
+        computeTransportPaise(baramatiRow!.road_distance_km, 300)
+      );
+      expect(baramatiRow!.net_paise).toBeGreaterThan(nagpurRow!.net_paise);
+      expect(widenedAll.mandis[0]?.market).toBe(`APMC Baramati ${tag}`);
+      expect(widenedAll.mandis[0]?.is_best_price).toBe(true);
+      expect(nagpurRow!.is_best_price).toBe(false);
+
+      // Update farm road_distance_factor to 1.0 and confirm transport drops & net increases
+      await Farm.updateOne({ _id: farmId }, { $set: { 'settings.road_distance_factor': 1.0 } });
+      const factorOne = await getMarketCommodityDetail({
+        farmId,
+        key: 'onion',
+        days: 30,
+        radius_km: 'all'
+      });
+      const nagpurFactorOne = factorOne.mandis.find((m) => m.market === `APMC Nagpur ${tag}`);
+      expect(factorOne.road_distance_factor).toBe(1.0);
+      expect(nagpurFactorOne!.road_distance_km).toBe(nagpurFactorOne!.distance_km);
+      expect(nagpurFactorOne!.net_paise).toBeGreaterThan(nagpurRow!.net_paise);
+    } finally {
+      await Farm.updateOne({ _id: farmId }, { $set: { 'settings.road_distance_factor': 1.3 } });
+      process.env.APMC_API_KEY = prevKey;
+      await MandiPrice.deleteMany({ market: { $in: [`APMC Baramati ${tag}`, `APMC Nagpur ${tag}`] } });
     }
   });
 });
