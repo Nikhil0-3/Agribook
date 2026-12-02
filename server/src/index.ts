@@ -1,4 +1,5 @@
 import http from 'http';
+import path from 'path';
 import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
@@ -34,6 +35,8 @@ import weatherRoutes from './routes/weather.js';
 import placesRoutes from './routes/places.js';
 import notificationRoutes from './routes/notifications.js';
 import syncRoutes from './routes/sync.js';
+import uploadRoutes from './routes/uploads.js';
+import jobRoutes from './routes/jobs.js';
 import { startExpireRequestsJob, stopExpireRequestsJob } from './jobs/expireRequests.job.js';
 import {
   startOverdueReceivablesJob,
@@ -47,7 +50,11 @@ export function createApp() {
   // App runs behind a reverse proxy (cloudflared, Render, Vercel); without hop count trust every request appears from the proxy IP.
   app.set('trust proxy', env.trustProxy);
 
-  app.use(helmet());
+  app.use(
+    helmet({
+      crossOriginResourcePolicy: { policy: 'cross-origin' }
+    })
+  );
   app.use(
     cors({
       origin: (origin, callback) => {
@@ -64,6 +71,9 @@ export function createApp() {
   app.use(express.json({ limit: '2mb' }));
   app.use(globalLimiter);
   app.use(auditLogger);
+
+  app.use('/uploads', express.static(path.resolve(env.UPLOAD_DIR)));
+  app.use('/health', healthRoutes);
 
   const v1 = express.Router();
   v1.use('/health', healthRoutes);
@@ -90,6 +100,8 @@ export function createApp() {
   v1.use('/places', placesRoutes);
   v1.use('/notifications', notificationRoutes);
   v1.use('/sync', syncRoutes);
+  v1.use('/uploads', uploadRoutes);
+  v1.use('/jobs', jobRoutes);
 
   app.use('/api/v1', v1);
 
@@ -117,9 +129,13 @@ async function start(): Promise<void> {
   server = app.listen(env.PORT, () => {
     logger.info({ port: env.PORT, env: env.NODE_ENV }, 'KrishiOS API listening');
   });
-  startExpireRequestsJob();
-  startSyncMandiJob();
-  startOverdueReceivablesJob();
+  if (env.disableCron) {
+    logger.info({ disable_cron: true }, 'In-process node-cron jobs disabled via DISABLE_CRON=true');
+  } else {
+    startExpireRequestsJob();
+    startSyncMandiJob();
+    startOverdueReceivablesJob();
+  }
 }
 
 async function shutdown(signal: string): Promise<void> {

@@ -17,6 +17,7 @@ import {
   postLedgerLines
 } from './ledger.service.js';
 import { splitAmount, type EffectiveSplitRule, type SplitBearer } from './split.service.js';
+import { normalizeStoredPhotoUrl } from './storage.service.js';
 
 export interface ServiceActor {
   farmId: string;
@@ -25,6 +26,7 @@ export interface ServiceActor {
   source?: 'farmer' | 'partner' | 'manager' | 'worker' | 'system';
   ip?: string;
   userAgent?: string;
+  requestOrigin?: string;
 }
 
 export const createExpenseInputSchema = z.object({
@@ -326,7 +328,13 @@ export async function createExpenseWithSession(
 }
 
 export async function createExpense(rawInput: unknown, actor: ServiceActor) {
-  const body = createExpenseInputSchema.parse(rawInput);
+  const parsed = createExpenseInputSchema.parse(rawInput);
+  const billPhotoUrl = await normalizeStoredPhotoUrl(parsed.bill_photo_url, {
+    kind: 'bill',
+    farmId: actor.farmId,
+    requestOrigin: actor.requestOrigin
+  });
+  const body = { ...parsed, bill_photo_url: billPhotoUrl };
 
   const session = await mongoose.startSession();
   try {
@@ -456,7 +464,18 @@ export async function voidExpense(id: string, reason: string, actor: ServiceActo
 }
 
 export async function updateExpense(id: string, rawPatch: unknown, actor: ServiceActor) {
-  const patch = updateExpenseInputSchema.parse(rawPatch);
+  const parsedPatch = updateExpenseInputSchema.parse(rawPatch);
+  const patch =
+    parsedPatch.bill_photo_url !== undefined
+      ? {
+          ...parsedPatch,
+          bill_photo_url: await normalizeStoredPhotoUrl(parsedPatch.bill_photo_url, {
+            kind: 'bill',
+            farmId: actor.farmId,
+            requestOrigin: actor.requestOrigin
+          })
+        }
+      : parsedPatch;
 
   if (!mongoose.Types.ObjectId.isValid(id)) {
     throw new AppError(404, 'NOT_FOUND', 'Expense not found');

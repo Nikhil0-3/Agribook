@@ -17,6 +17,7 @@ import {
   buildSaleLedgerLines,
   postLedgerLines
 } from './ledger.service.js';
+import { normalizeStoredPhotoUrl } from './storage.service.js';
 
 export const ALLOWED_DEDUCTION_TYPES = [
   'transport',
@@ -123,7 +124,13 @@ export function convertRateToPerQuintalPaise(
 }
 
 export async function createSaleWithLedger(rawInput: unknown, actor: ServiceActor) {
-  const body = createSaleInputSchema.parse(rawInput);
+  const parsed = createSaleInputSchema.parse(rawInput);
+  const receiptPhotoUrl = await normalizeStoredPhotoUrl(parsed.receipt_photo_url, {
+    kind: 'receipt',
+    farmId: actor.farmId,
+    requestOrigin: actor.requestOrigin
+  });
+  const body = { ...parsed, receipt_photo_url: receiptPhotoUrl };
 
   const session = await mongoose.startSession();
   try {
@@ -317,6 +324,14 @@ export async function voidSaleWithLedger(id: string, reason: string, actor: Serv
 
 export async function updateSaleMetadata(id: string, rawPatch: unknown, actor: ServiceActor) {
   const body = updateSaleInputSchema.parse(rawPatch);
+  const normalizedReceiptUrl =
+    body.receipt_photo_url !== undefined
+      ? await normalizeStoredPhotoUrl(body.receipt_photo_url, {
+          kind: 'receipt',
+          farmId: actor.farmId,
+          requestOrigin: actor.requestOrigin
+        })
+      : undefined;
   if (!mongoose.Types.ObjectId.isValid(id)) {
     throw new AppError(404, 'NOT_FOUND', 'Sale record not found');
   }
@@ -340,7 +355,7 @@ export async function updateSaleMetadata(id: string, rawPatch: unknown, actor: S
   if (body.lot_no !== undefined) sale.lot_no = body.lot_no;
   if (body.grade !== undefined) sale.grade = body.grade;
   if (body.vehicle_no !== undefined) sale.vehicle_no = body.vehicle_no;
-  if (body.receipt_photo_url !== undefined) sale.receipt_photo_url = body.receipt_photo_url;
+  if (normalizedReceiptUrl !== undefined) sale.receipt_photo_url = normalizedReceiptUrl;
 
   await sale.save();
 

@@ -18,6 +18,7 @@ import {
   notify
 } from '../components/ui';
 import { compressImageFile } from '../lib/imageCompress';
+import { uploadCompressedPhoto } from '../api/uploads';
 import { formatINR } from '../lib/money';
 import { useAuthStore } from '../stores/authStore';
 
@@ -243,7 +244,8 @@ export default function WorkerHome() {
     setCompressingPhoto(true);
     try {
       const compressed = await compressImageFile(file);
-      setPhotoUrl(compressed);
+      const uploadedUrl = await uploadCompressedPhoto(compressed, 'general');
+      setPhotoUrl(uploadedUrl);
     } catch {
       notify.error(t('plots.loadError'));
     } finally {

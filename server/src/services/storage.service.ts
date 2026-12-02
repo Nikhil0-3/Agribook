@@ -1,0 +1,321 @@
+import crypto from 'crypto';
+import fs from 'fs';
+import path from 'path';
+import axios from 'axios';
+import { env } from '../config/env.js';
+import { AppError } from '../utils/errors.js';
+
+export type UploadKind = 'bill' | 'receipt' | 'crop' | 'general';
+
+export interface StoragePutResult {
+  key: string;
+  url: string;
+  driver: 'local' | 's3';
+  content_type: string;
+  size_bytes: number;
+}
+
+export interface StorageDriver {
+  readonly name: 'local' | 's3';
+  putObject(params: {
+    key: string;
+    body: Buffer;
+    contentType: string;
+    requestOrigin?: string;
+  }): Promise<StoragePutResult>;
+}
+
+const MIME_TO_EXT: Record<string, string> = {
+  'image/jpeg': 'jpg',
+  'image/jpg': 'jpg',
+  'image/png': 'png',
+  'image/webp': 'webp',
+  'image/gif': 'gif'
+};
+
+export function isHttpUrl(value: string): boolean {
+  return /^https?:\/\//i.test(value.trim());
+}
+
+export function isDataImageUrl(value: string): boolean {
+  return /^data:image\/(jpeg|jpg|png|webp|gif);base64,/i.test(value.trim());
+}
+
+export function isLocalUploadPath(value: string): boolean {
+  const trimmed = value.trim();
+  if (!trimmed || isHttpUrl(trimmed) || isDataImageUrl(trimmed)) {
+    return false;
+  }
+  return true;
+}
+
+function resolveExtension(originalName: string, mimeType: string): string {
+  const cleanExt = path.extname(originalName).replace(/^\./, '').toLowerCase();
+  if (cleanExt === 'jpeg' || cleanExt === 'jpg' || cleanExt === 'png' || cleanExt === 'webp' || cleanExt === 'gif') {
+    return cleanExt === 'jpeg' ? 'jpg' : cleanExt;
+  }
+  return MIME_TO_EXT[mimeType.toLowerCase()] ?? 'jpg';
+}
+
+function hmacSha256(key: Buffer | string, message: string): Buffer {
+  return crypto.createHmac('sha256', key).update(message, 'utf8').digest();
+}
+
+function sha256Hex(data: Buffer | string): string {
+  return crypto.createHash('sha256').update(data).digest('hex');
+}
+
+export function createLocalStorageDriver(uploadDir = env.UPLOAD_DIR, publicBase = env.UPLOAD_PUBLIC_BASE_URL): StorageDriver {
+  return {
+    name: 'local',
+    async putObject({ key, body, contentType, requestOrigin }) {
+      const baseDir = path.resolve(uploadDir);
+      const safeKey = key.replace(/^\/+/, '').replace(/\\/g, '/');
+      const targetPath = path.resolve(baseDir, safeKey);
+      if (!targetPath.startsWith(baseDir + path.sep) && targetPath !== baseDir) {
+        throw new AppError(400, 'VALIDATION_FAILED', 'Invalid upload key path');
+      }
+
+      await fs.promises.mkdir(path.dirname(targetPath), { recursive: true });
+      await fs.promises.writeFile(targetPath, body);
+
+      const baseUrl = (
+        publicBase ||
+        requestOrigin ||
+        `http://localhost:${env.PORT}`
+      ).replace(/\/+$/, '');
+      const normalizedBase = baseUrl.endsWith('/uploads') ? baseUrl : `${baseUrl}/uploads`;
+
+      return {
+        key: safeKey,
+        url: `${normalizedBase}/${safeKey}`,
+        driver: 'local',
+        content_type: contentType,
+        size_bytes: body.byteLength
+      };
+    }
+  };
+}
+
+export interface S3DriverConfig {
+  endpoint: string;
+  region: string;
+  bucket: string;
+  accessKeyId: string;
+  secretAccessKey: string;
+  publicBaseUrl: string;
+  forcePathStyle: boolean;
+}
+
+export function getS3ConfigFromEnv(): S3DriverConfig {
+  const endpointRaw = process.env.S3_ENDPOINT?.trim() || env.S3_ENDPOINT;
+  const region = process.env.S3_REGION?.trim() || env.S3_REGION || 'auto';
+  const bucket = process.env.S3_BUCKET?.trim() || env.S3_BUCKET;
+  const accessKeyId = process.env.S3_ACCESS_KEY_ID?.trim() || env.S3_ACCESS_KEY_ID;
+  const secretAccessKey = process.env.S3_SECRET_ACCESS_KEY?.trim() || env.S3_SECRET_ACCESS_KEY;
+  const publicBaseUrl = process.env.S3_PUBLIC_BASE_URL?.trim() || env.S3_PUBLIC_BASE_URL;
+  const forcePathStyleRaw = process.env.S3_FORCE_PATH_STYLE?.trim();
+  const forcePathStyle =
+    forcePathStyleRaw !== undefined
+      ? forcePathStyleRaw.toLowerCase() !== 'false'
+      : env.S3_FORCE_PATH_STYLE;
+
+  return {
+    endpoint: endpointRaw,
+    region,
+    bucket,
+    accessKeyId,
+    secretAccessKey,
+    publicBaseUrl,
+    forcePathStyle
+  };
+}
+
+/**
+ * S3-compatible uploader signed with AWS Signature Version 4 (works with AWS S3,
+ * Cloudflare R2, Backblaze B2, and local S3-compatible servers without extra SDK bloat).
+ */
+export function createS3StorageDriver(config: S3DriverConfig = getS3ConfigFromEnv()): StorageDriver {
+  return {
+    name: 's3',
+    async putObject({ key, body, contentType }) {
+      if (!config.bucket || !config.accessKeyId || !config.secretAccessKey) {
+        throw new AppError(
+          500,
+          'STORAGE_NOT_CONFIGURED',
+          'S3 storage driver requires S3_BUCKET, S3_ACCESS_KEY_ID, and S3_SECRET_ACCESS_KEY'
+        );
+      }
+
+      const safeKey = key.replace(/^\/+/, '').replace(/\\/g, '/');
+      const encodedKey = safeKey
+        .split('/')
+        .map((seg) => encodeURIComponent(seg))
+        .join('/');
+
+      const rawEndpoint =
+        config.endpoint || `https://s3.${config.region}.amazonaws.com`;
+      const parsedEndpoint = new URL(rawEndpoint.replace(/\/+$/, ''));
+      const basePath = parsedEndpoint.pathname.replace(/\/+$/, '');
+
+      let targetUrl: URL;
+      if (config.forcePathStyle) {
+        targetUrl = new URL(parsedEndpoint.toString());
+        targetUrl.pathname = `${basePath}/${encodeURIComponent(config.bucket)}/${encodedKey}`;
+      } else {
+        targetUrl = new URL(parsedEndpoint.toString());
+        targetUrl.hostname = `${config.bucket}.${parsedEndpoint.hostname}`;
+        targetUrl.pathname = `${basePath}/${encodedKey}`;
+      }
+
+      const now = new Date();
+      const amzDate = now.toISOString().replace(/[:-]|\.\d{3}/g, '');
+      const dateStamp = amzDate.slice(0, 8);
+      const payloadHash = sha256Hex(body);
+      const host = targetUrl.host;
+
+      const canonicalHeaders =
+        `host:${host}\n` +
+        `x-amz-content-sha256:${payloadHash}\n` +
+        `x-amz-date:${amzDate}\n`;
+      const signedHeaders = 'host;x-amz-content-sha256;x-amz-date';
+
+      const canonicalRequest = [
+        'PUT',
+        targetUrl.pathname,
+        '',
+        canonicalHeaders,
+        signedHeaders,
+        payloadHash
+      ].join('\n');
+
+      const credentialScope = `${dateStamp}/${config.region}/s3/aws4_request`;
+      const stringToSign = [
+        'AWS4-HMAC-SHA256',
+        amzDate,
+        credentialScope,
+        sha256Hex(canonicalRequest)
+      ].join('\n');
+
+      const kDate = hmacSha256(`AWS4${config.secretAccessKey}`, dateStamp);
+      const kRegion = hmacSha256(kDate, config.region);
+      const kService = hmacSha256(kRegion, 's3');
+      const kSigning = hmacSha256(kService, 'aws4_request');
+      const signature = crypto
+        .createHmac('sha256', kSigning)
+        .update(stringToSign, 'utf8')
+        .digest('hex');
+
+      const authorization =
+        `AWS4-HMAC-SHA256 Credential=${config.accessKeyId}/${credentialScope}, ` +
+        `SignedHeaders=${signedHeaders}, Signature=${signature}`;
+
+      await axios.put(targetUrl.toString(), body, {
+        headers: {
+          Host: host,
+          'Content-Type': contentType,
+          'Content-Length': body.byteLength,
+          'x-amz-content-sha256': payloadHash,
+          'x-amz-date': amzDate,
+          Authorization: authorization
+        },
+        maxBodyLength: Infinity,
+        timeout: 15000
+      });
+
+      const publicBase = config.publicBaseUrl.replace(/\/+$/, '');
+      const publicUrl = publicBase ? `${publicBase}/${encodedKey}` : targetUrl.toString();
+
+      return {
+        key: safeKey,
+        url: publicUrl,
+        driver: 's3',
+        content_type: contentType,
+        size_bytes: body.byteLength
+      };
+    }
+  };
+}
+
+export function getActiveStorageDriver(): StorageDriver {
+  const rawDriver = (process.env.UPLOAD_DRIVER ?? env.uploadDriver).trim().toLowerCase();
+  if (rawDriver === 's3' || rawDriver === 's3-compatible') {
+    return createS3StorageDriver(getS3ConfigFromEnv());
+  }
+  const uploadDir = process.env.UPLOAD_DIR?.trim() || env.UPLOAD_DIR;
+  const publicBase = process.env.UPLOAD_PUBLIC_BASE_URL?.trim() || env.UPLOAD_PUBLIC_BASE_URL;
+  return createLocalStorageDriver(uploadDir, publicBase);
+}
+
+export async function uploadPhotoBuffer(params: {
+  buffer: Buffer;
+  originalName?: string;
+  mimeType: string;
+  kind?: UploadKind;
+  farmId?: string | null;
+  requestOrigin?: string;
+}): Promise<StoragePutResult> {
+  const maxBytes = 10 * 1024 * 1024;
+  if (params.buffer.byteLength <= 0 || params.buffer.byteLength > maxBytes) {
+    throw new AppError(400, 'VALIDATION_FAILED', 'Image must be between 1 byte and 10 MB');
+  }
+
+  const ext = resolveExtension(params.originalName ?? 'photo.jpg', params.mimeType);
+  const contentType = params.mimeType.startsWith('image/')
+    ? params.mimeType
+    : `image/${ext === 'jpg' ? 'jpeg' : ext}`;
+  const kind = params.kind ?? 'general';
+  const scopePrefix = params.farmId ? params.farmId.replace(/[^a-zA-Z0-9_-]/g, '') : 'shared';
+  const key = `${scopePrefix}/${kind}/${Date.now()}-${crypto.randomBytes(6).toString('hex')}.${ext}`;
+
+  const driver = getActiveStorageDriver();
+  return driver.putObject({
+    key,
+    body: params.buffer,
+    contentType,
+    requestOrigin: params.requestOrigin
+  });
+}
+
+export async function normalizeStoredPhotoUrl(
+  rawValue: string | undefined,
+  opts: {
+    kind: UploadKind;
+    farmId?: string | null;
+    requestOrigin?: string;
+  }
+): Promise<string> {
+  const trimmed = (rawValue ?? '').trim();
+  if (!trimmed) {
+    return '';
+  }
+
+  if (isHttpUrl(trimmed)) {
+    return trimmed;
+  }
+
+  const dataMatch = /^data:(image\/(?:jpeg|jpg|png|webp|gif));base64,([A-Za-z0-9+/=]+)$/i.exec(
+    trimmed
+  );
+  if (dataMatch) {
+    const mimeType = dataMatch[1]!.toLowerCase();
+    const base64Body = dataMatch[2]!;
+    const buffer = Buffer.from(base64Body, 'base64');
+    const uploaded = await uploadPhotoBuffer({
+      buffer,
+      mimeType,
+      originalName: `upload.${MIME_TO_EXT[mimeType] ?? 'jpg'}`,
+      kind: opts.kind,
+      farmId: opts.farmId,
+      requestOrigin: opts.requestOrigin
+    });
+    return uploaded.url;
+  }
+
+  throw new AppError(
+    400,
+    'VALIDATION_FAILED',
+    'Photo URL must be a public http(s) URL uploaded via /api/v1/uploads, never a local path',
+    { photo_url: 'Use POST /api/v1/uploads to obtain a public URL' }
+  );
+}

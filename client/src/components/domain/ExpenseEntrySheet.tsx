@@ -29,6 +29,7 @@ import {
 import { useCycles } from '../../api/plotsAndCycles';
 import { cn } from '../../lib/cn';
 import { compressImageFile } from '../../lib/imageCompress';
+import { uploadCompressedPhoto } from '../../api/uploads';
 import { formatINR, toPaise } from '../../lib/money';
 import { useSeasonFilter } from '../../lib/season';
 import { useAuthStore } from '../../stores/authStore';
@@ -257,7 +258,8 @@ export function ExpenseEntrySheet({
     setCompressingPhoto(true);
     try {
       const compressed = await compressImageFile(file);
-      setBillPhotoUrl(compressed);
+      const uploadedUrl = await uploadCompressedPhoto(compressed, 'bill');
+      setBillPhotoUrl(uploadedUrl);
     } catch {
       notify.error('Could not process image');
     } finally {

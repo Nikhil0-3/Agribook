@@ -373,3 +373,14 @@ All `/api/v1/market/*` mandi endpoints return `503 MARKET_NOT_CONFIGURED` when `
   - Lists in-app notifications (`{ items, unread_count }`) for the signed-in user.
 - `POST /api/v1/notifications/:id/read` & `POST /api/v1/notifications/read-all` (`authenticated`)
   - Marks a single notification or all unread notifications as read and returns the updated `unread_count`.
+
+## Uploads, Jobs & Health Probes
+
+- `POST /api/v1/uploads` (`authenticated`)
+  - Uploads a bill, receipt, or crop photo (`multipart/form-data` `file` or JSON `{ data_url, kind }`) to the configured `UPLOAD_DRIVER` (`local` or `s3`-compatible R2/B2/S3) and returns `{ url, key, driver, content_type, size_bytes }`. Always stores and returns a reachable `http(s)://` public URL (never a local filesystem path).
+- `POST /api/v1/jobs/run/:job` (`x-job-secret: <JOB_SECRET>` or `Authorization: Bearer <JOB_SECRET>`)
+  - Triggers scheduled maintenance jobs externally when `DISABLE_CRON=true` (`mandi-sync`, `expire-requests`, `overdue-receivables`). Returns `401 UNAUTHORIZED` when `JOB_SECRET` is missing or mismatched, and `200` with `{ job, ran_at, summary }` on success.
+- `GET /health` & `GET /api/v1/health` (Public)
+  - Liveness probe returning `200` `{ status: "ok", db, version, uptime }`.
+- `GET /health/ready` & `GET /api/v1/health/ready` (Public)
+  - Readiness probe pinging MongoDB; returns `200` `{ status: "ready", db: "connected", version, uptime }` when reachable or `503 SERVICE_UNAVAILABLE` when MongoDB is unreachable.

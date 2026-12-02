@@ -156,12 +156,16 @@ router.get(
 function buildActor(req: Parameters<typeof getScope>[0]): ServiceActor {
   const scope = getScope(req);
   const farmId = resolveWriteFarmId(req);
+  const host = req.get('x-forwarded-host') || req.get('host');
+  const proto = req.get('x-forwarded-proto') || req.protocol || 'http';
+  const requestOrigin = host ? `${proto.split(',')[0]!.trim()}://${host.split(',')[0]!.trim()}` : '';
   return {
     farmId,
     userId: scope.userId,
     role: scope.role,
     ip: req.ip,
-    userAgent: req.get('user-agent') ?? ''
+    userAgent: req.get('user-agent') ?? '',
+    requestOrigin
   };
 }
 

@@ -5,19 +5,39 @@ services:
     rootDir: server
     dockerfilePath: ./Dockerfile
     plan: starter
-    healthCheckPath: /api/v1/health
+    healthCheckPath: /api/v1/health/ready
     envVars:
       - key: NODE_ENV
         value: production
       - key: PORT
         value: 3000
+      - key: TRUST_PROXY
+        value: "1"
       - key: MONGODB_URI
         sync: false
       - key: JWT_SECRET
         generateValue: true
       - key: JWT_REFRESH_SECRET
         generateValue: true
+      - key: JOB_SECRET
+        generateValue: true
+      - key: DISABLE_CRON
+        value: "true"
       - key: CLIENT_ORIGIN
+        sync: false
+      - key: UPLOAD_DRIVER
+        value: s3
+      - key: S3_ENDPOINT
+        sync: false
+      - key: S3_REGION
+        value: auto
+      - key: S3_BUCKET
+        sync: false
+      - key: S3_ACCESS_KEY_ID
+        sync: false
+      - key: S3_SECRET_ACCESS_KEY
+        sync: false
+      - key: S3_PUBLIC_BASE_URL
         sync: false
       - key: APMC_API_KEY
         sync: false
@@ -35,7 +55,7 @@ services:
     dockerfilePath: ./Dockerfile
     plan: starter
     schedule: "0 3 * * *" # 08:30 IST daily (03:00 UTC)
-    dockerCommand: node -e "import('mongoose').then(async ({default: m}) => { const { env } = await import('./dist/config/env.js'); const { runMandiSyncAllFarms } = await import('./dist/jobs/syncMandi.job.js'); await m.connect(env.MONGODB_URI); await runMandiSyncAllFarms(); await m.disconnect(); })"
+    dockerCommand: node -e "import('mongoose').then(async ({default: m}) => { const { env } = await import('./dist/config/env.js'); const { runMandiSyncAllFarms } = await import('./dist/jobs/syncMandi.job.js'); await m.connect(env.MONGODB_URI); const res = await runMandiSyncAllFarms(); console.log(JSON.stringify(res)); await m.disconnect(); })"
     envVars:
       - key: NODE_ENV
         value: production
@@ -53,3 +73,5 @@ services:
         sync: false
       - key: APMC_RESOURCE_ID
         value: 9ef84268-d588-465a-a308-a864a43d0070
+      - key: ALLOW_DEMO_SEED
+        value: "false"

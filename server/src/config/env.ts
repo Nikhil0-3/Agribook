@@ -24,7 +24,26 @@ const envSchema = z.object({
     .optional()
     .default('9ef84268-d588-465a-a308-a864a43d0070'),
   WEATHER_API_KEY: z.string().optional().default(''),
+  UPLOAD_DRIVER: z
+    .enum(['local', 's3', 's3-compatible'])
+    .optional()
+    .default('local'),
   UPLOAD_DIR: z.string().trim().min(1).optional().default('uploads'),
+  UPLOAD_PUBLIC_BASE_URL: z.string().trim().optional().default(''),
+  S3_ENDPOINT: z.string().trim().optional().default(''),
+  S3_REGION: z.string().trim().optional().default('auto'),
+  S3_BUCKET: z.string().trim().optional().default(''),
+  S3_ACCESS_KEY_ID: z.string().trim().optional().default(''),
+  S3_SECRET_ACCESS_KEY: z.string().trim().optional().default(''),
+  S3_PUBLIC_BASE_URL: z.string().trim().optional().default(''),
+  S3_FORCE_PATH_STYLE: z
+    .preprocess((val) => {
+      if (val === undefined || val === '') return undefined;
+      if (typeof val === 'boolean') return val;
+      return String(val).trim().toLowerCase() !== 'false';
+    }, z.boolean().default(true)),
+  JOB_SECRET: z.string().optional().default(''),
+  DISABLE_CRON: z.string().optional().default(''),
   SEED_ADMIN_PHONE: z.string().optional().default(''),
   SEED_ADMIN_PIN: z.string().optional().default(''),
   ALLOW_DEMO_SEED: z.string().optional().default(''),
@@ -64,6 +83,43 @@ function parseEnv() {
 
   const data = result.data;
   const isProduction = data.NODE_ENV === 'production';
+  const uploadDriver: 'local' | 's3' =
+    data.UPLOAD_DRIVER === 'local' ? 'local' : 's3';
+  const disableCron = data.DISABLE_CRON.trim().toLowerCase() === 'true';
+
+  if (isProduction) {
+    if (data.ALLOW_DEMO_SEED.trim().toLowerCase() === 'true') {
+      console.error('Invalid production env: ALLOW_DEMO_SEED must never be enabled in production');
+      process.exit(1);
+    }
+    if (data.SEED_ADMIN_PIN.trim().length > 0) {
+      console.error('Invalid production env: SEED_ADMIN_PIN must never be set in production');
+      process.exit(1);
+    }
+    if (data.JWT_SECRET.startsWith('replace_with_') || data.JWT_SECRET.length < 16) {
+      console.error('Invalid production env: JWT_SECRET must be a strong generated secret');
+      process.exit(1);
+    }
+    if (
+      data.JWT_REFRESH_SECRET.startsWith('replace_with_') ||
+      data.JWT_REFRESH_SECRET.length < 16
+    ) {
+      console.error('Invalid production env: JWT_REFRESH_SECRET must be a strong generated secret');
+      process.exit(1);
+    }
+  }
+
+  if (uploadDriver === 's3') {
+    const missingS3: string[] = [];
+    if (!data.S3_BUCKET) missingS3.push('S3_BUCKET');
+    if (!data.S3_ACCESS_KEY_ID) missingS3.push('S3_ACCESS_KEY_ID');
+    if (!data.S3_SECRET_ACCESS_KEY) missingS3.push('S3_SECRET_ACCESS_KEY');
+    if (missingS3.length > 0) {
+      console.error(`Missing required S3 upload env: ${missingS3.join(', ')}`);
+      process.exit(1);
+    }
+  }
+
   const trustProxy = data.TRUST_PROXY;
   const rateLimitGlobal = data.RATE_LIMIT_GLOBAL ?? (isProduction ? 300 : 5000);
   const rateLimitLogin = data.RATE_LIMIT_LOGIN ?? (isProduction ? 5 : 50);
@@ -71,8 +127,18 @@ function parseEnv() {
     .map((origin) => origin.trim())
     .filter(Boolean);
 
+  if (isProduction && (allowedOrigins.length === 0 || allowedOrigins.includes('*'))) {
+    console.error(
+      'Invalid production env: CLIENT_ORIGIN must explicitly list deployed frontend origin(s), never *'
+    );
+    process.exit(1);
+  }
+
   return {
     ...data,
+    UPLOAD_DRIVER: uploadDriver,
+    uploadDriver,
+    disableCron,
     RATE_LIMIT_GLOBAL: rateLimitGlobal,
     RATE_LIMIT_LOGIN: rateLimitLogin,
     trustProxy,

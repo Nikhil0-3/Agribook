@@ -52,14 +52,14 @@ function isMutatingNonAuthNonReplay(config: InternalAxiosRequestConfig): boolean
   const headers = config.headers as Record<string, unknown> | undefined;
   if (headers?.['X-Sync-Replay'] === '1') return false;
   const url = config.url ?? '';
-  if (SKIP_REFRESH_PATHS.some((p) => url.includes(p)) || url.includes('/auth/logout')) {
+  if (SKIP_REFRESH_PATHS.some((p) => url.includes(p)) || url.includes('/auth/logout') || url.includes('/uploads')) {
     return false;
   }
   return true;
 }
 
 export const apiClient = axios.create({
-  baseURL: '/api/v1',
+  baseURL: import.meta.env.VITE_API_BASE_URL || '/api/v1',
   headers: {
     'Content-Type': 'application/json'
   }
