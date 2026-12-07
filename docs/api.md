@@ -71,7 +71,7 @@ All money fields use integer paise (`*_paise`). Dates accept `YYYY-MM-DD` (store
 
 | Method | Path | Capability / Auth | Description |
 | --- | --- | --- | --- |
-| `GET` | `/api/v1/attendance` | `attendance.read` | List attendance rows (`worker_id`, `plot_id`, `cycle_id`, `work_date`, `status`). Workers see only own rows; partners requesting non-partner `cycle_id` receive `404`. |
+| `GET` | `/api/v1/attendance` | `attendance.read` | List attendance rows (`worker_id`, `plot_id`, `cycle_id`, `crop_year`, `work_date`, `status`). Workers see only own rows; partners requesting non-partner `cycle_id` receive `404`. |
 | `POST` | `/api/v1/attendance` | `attendance.write` | Create attendance row (`wage_paise`, `rate_paise`, `overtime_paise`, `client_uuid`). |
 | `GET` | `/api/v1/attendance/:id` | `attendance.read` | Get single attendance row by ID (scoped to own records for workers/partners). |
 | `PUT` | `/api/v1/attendance/:id` | `attendance.write` | Update attendance row (blocked if `void`). |
@@ -82,7 +82,7 @@ All money fields use integer paise (`*_paise`). Dates accept `YYYY-MM-DD` (store
 
 | Method | Path | Capability / Auth | Description |
 | --- | --- | --- | --- |
-| `GET` | `/api/v1/expenses` | `expense.read` | List expenses (`plot_id`, `cycle_id`, `category_id`, `paid_by_user_id`, `date_from`, `date_to`, `status`). Partners requesting another partner's `cycle_id` receive `404`. |
+| `GET` | `/api/v1/expenses` | `expense.read` | List expenses (`plot_id`, `cycle_id`, `category_id`, `paid_by_user_id`, `crop_year`, `date_from`, `date_to`, `status`). Partners requesting another partner's `cycle_id` receive `404`. |
 | `POST` | `/api/v1/expenses` | `expense.write` | Create expense (`cycle_id`, `category_id`, `amount_paise`, `paid_by_user_id`, `client_uuid`). |
 | `GET` | `/api/v1/expenses/:id` | `expense.read` | Get single expense by ID (partner scoped to own cycles). |
 | `PUT` | `/api/v1/expenses/:id` | `expense.write` | Update expense (blocked if `void`). |
@@ -104,7 +104,7 @@ All money fields use integer paise (`*_paise`). Dates accept `YYYY-MM-DD` (store
 
 | Method | Path | Capability / Auth | Description |
 | --- | --- | --- | --- |
-| `GET` | `/api/v1/revenue` | `sale.read` | List sales (`cycle_id`, `plot_id`, `grade`, `date_from`, `date_to`, `status`). Partners requesting another partner's `cycle_id` receive `404`. |
+| `GET` | `/api/v1/revenue` | `sale.read` | List sales (`cycle_id`, `plot_id`, `crop_year`, `grade`, `date_from`, `date_to`, `status`). Partners requesting another partner's `cycle_id` receive `404`. |
 | `POST` | `/api/v1/revenue` | `sale.write` | Create sale (`cycle_id`, `quantity`, `gross_paise`, `net_paise`, `client_uuid`). |
 | `GET` | `/api/v1/revenue/:id` | `sale.read` | Get single sale by ID (partner scoped to own cycles). |
 | `PUT` | `/api/v1/revenue/:id` | `sale.write` | Update sale (blocked if `void`). |
@@ -115,7 +115,7 @@ All money fields use integer paise (`*_paise`). Dates accept `YYYY-MM-DD` (store
 
 | Method | Path | Capability / Auth | Description |
 | --- | --- | --- | --- |
-| `GET` | `/api/v1/dashboard?season=` | `report.read` | Aggregated farm summary (`total_expenses_paise`, `total_revenue_paise`, `net_profit_paise`, `total_harvest_kg`, `cost_per_kg_paise`, `expense_by_category`, `monthly_spend`, recent items), optionally filtered by `season`. |
+| `GET` | `/api/v1/dashboard?season=` | `report.read` | Aggregated farm summary (`onboarding: { plots_count, cycles_count, expenses_count, has_plot, has_cycle, has_expense, completed }`, `total_expenses_paise`, `total_revenue_paise`, `net_profit_paise`, `total_harvest_kg`, `cost_per_kg_paise`, `expense_by_category`, `monthly_spend`, recent items), optionally filtered by `season`. |
 | `GET` | `/api/v1/market/dashboard` | Authenticated | Fetch APMC mandi price list (`mandis`, `commodities`). |
 
 ## Plots, Crop Cycles & Farm Settings
@@ -142,8 +142,14 @@ All money fields use integer paise (`*_paise`). Dates accept `YYYY-MM-DD` (store
   - Validates that `batch` cycles include `expected_harvest_date`; `orchard` cycles do not require one.
 - `GET /api/v1/cycles/:id` (`cycle.read`)
   - Returns cycle details, `summary` (`total_expense_paise`, `total_revenue_paise`, `net_paise`, `partner_count`, `worker_days`, `last_activity_date`), `cost_breakdown`, and `recent_activity` computed in a single MongoDB aggregation.
+- `GET /api/v1/cycles/:id/years` (`cycle.read`)
+  - Single-aggregation breakdown by `crop_year` ascending (`crop_year`, `expense_count`, `total_expenses_paise`, `establishment_paise`, `maintenance_paise`, `revenue_count`, `total_revenue_paise`, `net_paise`, `harvest_kg`, `cost_per_kg_paise`, `has_harvest`, `first_activity`, `last_activity`).
+- `GET /api/v1/cycles/:id/orchard-summary` (`cycle.read`)
+  - Returns `years[]`, `lifetime` (`total_expenses_paise`, `total_revenue_paise`, `net_paise`, `harvest_kg`, `cost_per_kg_paise`, `year_count`, `first_year`, `last_year`), `cumulative[]` running totals, `break_even_year`, `establishment_paise`, `maintenance_paise`, and `average_annual_maintenance_paise`.
 - `PATCH /api/v1/cycles/:id` (`cycle.write`)
   - Updates cycle fields; returns `409 CYCLE_SETTLED` if the cycle is already `settled`.
+- `POST /api/v1/cycles/:id/harvest` (`cycle.write`)
+  - Marks a cycle `harvested`; returns `409 SPRAY_PHI_BLOCKED` with `safe_harvest_date` if an active spray pre-harvest interval window has not elapsed.
 - `POST /api/v1/cycles/:id/close` (`cycle.close`)
   - Transitions a cycle to `settled`. Returns `409 CYCLE_CLOSE_BLOCKED` listing exact pending change requests or unapproved attendance (`draft` / `submitted`) blockers when any exist.
 
@@ -151,7 +157,7 @@ All money fields use integer paise (`*_paise`). Dates accept `YYYY-MM-DD` (store
 - `GET /api/v1/farms/current` (`farm.manage`)
   - Returns the authenticated user's farm details and settings.
 - `PATCH /api/v1/farms/current` (`settings.manage`)
-  - Updates `name`, `village`, `district`, `area_unit`, `language`, and `settings` (`day_hours`, `overtime_multiplier`, `labour_advance_limit_paise`, `transport_as_deduction`).
+  - Updates `name`, `village`, `district`, `area_unit`, `language`, and `settings` (`day_hours`, `overtime_multiplier`, `labour_advance_limit_paise`, `transport_as_deduction`, `worker_self_mark`, `mandi_transport_paise_per_qtl_km`, `road_distance_factor`, `orchard_year_start_month`).
 
 ## Partnerships & Split Rules
 
@@ -312,7 +318,9 @@ All routes under `/api/v1/admin` require `role === 'superadmin'` (`403` for any 
 All `/api/v1/market/*` mandi endpoints return `503 MARKET_NOT_CONFIGURED` when `APMC_API_KEY` is missing, and include `arrival_date` and `fetched_at` in every response. `GET /api/v1/auth/me` and login responses include `market_enabled` boolean.
 
 - `POST /api/v1/market/refresh` (`owner | superadmin`)
-  - Runs a paginated state-wide sync (`filters[state]`, up to 15 pages × 1000 rows) from `api.data.gov.in` with 2s retry backoff (max 3 retries), canonicalizes commodity keys while preserving raw `commodity` names, auto-registers unseen commodities in `commodities`, logs `pages_fetched`, `rows_upserted`, `distinct_commodities`, `distinct_markets`, `duration_ms`, and enforces a 60-second per-farm cooldown.
+  - Runs the global state-wide sync (`filters[state]`, once per unique active state, up to 15 pages × 1000 rows per state) from `api.data.gov.in` with 2s retry backoff (max 3 retries), canonicalizes commodity keys while preserving raw `commodity` names, records a `market_sync_runs` row (`started_at`, `finished_at`, `states`, `pages_fetched`, `rows_upserted`, `distinct_commodities`, `distinct_markets`, `duration_ms`, `status`, `error`), and shares a 60-second cooldown window globally so multiple farms do not trigger duplicate fetches.
+- `GET /api/v1/market/sync-runs?limit=20` (`authenticated`)
+  - Returns the latest 20 (max 200) global `market_sync_runs` execution logs sorted newest first.
 - `GET /api/v1/market/search?q=&category=&district=&date=` (`authenticated`)
   - Read-only local DB search across `commodities` (`canonical_name`, `local_name`, `aliases`) and `mandi_prices`, returning matching commodities with best modal price, market count, `arrival_date`, and `is_fallback_date`.
 - `GET /api/v1/market/commodity/:key?district=&date=&days=30&radius_km=150` (`authenticated`)
@@ -331,6 +339,15 @@ All `/api/v1/market/*` mandi endpoints return `503 MARKET_NOT_CONFIGURED` when `
   - Returns up to `days` days of `mandi_prices` plus `farm_realised_paise_per_quintal` for that crop on the current farm.
 - `GET /api/v1/market/your-crops` (`authenticated`)
   - Returns one entry per active cycle crop with its latest modal price at the nearest mandi (preferring the farm's district).
+
+## Spray Logs & Pre-Harvest Interval (PHI)
+
+- `GET /api/v1/sprays?cycle_id=&plot_id=&status=` (`cycle.read`)
+  - Lists cycle spray logs with computed `safe_harvest_date` (`applied_on + phi_days`), `is_phi_active`, and `days_remaining` countdown.
+- `POST /api/v1/sprays` (`cycle.write`)
+  - Creates a `spray_logs` entry (`client_uuid` idempotent), computing `safe_harvest_date = applied_on + phi_days` and emitting an audit row.
+- `PATCH /api/v1/sprays/:id` & `POST /api/v1/sprays/:id/void` (`cycle.write`)
+  - Edits spray metadata/PHI (recomputing `safe_harvest_date`) or voids a spray log with reason + audit row.
 
 ## Weather & Saved Places
 
@@ -359,8 +376,8 @@ All `/api/v1/market/*` mandi endpoints return `503 MARKET_NOT_CONFIGURED` when `
   - Expense spend by category across cycles (optionally filtered by season) with `%` share of total.
 - `GET /api/v1/reports/labour-by-employer?cycle_id=` (`report.read | attendance.read`)
   - Approved labour days, hours, pieces, and wages broken down by employer (`farmer` vs `partner`) for a cycle.
-- `GET /api/v1/reports/cycle/:id.pdf`, `GET /api/v1/reports/partner/:id.pdf`, `GET /api/v1/reports/worker/:id.pdf`, `GET /api/v1/reports/receivables.pdf`
-  - Streams A4 (`12mm` margins) `application/pdf` generated via `pdfkit` with embedded `Noto Sans` & `Noto Sans Devanagari` fonts, right-aligned money columns, page-numbered footer, generation date, `?lang=en|mr`, optional `?labels=` dictionary overrides, `?download=1`, and writes a `GENERATE_REPORT_PDF` audit row. Supports verified `?share_token=` scoped to the exact PDF path.
+- `GET /api/v1/reports/cycle/:id.pdf`, `GET /api/v1/reports/partner/:id.pdf`, `GET /api/v1/reports/worker/:id.pdf`, `GET /api/v1/reports/receivables.pdf`, `GET /api/v1/reports/orchard.pdf?cycle_id=`, `GET /api/v1/reports/orchards.pdf`
+  - Streams A4 (`12mm` margins) `application/pdf` generated via `pdfkit` with embedded `Noto Sans` & `Noto Sans Devanagari` fonts, right-aligned money columns, page-numbered footer, generation date, `?lang=en|mr`, optional `?labels=` dictionary overrides, `?download=1`, and writes a `GENERATE_REPORT_PDF` audit row. Supports verified `?share_token=` scoped to the exact PDF path. `orchard.pdf` outputs page 1 lifetime summary + break-even year + establishment vs maintenance followed by 1 page per crop year; `orchards.pdf` combines all orchard cycles on the farm.
 - `POST /api/v1/reports/share-link` (`report.read | cycle.read | partnership.read | worker.read | sale.read`)
   - Generates a 7-day path-locked `share_token` URL for sharing the PDF link via WhatsApp (`wa.me`).
 
@@ -370,7 +387,7 @@ All `/api/v1/market/*` mandi endpoints return `503 MARKET_NOT_CONFIGURED` when `
 - `GET /api/v1/sync/state?since=` (`authenticated`)
   - Returns `{ server_time, since, counts: { cycles, expenses, sales, attendance, worker_payments, partnerships, requests, notifications }, total_changed }` scoped to the actor's farm and role.
 - `GET /api/v1/notifications?page=1&limit=30&unread_only=false` (`authenticated`)
-  - Lists in-app notifications (`{ items, unread_count }`) for the signed-in user.
+  - Lists in-app notifications (`{ items, unread_count }`) including WhatsApp delivery status (`whatsapp_provider`, `whatsapp_template`, `whatsapp_status`, `whatsapp_message_id`, `whatsapp_attempts`) dispatched asynchronously with 2 retries (`settlement_ready`, `wage_paid`, `monthly_summary`) via Gupshup or MSG91 when `WHATSAPP_PROVIDER` and `WHATSAPP_API_KEY` are configured (or skipped cleanly when absent).
 - `POST /api/v1/notifications/:id/read` & `POST /api/v1/notifications/read-all` (`authenticated`)
   - Marks a single notification or all unread notifications as read and returns the updated `unread_count`.
 
@@ -379,7 +396,11 @@ All `/api/v1/market/*` mandi endpoints return `503 MARKET_NOT_CONFIGURED` when `
 - `POST /api/v1/uploads` (`authenticated`)
   - Uploads a bill, receipt, or crop photo (`multipart/form-data` `file` or JSON `{ data_url, kind }`) to the configured `UPLOAD_DRIVER` (`local` or `s3`-compatible R2/B2/S3) and returns `{ url, key, driver, content_type, size_bytes }`. Always stores and returns a reachable `http(s)://` public URL (never a local filesystem path).
 - `POST /api/v1/jobs/run/:job` (`x-job-secret: <JOB_SECRET>` or `Authorization: Bearer <JOB_SECRET>`)
-  - Triggers scheduled maintenance jobs externally when `DISABLE_CRON=true` (`mandi-sync`, `expire-requests`, `overdue-receivables`). Returns `401 UNAUTHORIZED` when `JOB_SECRET` is missing or mismatched, and `200` with `{ job, ran_at, summary }` on success.
+  - Enqueues a background maintenance job (`mandi-sync`, `expire-requests`, `overdue-receivables`) with an atomic MongoDB lock and returns `202` `{ run_id, job, accepted_at }` immediately. Concurrent runs of the same job return `409 JOB_ALREADY_RUNNING` with the active `run_id`; locks older than 30 minutes automatically expire (`status: "failed"`, `error: "stale lock expired"`).
+- `GET /api/v1/jobs/runs/:id` & `GET /api/v1/jobs/runs?limit=20` (`x-job-secret` or `Authorization: Bearer`)
+  - Returns job run status (`queued | running | succeeded | failed`), timestamps (`accepted_at`, `started_at`, `finished_at`, `duration_ms`), and `summary` or `error`.
+- `npm run storage:check`
+  - Verifies the configured storage driver (`local` or `s3`) by uploading a tiny JPEG, issuing `HEAD` and `GET` checks against the returned URL, verifying byte equality, and deleting the probe object. Prints provider error bodies verbatim on failure.
 - `GET /health` & `GET /api/v1/health` (Public)
   - Liveness probe returning `200` `{ status: "ok", db, version, uptime }`.
 - `GET /health/ready` & `GET /api/v1/health/ready` (Public)

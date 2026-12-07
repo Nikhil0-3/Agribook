@@ -23,9 +23,12 @@ import { loginWithPin } from './auth.service.js';
 import { createFarm } from './farm.service.js';
 import { settlePartnership } from './ledger.service.js';
 import {
-  NoOpWhatsAppProvider,
   notify,
+  resetWhatsAppProvider,
+  sendMonthlyOwnerSummaries,
   setWhatsAppProvider,
+  setWhatsAppRetryBaseMs,
+  waitForWhatsAppQueue,
   type WhatsAppTemplatePayload
 } from './notification.service.js';
 import { recordWorkerPayment } from './worker-payment.service.js';
@@ -140,7 +143,7 @@ describe('offline idempotency, sync/state, notifications, and WhatsApp interface
   });
 
   afterAll(async () => {
-    setWhatsAppProvider(new NoOpWhatsAppProvider());
+    resetWhatsAppProvider();
     if (farmId) {
       await Promise.all([
         Notification.deleteMany({ farm_id: farmId }),
@@ -227,24 +230,67 @@ describe('offline idempotency, sync/state, notifications, and WhatsApp interface
     expect(json2.data.total_changed).toBe(0);
   });
 
-  it('dispatches notifications to DB & WhatsApp interface across request, payment, settlement, and 15-day overdue receivables', async () => {
+  it('dispatches notifications to DB & WhatsApp interface, logs skipped when no key, and retries twice with backoff', async () => {
+    setWhatsAppRetryBaseMs(5);
+
+    // 1. With no provider key (NoOp), settlement succeeds and WhatsApp dispatch is logged + skipped
+    resetWhatsAppProvider();
+    await settlePartnership(
+      partnershipId,
+      { amountPaise: 0, mode: 'cash', date: '2026-07-04', note: 'Pre-check no key' },
+      { farmId, userId: ownerId }
+    );
+    const skippedNotif = await Notification.findOne({
+      user_id: partnerId,
+      type: 'settlement_ready'
+    })
+      .sort({ created_at: -1 })
+      .lean();
+    expect(skippedNotif).not.toBeNull();
+    expect(skippedNotif?.whatsapp_status).toBe('skipped');
+
+    // Reopen partnership status cleanly for subsequent test assertion
+    await Partnership.updateOne({ _id: partnershipId }, { $set: { settled_at: null } });
+
+    // 2. Retry twice with backoff before succeeding and recording provider message ID
     const sentTemplates: WhatsAppTemplatePayload[] = [];
+    let failCount = 0;
     setWhatsAppProvider({
-      name: 'mock-wa',
+      name: 'gupshup',
+      async sendTemplate(payload) {
+        if (failCount < 2) {
+          failCount += 1;
+          throw new Error(`Transient 503 attempt ${failCount}`);
+        }
+        sentTemplates.push(payload);
+        return { queued: true, messageId: `msg-gupshup-${sentTemplates.length}` };
+      }
+    });
+
+    const retriedNotif = await notify(ownerId, {
+      farmId,
+      type: 'monthly_summary',
+      title: 'Monthly summary ready',
+      body: 'Template check',
+      link: '/'
+    });
+    await waitForWhatsAppQueue();
+
+    const reloadedRetried = await Notification.findById(retriedNotif.id).lean();
+    expect(reloadedRetried?.whatsapp_status).toBe('sent');
+    expect(reloadedRetried?.whatsapp_attempts).toBe(3);
+    expect(reloadedRetried?.whatsapp_message_id).toBe('msg-gupshup-1');
+    expect(reloadedRetried?.whatsapp_template).toBe('monthly_summary');
+    expect(sentTemplates).toHaveLength(1);
+
+    // 3. Switch to clean immediate mock and test wage_paid + settlement_ready + monthly_summary
+    setWhatsAppProvider({
+      name: 'msg91',
       async sendTemplate(payload) {
         sentTemplates.push(payload);
         return { queued: true, messageId: `wa-${sentTemplates.length}` };
       }
     });
-
-    await notify(ownerId, {
-      farmId,
-      type: 'test_ping',
-      title: 'Hello Farmer',
-      body: 'Template check',
-      link: '/requests'
-    });
-    expect(sentTemplates).toHaveLength(1);
 
     // Worker payment notification
     await recordWorkerPayment(
@@ -257,11 +303,15 @@ describe('offline idempotency, sync/state, notifications, and WhatsApp interface
       },
       { farmId, userId: ownerId, role: 'owner' }
     );
+    await waitForWhatsAppQueue();
     const workerNotif = await Notification.findOne({
       user_id: workerId,
       type: 'wage_payment_recorded'
     }).lean();
     expect(workerNotif).not.toBeNull();
+    expect(workerNotif?.whatsapp_template).toBe('wage_paid');
+    expect(workerNotif?.whatsapp_status).toBe('sent');
+    expect(workerNotif?.whatsapp_message_id).toMatch(/^wa-/);
 
     // Settlement ready notification to partner
     await settlePartnership(
@@ -269,11 +319,22 @@ describe('offline idempotency, sync/state, notifications, and WhatsApp interface
       { amountPaise: 0, mode: 'cash', date: '2026-07-05', note: 'Settled' },
       { farmId, userId: ownerId }
     );
+    await waitForWhatsAppQueue();
     const settleNotif = await Notification.findOne({
       user_id: partnerId,
       type: 'settlement_ready'
-    }).lean();
+    })
+      .sort({ created_at: -1 })
+      .lean();
     expect(settleNotif).not.toBeNull();
+    expect(settleNotif?.whatsapp_template).toBe('settlement_ready');
+    expect(settleNotif?.whatsapp_status).toBe('sent');
+
+    // Monthly summary job dispatch
+    const monthlyRes = await sendMonthlyOwnerSummaries('2026-07');
+    await waitForWhatsAppQueue();
+    expect(monthlyRes.farms_notified).toBeGreaterThanOrEqual(1);
+    resetWhatsAppProvider();
 
     // Partner reads notifications via HTTP and marks read
     const pNotifRes = await fetch(`${baseUrl}/notifications`, {

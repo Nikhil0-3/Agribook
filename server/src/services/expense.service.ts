@@ -9,6 +9,7 @@ import PartnerLedger from '../db/models/PartnerLedger.js';
 import Partnership from '../db/models/Partnership.js';
 import SplitRule from '../db/models/SplitRule.js';
 import { AppError } from '../utils/errors.js';
+import { resolveCropYear } from '../utils/cropYear.js';
 import { parseDateInput } from '../utils/pagination.js';
 import { recordAudit } from './auditService.js';
 import {
@@ -148,10 +149,15 @@ async function createExpenseInsideSession(
     throw new AppError(404, 'NOT_FOUND', 'Expense category not found');
   }
 
-  const farm = await Farm.findById(actor.farmId).select('owner_user_id').session(session).lean();
+  const farm = await Farm.findById(actor.farmId)
+    .select('owner_user_id settings.orchard_year_start_month')
+    .session(session)
+    .lean();
   const farmerUserId = farm?.owner_user_id?.toString() ?? actor.userId;
+  const startMonth = farm?.settings?.orchard_year_start_month ?? 4;
 
   const expenseDate = parseDateInput(body.expense_date);
+  const cropYear = resolveCropYear(expenseDate, startMonth);
   const isLabour = Boolean(category.is_labour || category.group === 'labour');
   const linkedAttendanceIds = isLabour
     ? body.attendance_ids.filter((aid) => mongoose.Types.ObjectId.isValid(aid))
@@ -174,6 +180,7 @@ async function createExpenseInsideSession(
     bill_no: body.bill_no,
     bill_photo_url: body.bill_photo_url,
     expense_date: expenseDate,
+    crop_year: cropYear,
     is_labour: isLabour,
     attendance_ids: linkedAttendanceIds,
     source: body.source,

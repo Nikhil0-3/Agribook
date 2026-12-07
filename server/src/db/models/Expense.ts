@@ -18,6 +18,7 @@ const expenseSchema = new Schema(
     bill_no: { type: String, default: '', trim: true },
     bill_photo_url: { type: String, default: '' },
     expense_date: { type: Date, required: true, default: Date.now },
+    crop_year: { type: Number, default: null },
     is_labour: { type: Boolean, default: false },
     attendance_ids: [{ type: Schema.Types.ObjectId, ref: 'Attendance' }],
     source: { type: String, enum: ['manual', 'attendance', 'import'], default: 'manual' },
@@ -40,6 +41,8 @@ expenseSchema.index(
   { unique: true, partialFilterExpression: { client_uuid: { $type: 'string' } } }
 );
 expenseSchema.index({ farm_id: 1, cycle_id: 1, status: 1 });
+expenseSchema.index({ farm_id: 1, cycle_id: 1, crop_year: 1 });
+expenseSchema.index({ cycle_id: 1, crop_year: 1 });
 expenseSchema.index({ farm_id: 1, expense_date: -1, created_at: -1 });
 expenseSchema.index({ farm_id: 1, status: 1, expense_date: -1, created_at: -1 });
 expenseSchema.index({ farm_id: 1, updated_at: -1 });

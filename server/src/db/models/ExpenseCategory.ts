@@ -26,6 +26,7 @@ const expenseCategorySchema = new Schema(
     default_farmer_pct: { type: Number, default: 50, min: 0, max: 100 },
     default_partner_pct: { type: Number, default: 50, min: 0, max: 100 },
     is_labour: { type: Boolean, default: false },
+    is_establishment: { type: Boolean, default: false },
     is_active: { type: Boolean, default: true },
     sort_order: { type: Number, default: 0 }
   },

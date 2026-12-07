@@ -7,16 +7,20 @@ import { getScope } from '../db/scope.js';
 import { authenticate, requireAnyCapability } from '../middleware/auth.js';
 import { recordAudit } from '../services/auditService.js';
 import {
+  generateAllOrchardsPdfBuffer,
   generateCyclePnlPdfBuffer,
+  generateOrchardPdfBuffer,
   generatePartnerStatementPdfBuffer,
   generateReceivablesPdfBuffer,
   generateWorkerStatementPdfBuffer
 } from '../services/pdf.service.js';
 import {
+  allOrchardsReport,
   cashflow,
   categorySpend,
   cyclePnl,
   labourByEmployer,
+  orchardReport,
   partnerStatement,
   receivablesReport,
   workerStatement
@@ -52,7 +56,7 @@ function sendPdf(
 
 async function auditPdfGeneration(
   req: Request,
-  documentType: 'cycle_pnl' | 'partner_statement' | 'worker_statement' | 'receivables',
+  documentType: 'cycle_pnl' | 'partner_statement' | 'worker_statement' | 'receivables' | 'orchard' | 'orchards',
   entityId: string,
   meta: Record<string, unknown>
 ): Promise<void> {
@@ -87,6 +91,43 @@ router.get(
     }
     const comparison = await compareCyclePrices(req, cycleId);
     ok(res, comparison);
+  })
+);
+
+router.get(
+  '/orchard.pdf',
+  requireAnyCapability('report.read', 'cycle.read'),
+  asyncHandler(async (req, res) => {
+    const cycleId = queryStr(req, 'cycle_id') ?? '';
+    if (!cycleId) {
+      throw new AppError(400, 'VALIDATION_FAILED', 'cycle_id query parameter is required', {
+        cycle_id: 'cycle_id is required'
+      });
+    }
+    const lang = parseReportLang(req.query.lang);
+    const labels = queryStr(req, 'labels');
+    const download = queryStr(req, 'download') === '1';
+
+    const report = await orchardReport(req, cycleId);
+    const pdfBuffer = await generateOrchardPdfBuffer(report, lang, labels);
+    await auditPdfGeneration(req, 'orchard', cycleId, { lang });
+    sendPdf(res, pdfBuffer, `orchard-${cycleId}.pdf`, download);
+  })
+);
+
+router.get(
+  '/orchards.pdf',
+  requireAnyCapability('report.read', 'cycle.read'),
+  asyncHandler(async (req, res) => {
+    const scope = getScope(req);
+    const lang = parseReportLang(req.query.lang);
+    const labels = queryStr(req, 'labels');
+    const download = queryStr(req, 'download') === '1';
+
+    const payload = await allOrchardsReport(req);
+    const pdfBuffer = await generateAllOrchardsPdfBuffer(payload, lang, labels);
+    await auditPdfGeneration(req, 'orchards', scope.farmId ?? 'farm', { lang });
+    sendPdf(res, pdfBuffer, 'orchards-summary.pdf', download);
   })
 );
 

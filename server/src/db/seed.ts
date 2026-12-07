@@ -31,12 +31,14 @@ async function seed(): Promise<void> {
 
   let categoriesCreated = 0;
   for (const cat of GLOBAL_EXPENSE_CATEGORIES) {
+    const { is_establishment, ...rest } = cat;
     const res = await ExpenseCategory.updateOne(
       { farm_id: null, name: cat.name },
       {
+        $set: { is_establishment: Boolean(is_establishment) },
         $setOnInsert: {
           farm_id: null,
-          ...cat,
+          ...rest,
           is_active: true
         }
       },

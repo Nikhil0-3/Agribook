@@ -44,6 +44,13 @@ const envSchema = z.object({
     }, z.boolean().default(true)),
   JOB_SECRET: z.string().optional().default(''),
   DISABLE_CRON: z.string().optional().default(''),
+  WHATSAPP_PROVIDER: z
+    .enum(['noop', 'gupshup', 'msg91'])
+    .optional()
+    .default('noop'),
+  WHATSAPP_API_KEY: z.string().trim().optional().default(''),
+  WHATSAPP_SENDER: z.string().trim().optional().default('KrishiOS'),
+  WHATSAPP_TEMPLATE_NAMESPACE: z.string().trim().optional().default(''),
   SEED_ADMIN_PHONE: z.string().optional().default(''),
   SEED_ADMIN_PIN: z.string().optional().default(''),
   ALLOW_DEMO_SEED: z.string().optional().default(''),

@@ -17,7 +17,8 @@
     "typecheck": "npm --prefix server run typecheck && npm --prefix client run typecheck",
     "lint": "npm --prefix server run lint && npm --prefix client run lint && npm run check:i18n",
     "test": "npm --prefix server run test",
-    "test:watch": "npm --prefix server run test:watch"
+    "test:watch": "npm --prefix server run test:watch",
+    "storage:check": "npm --prefix server run storage:check"
   },
   "devDependencies": {
     "concurrently": "^8.2.2"

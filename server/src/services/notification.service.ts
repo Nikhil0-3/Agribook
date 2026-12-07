@@ -1,12 +1,20 @@
+import axios from 'axios';
 import mongoose from 'mongoose';
+import { env } from '../config/env.js';
 import { logger } from '../config/logger.js';
+import Expense from '../db/models/Expense.js';
+import Farm from '../db/models/Farm.js';
 import Notification from '../db/models/Notification.js';
+import Sale from '../db/models/Sale.js';
 import User from '../db/models/User.js';
 import { AppError } from '../utils/errors.js';
+
+export type WhatsAppTemplateName = 'settlement_ready' | 'wage_paid' | 'monthly_summary';
 
 export interface WhatsAppTemplatePayload {
   toPhone: string;
   type: string;
+  template: WhatsAppTemplateName | string;
   title: string;
   body: string;
   link?: string;
@@ -15,6 +23,26 @@ export interface WhatsAppTemplatePayload {
 export interface WhatsAppProvider {
   readonly name: string;
   sendTemplate(payload: WhatsAppTemplatePayload): Promise<{ queued: boolean; messageId?: string }>;
+}
+
+export function normalizeIndianWhatsAppPhone(phone: string): string {
+  const digits = phone.replace(/\D/g, '');
+  if (digits.length === 10) return `91${digits}`;
+  return digits;
+}
+
+export function resolveWhatsAppTemplate(notificationType: string): WhatsAppTemplateName | null {
+  switch (notificationType) {
+    case 'settlement_ready':
+      return 'settlement_ready';
+    case 'wage_paid':
+    case 'wage_payment_recorded':
+      return 'wage_paid';
+    case 'monthly_summary':
+      return 'monthly_summary';
+    default:
+      return null;
+  }
 }
 
 export class NoOpWhatsAppProvider implements WhatsAppProvider {
@@ -27,14 +55,230 @@ export class NoOpWhatsAppProvider implements WhatsAppProvider {
   }
 }
 
-let activeWhatsAppProvider: WhatsAppProvider = new NoOpWhatsAppProvider();
+export class GupshupWhatsAppProvider implements WhatsAppProvider {
+  public readonly name = 'gupshup';
+
+  constructor(
+    private readonly apiKey: string,
+    private readonly source: string = 'KrishiOS'
+  ) {}
+
+  async sendTemplate(
+    payload: WhatsAppTemplatePayload
+  ): Promise<{ queued: boolean; messageId?: string }> {
+    const dest = normalizeIndianWhatsAppPhone(payload.toPhone);
+    const body = new URLSearchParams({
+      channel: 'whatsapp',
+      source: this.source,
+      destination: dest,
+      'src.name': this.source,
+      template: JSON.stringify({
+        id: payload.template,
+        params: [payload.title, payload.body]
+      })
+    });
+
+    const response = await axios.post<{ messageId?: string; status?: string }>(
+      'https://api.gupshup.io/wa/api/v1/template/msg',
+      body.toString(),
+      {
+        headers: {
+          apikey: this.apiKey,
+          'Content-Type': 'application/x-www-form-urlencoded'
+        },
+        timeout: 15000
+      }
+    );
+
+    return {
+      queued: true,
+      messageId: response.data?.messageId ?? ''
+    };
+  }
+}
+
+export class Msg91WhatsAppProvider implements WhatsAppProvider {
+  public readonly name = 'msg91';
+
+  constructor(
+    private readonly apiKey: string,
+    private readonly integratedNumber: string = '',
+    private readonly namespace: string = ''
+  ) {}
+
+  async sendTemplate(
+    payload: WhatsAppTemplatePayload
+  ): Promise<{ queued: boolean; messageId?: string }> {
+    const dest = normalizeIndianWhatsAppPhone(payload.toPhone);
+    const response = await axios.post<{
+      data?: { message_id?: string };
+      request_id?: string;
+      message_id?: string;
+    }>(
+      'https://api.msg91.com/api/v5/whatsapp/whatsapp-outbound-message/',
+      {
+        integrated_number: this.integratedNumber,
+        content_type: 'template',
+        payload: {
+          to: dest,
+          type: 'template',
+          template: {
+            name: payload.template,
+            ...(this.namespace ? { namespace: this.namespace } : {}),
+            language: { code: 'en', policy: 'deterministic' },
+            components: [
+              {
+                type: 'body',
+                parameters: [
+                  { type: 'text', text: payload.title },
+                  { type: 'text', text: payload.body }
+                ]
+              }
+            ]
+          }
+        }
+      },
+      {
+        headers: {
+          authkey: this.apiKey,
+          'Content-Type': 'application/json'
+        },
+        timeout: 15000
+      }
+    );
+
+    return {
+      queued: true,
+      messageId:
+        response.data?.data?.message_id ??
+        response.data?.message_id ??
+        response.data?.request_id ??
+        ''
+    };
+  }
+}
+
+export function createWhatsAppProviderFromEnv(): WhatsAppProvider {
+  const providerName = (process.env.WHATSAPP_PROVIDER ?? env.WHATSAPP_PROVIDER).trim().toLowerCase();
+  const apiKey = (process.env.WHATSAPP_API_KEY ?? env.WHATSAPP_API_KEY).trim();
+  const sender = (process.env.WHATSAPP_SENDER ?? env.WHATSAPP_SENDER).trim() || 'KrishiOS';
+  const namespace = (
+    process.env.WHATSAPP_TEMPLATE_NAMESPACE ?? env.WHATSAPP_TEMPLATE_NAMESPACE
+  ).trim();
+
+  if (!apiKey || providerName === 'noop') {
+    return new NoOpWhatsAppProvider();
+  }
+  if (providerName === 'gupshup') {
+    return new GupshupWhatsAppProvider(apiKey, sender);
+  }
+  if (providerName === 'msg91') {
+    return new Msg91WhatsAppProvider(apiKey, sender, namespace);
+  }
+  return new NoOpWhatsAppProvider();
+}
+
+let customProviderOverride: WhatsAppProvider | null = null;
+let retryBaseDelayMs = 300;
+let queueChain: Promise<void> = Promise.resolve();
+const pendingQueueTasks = new Set<Promise<void>>();
 
 export function setWhatsAppProvider(provider: WhatsAppProvider): void {
-  activeWhatsAppProvider = provider;
+  customProviderOverride = provider;
+}
+
+export function resetWhatsAppProvider(): void {
+  customProviderOverride = null;
 }
 
 export function getWhatsAppProvider(): WhatsAppProvider {
-  return activeWhatsAppProvider;
+  return customProviderOverride ?? createWhatsAppProviderFromEnv();
+}
+
+export function setWhatsAppRetryBaseMs(ms: number): void {
+  retryBaseDelayMs = Math.max(0, Math.floor(ms));
+}
+
+export async function waitForWhatsAppQueue(): Promise<void> {
+  await queueChain;
+  await Promise.allSettled(Array.from(pendingQueueTasks));
+}
+
+function sleep(ms: number): Promise<void> {
+  if (ms <= 0) return Promise.resolve();
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function dispatchWhatsAppWithRetries(params: {
+  notificationId: string;
+  provider: WhatsAppProvider;
+  payload: WhatsAppTemplatePayload;
+}): Promise<void> {
+  const maxAttempts = 3; // initial try + 2 retries
+  let lastError = '';
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    try {
+      const res = await params.provider.sendTemplate(params.payload);
+      if (mongoose.connection.readyState === 1) {
+        await Notification.updateOne(
+          { _id: params.notificationId },
+          {
+            $set: {
+              whatsapp_provider: params.provider.name,
+              whatsapp_template: params.payload.template,
+              whatsapp_status: res.queued ? 'sent' : 'skipped',
+              whatsapp_message_id: res.messageId ?? '',
+              whatsapp_attempts: attempt,
+              whatsapp_error: ''
+            }
+          }
+        );
+      }
+      logger.info(
+        {
+          notification_id: params.notificationId,
+          provider: params.provider.name,
+          template: params.payload.template,
+          attempt,
+          message_id: res.messageId ?? null
+        },
+        res.queued ? 'WhatsApp template dispatched' : 'WhatsApp dispatch skipped by provider'
+      );
+      return;
+    } catch (err) {
+      lastError = err instanceof Error ? err.message : String(err);
+      logger.warn(
+        {
+          notification_id: params.notificationId,
+          provider: params.provider.name,
+          template: params.payload.template,
+          attempt,
+          max_attempts: maxAttempts,
+          err: lastError
+        },
+        'WhatsApp template send failed'
+      );
+      if (attempt < maxAttempts) {
+        await sleep(retryBaseDelayMs * attempt);
+      }
+    }
+  }
+
+  if (mongoose.connection.readyState === 1) {
+    await Notification.updateOne(
+      { _id: params.notificationId },
+      {
+        $set: {
+          whatsapp_provider: params.provider.name,
+          whatsapp_template: params.payload.template,
+          whatsapp_status: 'failed',
+          whatsapp_attempts: maxAttempts,
+          whatsapp_error: lastError
+        }
+      }
+    );
+  }
 }
 
 export interface NotifyInput {
@@ -52,6 +296,13 @@ export async function notify(userId: string, input: NotifyInput) {
 
   const user = await User.findById(userId).select('farm_id phone').lean();
   const resolvedFarmId = input.farmId ?? (user?.farm_id ? user.farm_id.toString() : null);
+  const provider = getWhatsAppProvider();
+  const templateName = resolveWhatsAppTemplate(input.type);
+  const hasPhone = Boolean(user?.phone?.trim());
+  const shouldDispatch =
+    hasPhone &&
+    provider.name !== 'noop' &&
+    (templateName !== null || customProviderOverride !== null);
 
   const doc = await Notification.create({
     user_id: userId,
@@ -60,24 +311,49 @@ export async function notify(userId: string, input: NotifyInput) {
     title: input.title,
     body: input.body ?? '',
     link: input.link ?? '',
-    read_at: null
+    read_at: null,
+    whatsapp_provider: provider.name,
+    whatsapp_template: templateName ?? input.type,
+    whatsapp_status: shouldDispatch ? 'pending' : 'skipped',
+    whatsapp_message_id: '',
+    whatsapp_attempts: 0,
+    whatsapp_error: ''
   });
 
-  if (user?.phone) {
-    try {
-      await activeWhatsAppProvider.sendTemplate({
-        toPhone: user.phone,
+  if (!shouldDispatch) {
+    logger.info(
+      {
+        notification_id: doc._id.toString(),
+        userId,
         type: input.type,
-        title: input.title,
-        body: input.body ?? '',
-        link: input.link
+        template: templateName ?? input.type,
+        provider: provider.name,
+        reason: !hasPhone ? 'missing_phone' : 'no_provider_key'
+      },
+      'WhatsApp notification logged and skipped'
+    );
+  } else if (user?.phone) {
+    const taskPromise = (async () => {
+      await dispatchWhatsAppWithRetries({
+        notificationId: doc._id.toString(),
+        provider,
+        payload: {
+          toPhone: user.phone,
+          type: input.type,
+          template: templateName ?? input.type,
+          title: input.title,
+          body: input.body ?? '',
+          link: input.link
+        }
       });
-    } catch (err) {
-      logger.warn(
-        { userId, type: input.type, err: err instanceof Error ? err.message : String(err) },
-        'WhatsApp notification dispatch failed; in-app notification preserved'
-      );
-    }
+    })();
+    pendingQueueTasks.add(taskPromise);
+    queueChain = queueChain
+      .then(() => taskPromise)
+      .catch(() => undefined)
+      .finally(() => {
+        pendingQueueTasks.delete(taskPromise);
+      });
   }
 
   return {
@@ -86,6 +362,65 @@ export async function notify(userId: string, input: NotifyInput) {
     user_id: doc.user_id.toString(),
     farm_id: doc.farm_id ? doc.farm_id.toString() : null
   };
+}
+
+export async function sendMonthlyOwnerSummaries(monthYm?: string): Promise<{
+  month: string;
+  farms_notified: number;
+}> {
+  const now = new Date();
+  const targetYm =
+    monthYm && /^\d{4}-\d{2}$/.test(monthYm)
+      ? monthYm
+      : `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}`;
+  const [yStr, mStr] = targetYm.split('-');
+  const start = new Date(Date.UTC(Number(yStr), Number(mStr) - 1, 1, 0, 0, 0, 0));
+  const end = new Date(Date.UTC(Number(yStr), Number(mStr), 1, 0, 0, 0, 0));
+
+  const farms = await Farm.find({ is_active: true, owner_user_id: { $ne: null } })
+    .select('_id name owner_user_id')
+    .lean();
+
+  let count = 0;
+  for (const farm of farms) {
+    if (!farm.owner_user_id) continue;
+    const [expAgg, saleAgg] = await Promise.all([
+      Expense.aggregate<{ total: number }>([
+        {
+          $match: {
+            farm_id: farm._id,
+            status: { $ne: 'void' },
+            expense_date: { $gte: start, $lt: end }
+          }
+        },
+        { $group: { _id: null, total: { $sum: '$amount_paise' } } }
+      ]),
+      Sale.aggregate<{ total: number }>([
+        {
+          $match: {
+            farm_id: farm._id,
+            status: { $ne: 'void' },
+            sale_date: { $gte: start, $lt: end }
+          }
+        },
+        { $group: { _id: null, total: { $sum: '$net_paise' } } }
+      ])
+    ]);
+
+    const expRs = Math.round((expAgg[0]?.total ?? 0) / 100).toLocaleString('en-IN');
+    const revRs = Math.round((saleAgg[0]?.total ?? 0) / 100).toLocaleString('en-IN');
+
+    await notify(farm.owner_user_id.toString(), {
+      farmId: farm._id.toString(),
+      type: 'monthly_summary',
+      title: `${farm.name} summary (${targetYm})`,
+      body: `Monthly summary for ${targetYm}: Expenses Rs ${expRs}, Revenue Rs ${revRs}.`,
+      link: '/'
+    });
+    count += 1;
+  }
+
+  return { month: targetYm, farms_notified: count };
 }
 
 export async function listUserNotifications(

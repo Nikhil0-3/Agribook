@@ -1,13 +1,16 @@
+import axios from 'axios';
 import mongoose from 'mongoose';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { assertTestDbName, getTestDbConfig } from '../test/dbGuard.js';
 import Crop from '../db/models/Crop.js';
 import CropCycle from '../db/models/CropCycle.js';
 import Farm from '../db/models/Farm.js';
 import MandiPrice from '../db/models/MandiPrice.js';
+import MarketSyncRun from '../db/models/MarketSyncRun.js';
 import Plot from '../db/models/Plot.js';
 import Sale from '../db/models/Sale.js';
 import User from '../db/models/User.js';
+import { runMandiSyncAllFarms } from '../jobs/syncMandi.job.js';
 import {
   assertMarketConfigured,
   computeNetPaise,
@@ -16,10 +19,13 @@ import {
   getMarketCommodityDetail,
   getMarketTrend,
   listMarketMandis,
+  listMarketSyncRuns,
   mapApmcRecord,
   parseApmcArrivalDate,
   parseRadiusKmParam,
-  searchMarketCommodities
+  resetMandiSyncCooldown,
+  searchMarketCommodities,
+  syncFarmMandiPrices
 } from './mandi.service.js';
 
 describe('mandi service mapper, upserts, trend, and config guard (real test DB)', () => {
@@ -397,6 +403,86 @@ describe('mandi service mapper, upserts, trend, and config guard (real test DB)'
       await Farm.updateOne({ _id: farmId }, { $set: { 'settings.road_distance_factor': 1.3 } });
       process.env.APMC_API_KEY = prevKey;
       await MandiPrice.deleteMany({ market: { $in: [`APMC Baramati ${tag}`, `APMC Nagpur ${tag}`] } });
+    }
+  });
+
+  it('syncs each state once regardless of farm count, records market_sync_runs, and shares 60s cooldown across farms', async () => {
+    const farm2 = await Farm.create({ name: `Mandi Farm 2 ${tag}`, district: 'Nashik', state: 'Maharashtra' });
+    const farm3 = await Farm.create({ name: `Mandi Farm 3 ${tag}`, district: 'Satara', state: 'Maharashtra' });
+
+    const prevKey = process.env.APMC_API_KEY;
+    process.env.APMC_API_KEY = 'test-key-present';
+    resetMandiSyncCooldown();
+
+    const getSpy = vi.spyOn(axios, 'get').mockImplementation(async (_url, config) => {
+      const params = (config as { params?: Record<string, unknown> } | undefined)?.params ?? {};
+      if (params.offset === 0) {
+        return {
+          data: {
+            total: 2,
+            count: 2,
+            records: [
+              {
+                state: 'Maharashtra',
+                district: 'Pune',
+                market: `APMC Global1 ${tag}`,
+                commodity: 'Tomato',
+                arrival_date: '05/12/2026',
+                min_price: 1500,
+                max_price: 2100,
+                modal_price: 1800
+              },
+              {
+                state: 'Maharashtra',
+                district: 'Nashik',
+                market: `APMC Global2 ${tag}`,
+                commodity: 'Onion',
+                arrival_date: '05/12/2026',
+                min_price: 1200,
+                max_price: 1900,
+                modal_price: 1600
+              }
+            ]
+          }
+        };
+      }
+      return { data: { total: 2, count: 0, records: [] } };
+    });
+
+    try {
+      const summary = await runMandiSyncAllFarms({ force: true });
+      expect(summary.farms_processed).toBeGreaterThanOrEqual(3);
+      expect(summary.states).toEqual(['Maharashtra']);
+      expect(summary.pages_fetched).toBe(1);
+      expect(summary.rows_upserted).toBe(2);
+      expect(getSpy).toHaveBeenCalledTimes(1);
+
+      const runs = await listMarketSyncRuns(20);
+      expect(runs.length).toBeGreaterThanOrEqual(1);
+      expect(runs[0]?.status).toBe('succeeded');
+      expect(runs[0]?.rows_upserted).toBe(2);
+      expect(runs[0]?.pages_fetched).toBe(1);
+
+      const refresh2 = await syncFarmMandiPrices(farm2._id.toString(), {
+        force: true,
+        enforceCooldown60s: true
+      });
+      const refresh3 = await syncFarmMandiPrices(farm3._id.toString(), {
+        force: true,
+        enforceCooldown60s: true
+      });
+      expect(refresh2.cooldown_active).toBe(true);
+      expect(refresh3.cooldown_active).toBe(true);
+      expect(getSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      getSpy.mockRestore();
+      resetMandiSyncCooldown();
+      process.env.APMC_API_KEY = prevKey;
+      await Promise.all([
+        MandiPrice.deleteMany({ market: { $in: [`APMC Global1 ${tag}`, `APMC Global2 ${tag}`] } }),
+        MarketSyncRun.deleteMany({}),
+        Farm.deleteMany({ _id: { $in: [farm2._id, farm3._id] } })
+      ]);
     }
   });
 });

@@ -15,6 +15,7 @@ const saleSchema = new Schema(
     cycle_id: { type: Schema.Types.ObjectId, ref: 'CropCycle', required: true },
     plot_id: { type: Schema.Types.ObjectId, ref: 'Plot', default: null },
     sale_date: { type: Date, required: true, default: Date.now },
+    crop_year: { type: Number, default: null },
     buyer_name: { type: String, default: '', trim: true },
     buyer_type: {
       type: String,
@@ -51,6 +52,8 @@ saleSchema.index(
   { unique: true, partialFilterExpression: { client_uuid: { $type: 'string' } } }
 );
 saleSchema.index({ farm_id: 1, cycle_id: 1, status: 1 });
+saleSchema.index({ farm_id: 1, cycle_id: 1, crop_year: 1 });
+saleSchema.index({ cycle_id: 1, crop_year: 1 });
 saleSchema.index({ farm_id: 1, status: 1, sale_date: -1, created_at: -1 });
 saleSchema.index({ farm_id: 1, updated_at: -1 });
 

@@ -8,8 +8,14 @@ import Partnership from '../db/models/Partnership.js';
 import Sale from '../db/models/Sale.js';
 import User from '../db/models/User.js';
 import { assertPartnerCycleAccess, getAggregateFarmMatch, getScope } from '../db/scope.js';
+import {
+  buildOrchardSummaryMetrics,
+  resolveCropYear,
+  type OrchardSummaryMetrics
+} from '../utils/cropYear.js';
 import { AppError } from '../utils/errors.js';
 import { parseDateInput } from '../utils/pagination.js';
+import { getCycleYearsByScope } from './cycle.service.js';
 import { formatBalanceSentence, formatRupeesFromPaise } from './ledger.service.js';
 
 export function convertQuantityToKg(quantity: number, unit: string): number {
@@ -1707,4 +1713,310 @@ export async function labourByEmployer(
     total_wages_paise: totalWages,
     employers
   };
+}
+
+export interface OrchardYearCategoryBreakdown {
+  category_name: string;
+  local_name: string;
+  is_establishment: boolean;
+  total_paise: number;
+  count: number;
+}
+
+export interface OrchardYearSaleItem {
+  sale_date: string;
+  buyer_name: string;
+  quantity: number;
+  unit: string;
+  net_paise: number;
+}
+
+export interface OrchardYearDetailBlock {
+  categories: OrchardYearCategoryBreakdown[];
+  sales: OrchardYearSaleItem[];
+}
+
+export interface OrchardPdfReport {
+  farm: {
+    name: string;
+    village: string;
+    district: string;
+    orchard_year_start_month: number;
+  } | null;
+  cycle: {
+    id: string;
+    crop_name: string;
+    crop_local_name: string;
+    variety: string;
+    plot_name: string;
+    planting_date: string | null;
+    status: string;
+    mode: 'batch' | 'orchard';
+    area: number;
+  };
+  summary: OrchardSummaryMetrics;
+  year_details: Record<number, OrchardYearDetailBlock>;
+}
+
+async function buildOrchardPdfReportForCycle(
+  farmMatch: Record<string, unknown>,
+  cycleDoc: {
+    _id: mongoose.Types.ObjectId;
+    farm_id: mongoose.Types.ObjectId;
+    crop_name: string;
+    variety?: string;
+    planting_date?: Date | null;
+    status: string;
+    mode: 'batch' | 'orchard';
+    area?: number;
+    plot_name?: string;
+    crop_local_name?: string;
+  },
+  farmInfo: OrchardPdfReport['farm']
+): Promise<OrchardPdfReport> {
+  const cycleId = cycleDoc._id.toString();
+  const startMonth = farmInfo?.orchard_year_start_month ?? 4;
+
+  const [years, expenseCats, rawSales] = await Promise.all([
+    getCycleYearsByScope(farmMatch, cycleId),
+    Expense.aggregate<{
+      _id: { crop_year: number; category_id: mongoose.Types.ObjectId };
+      category_name: string;
+      local_name: string;
+      is_establishment: boolean;
+      total_paise: number;
+      count: number;
+    }>([
+      {
+        $match: {
+          ...farmMatch,
+          cycle_id: cycleDoc._id,
+          status: { $ne: 'void' }
+        }
+      },
+      {
+        $lookup: {
+          from: 'expense_categories',
+          localField: 'category_id',
+          foreignField: '_id',
+          as: '_cat'
+        }
+      },
+      {
+        $addFields: {
+          _cy: {
+            $ifNull: [
+              '$crop_year',
+              {
+                $cond: [
+                  { $gte: [{ $month: { date: '$expense_date', timezone: 'UTC' } }, startMonth] },
+                  { $year: { date: '$expense_date', timezone: 'UTC' } },
+                  { $subtract: [{ $year: { date: '$expense_date', timezone: 'UTC' } }, 1] }
+                ]
+              }
+            ]
+          }
+        }
+      },
+      {
+        $group: {
+          _id: { crop_year: '$_cy', category_id: '$category_id' },
+          category_name: { $first: { $ifNull: [{ $arrayElemAt: ['$_cat.name', 0] }, 'Other'] } },
+          local_name: { $first: { $ifNull: [{ $arrayElemAt: ['$_cat.local_name', 0] }, ''] } },
+          is_establishment: {
+            $first: { $ifNull: [{ $arrayElemAt: ['$_cat.is_establishment', 0] }, false] }
+          },
+          total_paise: { $sum: '$amount_paise' },
+          count: { $sum: 1 }
+        }
+      },
+      { $sort: { total_paise: -1 } }
+    ]),
+    Sale.find({
+      ...farmMatch,
+      cycle_id: cycleDoc._id,
+      status: { $ne: 'void' }
+    })
+      .select('sale_date crop_year buyer_name quantity unit net_paise')
+      .sort({ sale_date: 1 })
+      .lean()
+  ]);
+
+  const yearDetails: Record<number, OrchardYearDetailBlock> = {};
+  for (const yr of years) {
+    yearDetails[yr.crop_year] = { categories: [], sales: [] };
+  }
+
+  for (const row of expenseCats) {
+    const cy = row._id.crop_year;
+    if (!yearDetails[cy]) yearDetails[cy] = { categories: [], sales: [] };
+    yearDetails[cy].categories.push({
+      category_name: row.category_name,
+      local_name: row.local_name,
+      is_establishment: row.is_establishment,
+      total_paise: row.total_paise,
+      count: row.count
+    });
+  }
+
+  for (const sale of rawSales) {
+    const cy = sale.crop_year ?? resolveCropYear(sale.sale_date, startMonth);
+    if (!yearDetails[cy]) yearDetails[cy] = { categories: [], sales: [] };
+    yearDetails[cy].sales.push({
+      sale_date: sale.sale_date.toISOString().slice(0, 10),
+      buyer_name: sale.buyer_name || '-',
+      quantity: sale.quantity,
+      unit: sale.unit || 'kg',
+      net_paise: sale.net_paise
+    });
+  }
+
+  return {
+    farm: farmInfo,
+    cycle: {
+      id: cycleId,
+      crop_name: cycleDoc.crop_name,
+      crop_local_name: cycleDoc.crop_local_name ?? '',
+      variety: cycleDoc.variety ?? '',
+      plot_name: cycleDoc.plot_name ?? '',
+      planting_date: cycleDoc.planting_date
+        ? cycleDoc.planting_date.toISOString().slice(0, 10)
+        : null,
+      status: cycleDoc.status,
+      mode: cycleDoc.mode,
+      area: cycleDoc.area ?? 0
+    },
+    summary: buildOrchardSummaryMetrics(years),
+    year_details: yearDetails
+  };
+}
+
+export async function orchardReport(req: Request, cycleId: string): Promise<OrchardPdfReport> {
+  if (!mongoose.Types.ObjectId.isValid(cycleId)) {
+    throw new AppError(404, 'NOT_FOUND', 'Crop cycle not found');
+  }
+  assertPartnerCycleAccess(req, cycleId);
+  const scope = getScope(req);
+  const farmMatch = getAggregateFarmMatch(req);
+
+  const [cycleDoc] = await CropCycle.aggregate<{
+    _id: mongoose.Types.ObjectId;
+    farm_id: mongoose.Types.ObjectId;
+    crop_name: string;
+    variety?: string;
+    planting_date?: Date | null;
+    status: string;
+    mode: 'batch' | 'orchard';
+    area?: number;
+    plot_name?: string;
+    crop_local_name?: string;
+  }>([
+    { $match: { ...farmMatch, _id: new mongoose.Types.ObjectId(cycleId) } },
+    { $lookup: { from: 'plots', localField: 'plot_id', foreignField: '_id', as: '_plot' } },
+    { $lookup: { from: 'crops', localField: 'crop_id', foreignField: '_id', as: '_crop' } },
+    {
+      $project: {
+        farm_id: 1,
+        crop_name: 1,
+        variety: 1,
+        planting_date: 1,
+        status: 1,
+        mode: 1,
+        area: 1,
+        plot_name: { $ifNull: [{ $arrayElemAt: ['$_plot.name', 0] }, ''] },
+        crop_local_name: { $ifNull: [{ $arrayElemAt: ['$_crop.local_name', 0] }, ''] }
+      }
+    }
+  ]);
+
+  if (!cycleDoc) {
+    throw new AppError(404, 'NOT_FOUND', 'Crop cycle not found');
+  }
+
+  const farmDoc = scope.farmId
+    ? await Farm.findById(scope.farmId)
+        .select('name village district settings.orchard_year_start_month')
+        .lean()
+    : null;
+  const farmInfo = farmDoc
+    ? {
+        name: farmDoc.name,
+        village: farmDoc.village ?? '',
+        district: farmDoc.district ?? '',
+        orchard_year_start_month: farmDoc.settings?.orchard_year_start_month ?? 4
+      }
+    : null;
+
+  return buildOrchardPdfReportForCycle(farmMatch, cycleDoc, farmInfo);
+}
+
+export async function allOrchardsReport(req: Request): Promise<{
+  farm: OrchardPdfReport['farm'];
+  orchards: OrchardPdfReport[];
+}> {
+  const scope = getScope(req);
+  const farmMatch = getAggregateFarmMatch(req);
+
+  const cycleFilter: Record<string, unknown> = {
+    ...farmMatch,
+    mode: 'orchard'
+  };
+  if (scope.role === 'partner') {
+    cycleFilter._id = {
+      $in: scope.cycleIds.map((cid) => new mongoose.Types.ObjectId(cid))
+    };
+  }
+
+  const [farmDoc, cycleDocs] = await Promise.all([
+    scope.farmId
+      ? Farm.findById(scope.farmId)
+          .select('name village district settings.orchard_year_start_month')
+          .lean()
+      : null,
+    CropCycle.aggregate<{
+      _id: mongoose.Types.ObjectId;
+      farm_id: mongoose.Types.ObjectId;
+      crop_name: string;
+      variety?: string;
+      planting_date?: Date | null;
+      status: string;
+      mode: 'batch' | 'orchard';
+      area?: number;
+      plot_name?: string;
+      crop_local_name?: string;
+    }>([
+      { $match: cycleFilter },
+      { $lookup: { from: 'plots', localField: 'plot_id', foreignField: '_id', as: '_plot' } },
+      { $lookup: { from: 'crops', localField: 'crop_id', foreignField: '_id', as: '_crop' } },
+      {
+        $project: {
+          farm_id: 1,
+          crop_name: 1,
+          variety: 1,
+          planting_date: 1,
+          status: 1,
+          mode: 1,
+          area: 1,
+          plot_name: { $ifNull: [{ $arrayElemAt: ['$_plot.name', 0] }, ''] },
+          crop_local_name: { $ifNull: [{ $arrayElemAt: ['$_crop.local_name', 0] }, ''] }
+        }
+      },
+      { $sort: { planting_date: 1, crop_name: 1 } }
+    ])
+  ]);
+
+  const farmInfo = farmDoc
+    ? {
+        name: farmDoc.name,
+        village: farmDoc.village ?? '',
+        district: farmDoc.district ?? '',
+        orchard_year_start_month: farmDoc.settings?.orchard_year_start_month ?? 4
+      }
+    : null;
+
+  const orchards = await Promise.all(
+    cycleDocs.map((doc) => buildOrchardPdfReportForCycle(farmMatch, doc, farmInfo))
+  );
+
+  return { farm: farmInfo, orchards };
 }

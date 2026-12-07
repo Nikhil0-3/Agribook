@@ -110,6 +110,7 @@ export interface CreateSalePayload {
 
 export function useSales(filters: {
   cycle_id?: string;
+  crop_year?: number;
   buyer_name?: string;
   payment_status?: string;
   status?: string;
@@ -121,6 +122,7 @@ export function useSales(filters: {
         params: {
           limit: 200,
           ...(filters.cycle_id ? { cycle_id: filters.cycle_id } : {}),
+          ...(typeof filters.crop_year === 'number' ? { crop_year: filters.crop_year } : {}),
           ...(filters.buyer_name ? { buyer_name: filters.buyer_name } : {}),
           ...(filters.payment_status ? { payment_status: filters.payment_status } : {}),
           ...(filters.status ? { status: filters.status } : {})
@@ -143,6 +145,8 @@ export function useCreateSale() {
       void queryClient.invalidateQueries({ queryKey: ['receivables'] });
       void queryClient.invalidateQueries({ queryKey: ['price-compare', vars.cycle_id] });
       void queryClient.invalidateQueries({ queryKey: ['cycle', vars.cycle_id] });
+      void queryClient.invalidateQueries({ queryKey: ['cycle-years', vars.cycle_id] });
+      void queryClient.invalidateQueries({ queryKey: ['orchard-summary', vars.cycle_id] });
       void queryClient.invalidateQueries({ queryKey: ['cycle-ledger', vars.cycle_id] });
       void queryClient.invalidateQueries({ queryKey: ['partnership-ledger'] });
       void queryClient.invalidateQueries({ queryKey: ['partnership-fairness'] });
@@ -165,6 +169,8 @@ export function useVoidSale() {
       void queryClient.invalidateQueries({ queryKey: ['receivables'] });
       void queryClient.invalidateQueries({ queryKey: ['price-compare'] });
       void queryClient.invalidateQueries({ queryKey: ['cycle'] });
+      void queryClient.invalidateQueries({ queryKey: ['cycle-years'] });
+      void queryClient.invalidateQueries({ queryKey: ['orchard-summary'] });
       void queryClient.invalidateQueries({ queryKey: ['cycle-ledger'] });
       void queryClient.invalidateQueries({ queryKey: ['partnership-ledger'] });
       void queryClient.invalidateQueries({ queryKey: ['partnership-fairness'] });

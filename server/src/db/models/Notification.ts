@@ -8,7 +8,17 @@ const notificationSchema = new Schema(
     title: { type: String, required: true, trim: true },
     body: { type: String, default: '' },
     link: { type: String, default: '' },
-    read_at: { type: Date, default: null }
+    read_at: { type: Date, default: null },
+    whatsapp_provider: { type: String, default: '' },
+    whatsapp_template: { type: String, default: '' },
+    whatsapp_status: {
+      type: String,
+      enum: ['', 'pending', 'sent', 'skipped', 'failed'],
+      default: ''
+    },
+    whatsapp_message_id: { type: String, default: '' },
+    whatsapp_attempts: { type: Number, default: 0, min: 0 },
+    whatsapp_error: { type: String, default: '' }
   },
   {
     collection: 'notifications',

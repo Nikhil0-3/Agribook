@@ -1,9 +1,10 @@
 services:
   - type: web
     name: krishios-api
-    runtime: docker
+    runtime: node
     rootDir: server
-    dockerfilePath: ./Dockerfile
+    buildCommand: npm ci && npm run build
+    startCommand: node dist/index.js
     plan: starter
     healthCheckPath: /api/v1/health/ready
     envVars:
@@ -50,12 +51,12 @@ services:
 
   - type: cron
     name: krishios-mandi-sync
-    runtime: docker
+    runtime: node
     rootDir: server
-    dockerfilePath: ./Dockerfile
+    buildCommand: npm ci && npm run build
+    startCommand: node -e "import('mongoose').then(async ({default: m}) => { const { env } = await import('./dist/config/env.js'); const { runMandiSyncAllFarms } = await import('./dist/jobs/syncMandi.job.js'); await m.connect(env.MONGODB_URI); const res = await runMandiSyncAllFarms(); console.log(JSON.stringify(res)); await m.disconnect(); })"
     plan: starter
     schedule: "0 3 * * *" # 08:30 IST daily (03:00 UTC)
-    dockerCommand: node -e "import('mongoose').then(async ({default: m}) => { const { env } = await import('./dist/config/env.js'); const { runMandiSyncAllFarms } = await import('./dist/jobs/syncMandi.job.js'); await m.connect(env.MONGODB_URI); const res = await runMandiSyncAllFarms(); console.log(JSON.stringify(res)); await m.disconnect(); })"
     envVars:
       - key: NODE_ENV
         value: production

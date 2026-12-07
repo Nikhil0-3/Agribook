@@ -112,6 +112,13 @@ router.get(
     }
     if (req.query.plot_id) extra.plot_id = String(req.query.plot_id);
     if (req.query.category_id) extra.category_id = String(req.query.category_id);
+    if (req.query.crop_year !== undefined && req.query.crop_year !== '') {
+      const cy = Number(req.query.crop_year);
+      if (!Number.isInteger(cy)) {
+        throw new AppError(400, 'VALIDATION_FAILED', 'Invalid crop_year');
+      }
+      extra.crop_year = cy;
+    }
 
     const payerId = req.query.paid_by_user_id || req.query.payer_id;
     if (payerId) extra.paid_by_user_id = String(payerId);
@@ -136,7 +143,7 @@ router.get(
         .clone()
         .populate('plot_id', 'name')
         .populate('cycle_id', 'crop_name')
-        .populate('category_id', 'name local_name group')
+        .populate('category_id', 'name local_name group is_establishment')
         .populate('paid_by_user_id', 'name phone')
         .sort({ expense_date: -1, created_at: -1 })
         .skip(skip)

@@ -19,18 +19,26 @@ import { CycleSalesSection } from './CycleSalesSection';
 
 export interface CycleSalesTabProps {
   cycleId: string;
+  cropYear?: number | null;
   hasPartnership: boolean;
   isSettled: boolean;
 }
 
 export function CycleSalesTab({
   cycleId,
+  cropYear = null,
   hasPartnership,
   isSettled
 }: CycleSalesTabProps) {
   const { t } = useTranslation();
-  const { data: sales } = useSales({ cycle_id: cycleId });
-  const { data: expenses } = useExpenses({ cycle_id: cycleId });
+  const { data: sales } = useSales({
+    cycle_id: cycleId,
+    ...(cropYear !== null ? { crop_year: cropYear } : {})
+  });
+  const { data: expenses } = useExpenses({
+    cycle_id: cycleId,
+    ...(cropYear !== null ? { crop_year: cropYear } : {})
+  });
   const { data: priceCompare } = usePriceCompare(cycleId);
 
   const gradeStats = useMemo(() => {
@@ -156,6 +164,7 @@ export function CycleSalesTab({
 
       <CycleSalesSection
         cycleId={cycleId}
+        cropYear={cropYear}
         hasPartnership={hasPartnership}
         isSettled={isSettled}
       />

@@ -17,8 +17,14 @@ import {
   scoped,
   scopedOne
 } from '../db/scope.js';
+import {
+  buildOrchardSummaryMetrics,
+  type OrchardSummaryMetrics,
+  type OrchardYearMetrics
+} from '../utils/cropYear.js';
 import { AppError } from '../utils/errors.js';
 import { buildMeta, parseDateInput, parsePagination } from '../utils/pagination.js';
+import { assertNoActivePhiWindow } from './spray.service.js';
 
 export interface CycleCreateInput {
   plot_id: string;
@@ -775,13 +781,42 @@ export async function updateCycle(req: Request, cycleId: string, input: CycleUpd
     cycle.end_date = input.end_date ? parseDateInput(input.end_date) : null;
   }
   if (input.area !== undefined) cycle.area = input.area;
-  if (input.status !== undefined) cycle.status = input.status;
+  if (input.status !== undefined) {
+    if (input.status === 'harvested' && cycle.status !== 'harvested') {
+      await assertNoActivePhiWindow(cycle.farm_id.toString(), cycleId);
+    }
+    cycle.status = input.status;
+  }
   if (input.has_partnership !== undefined) cycle.has_partnership = input.has_partnership;
   if (input.notes !== undefined) cycle.notes = input.notes;
 
   assertBatchHarvestDate(cycle.mode, cycle.expected_harvest_date ?? null);
 
   await cycle.save();
+  return serializeCycleBase(cycle.toObject() as unknown as Record<string, unknown>);
+}
+
+export async function harvestCycle(req: Request, cycleId: string) {
+  if (!mongoose.Types.ObjectId.isValid(cycleId)) {
+    throw new AppError(404, 'NOT_FOUND', 'Cycle not found');
+  }
+  assertPartnerCycleAccess(req, cycleId);
+
+  const cycle = await scopedOne(CropCycle, req, { _id: cycleId });
+  if (!cycle) {
+    throw new AppError(404, 'NOT_FOUND', 'Cycle not found');
+  }
+  if (cycle.status === 'settled') {
+    throw new AppError(409, 'CYCLE_SETTLED', 'A settled cycle is read-only');
+  }
+
+  await assertNoActivePhiWindow(cycle.farm_id.toString(), cycleId);
+
+  if (cycle.status !== 'harvested') {
+    cycle.status = 'harvested';
+    await cycle.save();
+  }
+
   return serializeCycleBase(cycle.toObject() as unknown as Record<string, unknown>);
 }
 
@@ -863,4 +898,273 @@ export async function closeCycle(req: Request, cycleId: string) {
     ...serializeCycleBase(cycle.toObject() as unknown as Record<string, unknown>),
     closed_by: scope.userId
   };
+}
+
+interface RawYearAggRow {
+  _id: number | null;
+  expense_count: number;
+  total_expenses_paise: number;
+  establishment_paise: number;
+  maintenance_paise: number;
+  revenue_count: number;
+  total_revenue_paise: number;
+  harvest_kg: number;
+  first_activity: Date | null;
+  last_activity: Date | null;
+}
+
+export async function getCycleYearsByScope(
+  farmMatch: Record<string, unknown>,
+  cycleId: string
+): Promise<OrchardYearMetrics[]> {
+  if (!mongoose.Types.ObjectId.isValid(cycleId)) {
+    throw new AppError(404, 'NOT_FOUND', 'Cycle not found');
+  }
+
+  const rows = await CropCycle.aggregate<RawYearAggRow>([
+    {
+      $match: {
+        ...farmMatch,
+        _id: new mongoose.Types.ObjectId(cycleId)
+      }
+    },
+    {
+      $lookup: {
+        from: 'farms',
+        localField: 'farm_id',
+        foreignField: '_id',
+        as: '_farm'
+      }
+    },
+    {
+      $addFields: {
+        _startMonth: {
+          $ifNull: [{ $arrayElemAt: ['$_farm.settings.orchard_year_start_month', 0] }, 4]
+        }
+      }
+    },
+    {
+      $lookup: {
+        from: 'expenses',
+        let: { cid: '$_id', fid: '$farm_id', startMonth: '$_startMonth' },
+        pipeline: [
+          {
+            $match: {
+              $expr: {
+                $and: [
+                  { $eq: ['$farm_id', '$$fid'] },
+                  { $eq: ['$cycle_id', '$$cid'] },
+                  { $ne: ['$status', 'void'] }
+                ]
+              }
+            }
+          },
+          {
+            $lookup: {
+              from: 'expense_categories',
+              localField: 'category_id',
+              foreignField: '_id',
+              as: '_cat'
+            }
+          },
+          {
+            $addFields: {
+              _cy: {
+                $ifNull: [
+                  '$crop_year',
+                  {
+                    $cond: [
+                      {
+                        $gte: [
+                          { $month: { date: '$expense_date', timezone: 'UTC' } },
+                          '$$startMonth'
+                        ]
+                      },
+                      { $year: { date: '$expense_date', timezone: 'UTC' } },
+                      { $subtract: [{ $year: { date: '$expense_date', timezone: 'UTC' } }, 1] }
+                    ]
+                  }
+                ]
+              },
+              _isEst: { $ifNull: [{ $arrayElemAt: ['$_cat.is_establishment', 0] }, false] }
+            }
+          },
+          {
+            $group: {
+              _id: '$_cy',
+              expense_count: { $sum: 1 },
+              total_expenses_paise: { $sum: '$amount_paise' },
+              establishment_paise: {
+                $sum: { $cond: ['$_isEst', '$amount_paise', 0] }
+              },
+              maintenance_paise: {
+                $sum: { $cond: ['$_isEst', 0, '$amount_paise'] }
+              },
+              first_activity: { $min: '$expense_date' },
+              last_activity: { $max: '$expense_date' }
+            }
+          },
+          {
+            $project: {
+              _id: 0,
+              crop_year: '$_id',
+              expense_count: 1,
+              total_expenses_paise: 1,
+              establishment_paise: 1,
+              maintenance_paise: 1,
+              revenue_count: { $literal: 0 },
+              total_revenue_paise: { $literal: 0 },
+              harvest_kg: { $literal: 0 },
+              first_activity: 1,
+              last_activity: 1
+            }
+          }
+        ],
+        as: '_expByYear'
+      }
+    },
+    {
+      $lookup: {
+        from: 'sales',
+        let: { cid: '$_id', fid: '$farm_id', startMonth: '$_startMonth' },
+        pipeline: [
+          {
+            $match: {
+              $expr: {
+                $and: [
+                  { $eq: ['$farm_id', '$$fid'] },
+                  { $eq: ['$cycle_id', '$$cid'] },
+                  { $ne: ['$status', 'void'] }
+                ]
+              }
+            }
+          },
+          {
+            $addFields: {
+              _cy: {
+                $ifNull: [
+                  '$crop_year',
+                  {
+                    $cond: [
+                      {
+                        $gte: [
+                          { $month: { date: '$sale_date', timezone: 'UTC' } },
+                          '$$startMonth'
+                        ]
+                      },
+                      { $year: { date: '$sale_date', timezone: 'UTC' } },
+                      { $subtract: [{ $year: { date: '$sale_date', timezone: 'UTC' } }, 1] }
+                    ]
+                  }
+                ]
+              },
+              _qtyKg: {
+                $switch: {
+                  branches: [
+                    { case: { $eq: ['$unit', 'quintal'] }, then: { $multiply: ['$quantity', 100] } },
+                    { case: { $eq: ['$unit', 'tonne'] }, then: { $multiply: ['$quantity', 1000] } }
+                  ],
+                  default: '$quantity'
+                }
+              }
+            }
+          },
+          {
+            $group: {
+              _id: '$_cy',
+              revenue_count: { $sum: 1 },
+              total_revenue_paise: { $sum: '$net_paise' },
+              harvest_kg: { $sum: '$_qtyKg' },
+              first_activity: { $min: '$sale_date' },
+              last_activity: { $max: '$sale_date' }
+            }
+          },
+          {
+            $project: {
+              _id: 0,
+              crop_year: '$_id',
+              expense_count: { $literal: 0 },
+              total_expenses_paise: { $literal: 0 },
+              establishment_paise: { $literal: 0 },
+              maintenance_paise: { $literal: 0 },
+              revenue_count: 1,
+              total_revenue_paise: 1,
+              harvest_kg: 1,
+              first_activity: 1,
+              last_activity: 1
+            }
+          }
+        ],
+        as: '_saleByYear'
+      }
+    },
+    {
+      $project: {
+        _id: 1,
+        items: { $concatArrays: ['$_expByYear', '$_saleByYear'] }
+      }
+    },
+    {
+      $unwind: {
+        path: '$items',
+        preserveNullAndEmptyArrays: true
+      }
+    },
+    {
+      $group: {
+        _id: '$items.crop_year',
+        expense_count: { $sum: { $ifNull: ['$items.expense_count', 0] } },
+        total_expenses_paise: { $sum: { $ifNull: ['$items.total_expenses_paise', 0] } },
+        establishment_paise: { $sum: { $ifNull: ['$items.establishment_paise', 0] } },
+        maintenance_paise: { $sum: { $ifNull: ['$items.maintenance_paise', 0] } },
+        revenue_count: { $sum: { $ifNull: ['$items.revenue_count', 0] } },
+        total_revenue_paise: { $sum: { $ifNull: ['$items.total_revenue_paise', 0] } },
+        harvest_kg: { $sum: { $ifNull: ['$items.harvest_kg', 0] } },
+        first_activity: { $min: '$items.first_activity' },
+        last_activity: { $max: '$items.last_activity' }
+      }
+    },
+    { $sort: { _id: 1 } }
+  ]);
+
+  if (rows.length === 0) {
+    throw new AppError(404, 'NOT_FOUND', 'Cycle not found');
+  }
+
+  return rows
+    .filter((row): row is RawYearAggRow & { _id: number } => typeof row._id === 'number')
+    .map((row) => {
+      const harvestKg = Math.round(row.harvest_kg * 1000) / 1000;
+      const totalExp = row.total_expenses_paise;
+      const totalRev = row.total_revenue_paise;
+      return {
+        crop_year: row._id,
+        expense_count: row.expense_count,
+        total_expenses_paise: totalExp,
+        establishment_paise: row.establishment_paise,
+        maintenance_paise: row.maintenance_paise,
+        revenue_count: row.revenue_count,
+        total_revenue_paise: totalRev,
+        net_paise: totalRev - totalExp,
+        harvest_kg: harvestKg,
+        cost_per_kg_paise: harvestKg > 0 ? Math.round(totalExp / harvestKg) : null,
+        has_harvest: harvestKg > 0,
+        first_activity: row.first_activity ? row.first_activity.toISOString().slice(0, 10) : null,
+        last_activity: row.last_activity ? row.last_activity.toISOString().slice(0, 10) : null
+      };
+    });
+}
+
+export async function getCycleYears(req: Request, cycleId: string): Promise<OrchardYearMetrics[]> {
+  assertPartnerCycleAccess(req, cycleId);
+  const farmMatch = getAggregateFarmMatch(req);
+  return getCycleYearsByScope(farmMatch, cycleId);
+}
+
+export async function getOrchardSummary(
+  req: Request,
+  cycleId: string
+): Promise<OrchardSummaryMetrics> {
+  const years = await getCycleYears(req, cycleId);
+  return buildOrchardSummaryMetrics(years);
 }

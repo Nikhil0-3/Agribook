@@ -202,6 +202,7 @@ export function useArchiveWorker(workerId: string) {
 
 export function useAttendanceList(params: {
   cycle_id?: string;
+  crop_year?: number;
   worker_id?: string;
   from?: string;
   to?: string;
@@ -214,6 +215,7 @@ export function useAttendanceList(params: {
         params: {
           limit: 200,
           ...(params.cycle_id ? { cycle_id: params.cycle_id } : {}),
+          ...(typeof params.crop_year === 'number' ? { crop_year: params.crop_year } : {}),
           ...(params.worker_id ? { worker_id: params.worker_id } : {}),
           ...(params.from ? { from: params.from } : {}),
           ...(params.to ? { to: params.to } : {}),

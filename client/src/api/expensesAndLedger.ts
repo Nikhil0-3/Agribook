@@ -61,6 +61,7 @@ export interface ExpenseFilterParams {
   cycle_id?: string;
   category_id?: string;
   paid_by_user_id?: string;
+  crop_year?: number;
   date_from?: string;
   date_to?: string;
   status?: string;
@@ -142,6 +143,7 @@ export function useExpenses(filters: ExpenseFilterParams) {
           ...(filters.cycle_id ? { cycle_id: filters.cycle_id } : {}),
           ...(filters.category_id ? { category_id: filters.category_id } : {}),
           ...(filters.paid_by_user_id ? { paid_by_user_id: filters.paid_by_user_id } : {}),
+          ...(typeof filters.crop_year === 'number' ? { crop_year: filters.crop_year } : {}),
           ...(filters.date_from ? { date_from: filters.date_from } : {}),
           ...(filters.date_to ? { date_to: filters.date_to } : {}),
           ...(filters.status ? { status: filters.status } : {})
@@ -166,6 +168,8 @@ export function useCreateExpense() {
     onSuccess: (_data, variables) => {
       void queryClient.invalidateQueries({ queryKey: ['expenses'] });
       void queryClient.invalidateQueries({ queryKey: ['cycle', variables.cycle_id] });
+      void queryClient.invalidateQueries({ queryKey: ['cycle-years', variables.cycle_id] });
+      void queryClient.invalidateQueries({ queryKey: ['orchard-summary', variables.cycle_id] });
       void queryClient.invalidateQueries({ queryKey: ['cycle-ledger', variables.cycle_id] });
       void queryClient.invalidateQueries({ queryKey: ['partnership-ledger'] });
       void queryClient.invalidateQueries({ queryKey: ['partnership-fairness'] });
@@ -191,6 +195,8 @@ export function useUpdateExpense() {
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['expenses'] });
       void queryClient.invalidateQueries({ queryKey: ['cycle'] });
+      void queryClient.invalidateQueries({ queryKey: ['cycle-years'] });
+      void queryClient.invalidateQueries({ queryKey: ['orchard-summary'] });
       void queryClient.invalidateQueries({ queryKey: ['cycle-ledger'] });
       void queryClient.invalidateQueries({ queryKey: ['partnership-ledger'] });
       void queryClient.invalidateQueries({ queryKey: ['partnership-fairness'] });
@@ -216,6 +222,8 @@ export function useVoidExpense() {
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['expenses'] });
       void queryClient.invalidateQueries({ queryKey: ['cycle'] });
+      void queryClient.invalidateQueries({ queryKey: ['cycle-years'] });
+      void queryClient.invalidateQueries({ queryKey: ['orchard-summary'] });
       void queryClient.invalidateQueries({ queryKey: ['cycle-ledger'] });
       void queryClient.invalidateQueries({ queryKey: ['partnership-ledger'] });
       void queryClient.invalidateQueries({ queryKey: ['partnership-fairness'] });

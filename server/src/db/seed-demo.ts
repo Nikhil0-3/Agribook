@@ -5,6 +5,7 @@ import { logger } from '../config/logger.js';
 import { createExpense } from '../services/expense.service.js';
 import { getLedger, recordManualLedgerTransaction } from '../services/ledger.service.js';
 import { createSaleWithLedger } from '../services/sale.service.js';
+import { createSprayLog } from '../services/spray.service.js';
 import { resolveMaharashtraCoords } from './maharashtraPlaces.js';
 import { searchLocalVillages } from './villageGazetteer.js';
 import Attendance from './models/Attendance.js';
@@ -23,6 +24,7 @@ import Plot from './models/Plot.js';
 import Receipt from './models/Receipt.js';
 import Sale from './models/Sale.js';
 import SplitRule from './models/SplitRule.js';
+import SprayLog from './models/SprayLog.js';
 import User from './models/User.js';
 import UserPlace from './models/UserPlace.js';
 import WorkerPayment from './models/WorkerPayment.js';
@@ -58,6 +60,7 @@ async function deleteExistingDemoFarm(): Promise<void> {
     PartnerLedger.deleteMany({ farm_id: { $in: farmIds } }),
     ExpenseAllocation.deleteMany({ farm_id: { $in: farmIds } }),
     Expense.deleteMany({ farm_id: { $in: farmIds } }),
+    SprayLog.deleteMany({ farm_id: { $in: farmIds } }),
     Receipt.deleteMany({ farm_id: { $in: farmIds } }),
     Sale.deleteMany({ farm_id: { $in: farmIds } }),
     Attendance.deleteMany({ farm_id: { $in: farmIds } }),
@@ -85,9 +88,13 @@ async function seedDemo(): Promise<void> {
   logger.info('Connected to MongoDB for demo seeding (Shivneri Farms)');
 
   for (const cat of GLOBAL_EXPENSE_CATEGORIES) {
+    const { is_establishment, ...rest } = cat;
     await ExpenseCategory.updateOne(
       { farm_id: null, name: cat.name },
-      { $setOnInsert: { farm_id: null, ...cat, is_active: true } },
+      {
+        $set: { is_establishment: Boolean(is_establishment) },
+        $setOnInsert: { farm_id: null, ...rest, is_active: true }
+      },
       { upsert: true }
     );
   }
@@ -598,6 +605,42 @@ async function seedDemo(): Promise<void> {
     notes: 'Demo advance',
     status: 'posted'
   });
+
+  // Two spray logs on Tomato cycle: one historical outside PHI, one inside active PHI window
+  const pastSprayYmd = new Date(Date.now() - 25 * 86_400_000).toISOString().slice(0, 10);
+  const recentSprayYmd = new Date(Date.now() - 1 * 86_400_000).toISOString().slice(0, 10);
+  await createSprayLog(
+    {
+      client_uuid: `${DEMO_SLUG}-spray-1`,
+      cycle_id: tomatoCycle._id.toString(),
+      plot_id: plot1._id.toString(),
+      applied_on: pastSprayYmd,
+      chemical_name: 'Mancozeb 75WP',
+      dose: 2.5,
+      dose_unit: 'g/L',
+      water_litres: 200,
+      phi_days: 7,
+      applied_by: 'Ramesh',
+      notes: 'Early blight preventive spray (PHI completed)'
+    },
+    actor
+  );
+  await createSprayLog(
+    {
+      client_uuid: `${DEMO_SLUG}-spray-2`,
+      cycle_id: tomatoCycle._id.toString(),
+      plot_id: plot1._id.toString(),
+      applied_on: recentSprayYmd,
+      chemical_name: 'Imidacloprid 17.8SL',
+      dose: 0.5,
+      dose_unit: 'ml/L',
+      water_litres: 200,
+      phi_days: 7,
+      applied_by: 'Ganesh Shinde',
+      notes: 'Whitefly spray — active PHI window'
+    },
+    actor
+  );
 
   const ledgerCheck = await getLedger(pid, { farmId: farm._id.toString() });
   console.log('DEMO SEED RESULT:', {

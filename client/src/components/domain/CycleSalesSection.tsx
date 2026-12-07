@@ -26,6 +26,7 @@ import { SaleEntrySheet } from './SaleEntrySheet';
 
 export interface CycleSalesSectionProps {
   cycleId?: string;
+  cropYear?: number | null;
   hasPartnership?: boolean;
   isSettled?: boolean;
 }
@@ -36,6 +37,7 @@ function todayYmd(): string {
 
 export function CycleSalesSection({
   cycleId,
+  cropYear = null,
   hasPartnership = false,
   isSettled = false
 }: CycleSalesSectionProps) {
@@ -57,6 +59,7 @@ export function CycleSalesSection({
 
   const { data: sales, isLoading } = useSales({
     ...(cycleId ? { cycle_id: cycleId } : {}),
+    ...(cropYear !== null ? { crop_year: cropYear } : {}),
     ...(buyerFilter.trim() ? { buyer_name: buyerFilter.trim() } : {}),
     ...(statusFilter ? { payment_status: statusFilter } : {})
   });

@@ -1,8 +1,6 @@
 import crypto from 'crypto';
 import { Router, type NextFunction, type Request, type Response } from 'express';
-import { notifyOverdueReceivables } from '../jobs/overdueReceivables.job.js';
-import { runMandiSyncAllFarms } from '../jobs/syncMandi.job.js';
-import { expireStaleRequests } from '../services/request.service.js';
+import { enqueueJobRun, getJobRunById, listJobRuns } from '../services/jobRun.service.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { AppError } from '../utils/errors.js';
 import { ok } from '../utils/respond.js';
@@ -46,32 +44,27 @@ router.post(
   asyncHandler(async (req, res) => {
     const job = String(req.params.job ?? '').trim().toLowerCase();
     const force = String(req.query.force ?? '').toLowerCase() === 'true';
-    const ranAt = new Date().toISOString();
+    const accepted = await enqueueJobRun(job, { force });
+    ok(res, accepted, undefined, 202);
+  })
+);
 
-    if (job === 'mandi-sync') {
-      const summary = await runMandiSyncAllFarms({ force });
-      ok(res, { job, ran_at: ranAt, summary });
-      return;
-    }
+router.get(
+  '/runs',
+  requireJobSecret,
+  asyncHandler(async (req, res) => {
+    const rawLimit = req.query.limit ? Number(req.query.limit) : 20;
+    const runs = await listJobRuns(Number.isFinite(rawLimit) ? rawLimit : 20);
+    ok(res, runs);
+  })
+);
 
-    if (job === 'expire-requests') {
-      const summary = await expireStaleRequests();
-      ok(res, { job, ran_at: ranAt, summary });
-      return;
-    }
-
-    if (job === 'overdue-receivables') {
-      const summary = await notifyOverdueReceivables();
-      ok(res, { job, ran_at: ranAt, summary });
-      return;
-    }
-
-    throw new AppError(
-      400,
-      'VALIDATION_FAILED',
-      'Unsupported job. Expected one of: mandi-sync, expire-requests, overdue-receivables',
-      { job: 'Must be mandi-sync, expire-requests, or overdue-receivables' }
-    );
+router.get(
+  '/runs/:id',
+  requireJobSecret,
+  asyncHandler(async (req, res) => {
+    const run = await getJobRunById(String(req.params.id ?? ''));
+    ok(res, run);
   })
 );
 

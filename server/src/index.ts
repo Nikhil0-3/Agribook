@@ -37,6 +37,7 @@ import notificationRoutes from './routes/notifications.js';
 import syncRoutes from './routes/sync.js';
 import uploadRoutes from './routes/uploads.js';
 import jobRoutes from './routes/jobs.js';
+import sprayRoutes from './routes/sprays.js';
 import { startExpireRequestsJob, stopExpireRequestsJob } from './jobs/expireRequests.job.js';
 import {
   startOverdueReceivablesJob,
@@ -102,6 +103,7 @@ export function createApp() {
   v1.use('/sync', syncRoutes);
   v1.use('/uploads', uploadRoutes);
   v1.use('/jobs', jobRoutes);
+  v1.use('/sprays', sprayRoutes);
 
   app.use('/api/v1', v1);
 

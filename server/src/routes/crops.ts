@@ -10,6 +10,7 @@ import {
   scopedOne
 } from '../db/scope.js';
 import { authenticate, requireCapability } from '../middleware/auth.js';
+import { assertNoActivePhiWindow } from '../services/spray.service.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { AppError } from '../utils/errors.js';
 import { buildMeta, parseDateInput, parsePagination } from '../utils/pagination.js';
@@ -185,7 +186,12 @@ router.put(
       cycle.end_date = body.end_date ? parseDateInput(body.end_date) : null;
     }
     if (body.area !== undefined) cycle.area = body.area;
-    if (body.status !== undefined) cycle.status = body.status;
+    if (body.status !== undefined) {
+      if (body.status === 'harvested' && cycle.status !== 'harvested') {
+        await assertNoActivePhiWindow(cycle.farm_id.toString(), cycle._id.toString());
+      }
+      cycle.status = body.status;
+    }
     if (body.has_partnership !== undefined) cycle.has_partnership = body.has_partnership;
     if (body.notes !== undefined) cycle.notes = body.notes;
 

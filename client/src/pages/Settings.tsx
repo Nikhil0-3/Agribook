@@ -21,6 +21,7 @@ import {
   Input,
   Modal,
   SectionCard,
+  Select,
   notify
 } from '../components/ui';
 import { useAuthStore } from '../stores/authStore';
@@ -45,6 +46,12 @@ export default function Settings() {
   const [roadDistanceFactor, setRoadDistanceFactor] = useState(
     String(
       (farm?.settings as { road_distance_factor?: number } | undefined)?.road_distance_factor ?? 1.3
+    )
+  );
+  const [orchardStartMonth, setOrchardStartMonth] = useState(
+    String(
+      (farm?.settings as { orchard_year_start_month?: number } | undefined)
+        ?.orchard_year_start_month ?? 4
     )
   );
   const [savingFarm, setSavingFarm] = useState(false);
@@ -83,6 +90,12 @@ export default function Settings() {
             1.3
         )
       );
+      setOrchardStartMonth(
+        String(
+          (farm.settings as { orchard_year_start_month?: number } | undefined)
+            ?.orchard_year_start_month ?? 4
+        )
+      );
     }
   }, [farm]);
 
@@ -103,7 +116,8 @@ export default function Settings() {
         settings: {
           worker_self_mark: workerSelfMark,
           mandi_transport_paise_per_qtl_km: ratePaise,
-          road_distance_factor: clampedFactor
+          road_distance_factor: clampedFactor,
+          orchard_year_start_month: Math.min(12, Math.max(1, Number(orchardStartMonth) || 4))
         }
       });
       await refreshAuthContext();
@@ -203,6 +217,17 @@ export default function Settings() {
               onChange={(e) => setRoadDistanceFactor(e.target.value)}
             />
           </div>
+
+          <Select
+            label={t('settingsPage.orchardStartMonthLabel')}
+            hint={t('settingsPage.orchardStartMonthHint')}
+            value={orchardStartMonth}
+            onChange={(e) => setOrchardStartMonth(e.target.value)}
+            options={[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map((m) => ({
+              value: String(m),
+              label: t(`settingsPage.months.${m}`)
+            }))}
+          />
 
           <Button
             type="submit"

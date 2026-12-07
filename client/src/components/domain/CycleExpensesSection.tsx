@@ -28,12 +28,14 @@ import { ExpenseEntrySheet } from './ExpenseEntrySheet';
 
 export interface CycleExpensesSectionProps {
   cycleId?: string;
+  cropYear?: number | null;
   hasPartnership?: boolean;
   isSettled?: boolean;
 }
 
 export function CycleExpensesSection({
   cycleId,
+  cropYear = null,
   hasPartnership = false,
   isSettled = false
 }: CycleExpensesSectionProps) {
@@ -58,9 +60,10 @@ export function CycleExpensesSection({
     () => ({
       ...appliedFilters,
       ...(cycleId ? { cycle_id: cycleId } : {}),
+      ...(cropYear !== null ? { crop_year: cropYear } : {}),
       status: showVoided ? 'all' : undefined
     }),
-    [appliedFilters, cycleId, showVoided]
+    [appliedFilters, cycleId, cropYear, showVoided]
   );
 
   const { data: expenses, isLoading, isError, refetch } = useExpenses(queryFilters);

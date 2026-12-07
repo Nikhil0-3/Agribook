@@ -18,7 +18,9 @@
     "seed:demo": "tsx src/db/seed-demo.ts",
     "seed:villages": "tsx src/db/seed-villages.ts",
     "migrate:money": "tsx src/db/migrate-money.ts",
-    "migrate:uploads": "tsx src/db/migrate-uploads.ts"
+    "migrate:uploads": "tsx src/db/migrate-uploads.ts",
+    "migrate:orchard": "tsx src/db/migrate-orchard-years.ts",
+    "storage:check": "tsx src/scripts/storageCheck.ts"
   },
   "dependencies": {
     "axios": "^1.19.0",

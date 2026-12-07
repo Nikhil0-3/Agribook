@@ -8,7 +8,8 @@ const farmSettingsSchema = new Schema(
     transport_as_deduction: { type: Boolean, default: true },
     worker_self_mark: { type: Boolean, default: false },
     mandi_transport_paise_per_qtl_km: { type: Number, default: 300, min: 0 },
-    road_distance_factor: { type: Number, default: 1.3, min: 1, max: 5 }
+    road_distance_factor: { type: Number, default: 1.3, min: 1, max: 5 },
+    orchard_year_start_month: { type: Number, default: 4, min: 1, max: 12 }
   },
   { _id: false }
 );

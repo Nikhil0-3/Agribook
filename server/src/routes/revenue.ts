@@ -87,6 +87,13 @@ router.get(
       extra.cycle_id = cycleId;
     }
     if (req.query.plot_id) extra.plot_id = String(req.query.plot_id);
+    if (req.query.crop_year !== undefined && req.query.crop_year !== '') {
+      const cy = Number(req.query.crop_year);
+      if (!Number.isInteger(cy)) {
+        throw new AppError(400, 'VALIDATION_FAILED', 'Invalid crop_year');
+      }
+      extra.crop_year = cy;
+    }
     if (req.query.grade) extra.grade = String(req.query.grade);
     if (req.query.payment_status) extra.payment_status = String(req.query.payment_status);
     if (typeof req.query.buyer_name === 'string' && req.query.buyer_name.trim()) {

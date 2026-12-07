@@ -95,6 +95,7 @@ export async function createFarm(
             default_farmer_pct: cat.default_farmer_pct,
             default_partner_pct: cat.default_partner_pct,
             is_labour: cat.is_labour,
+            is_establishment: Boolean(cat.is_establishment),
             sort_order: cat.sort_order
           }))
         : GLOBAL_EXPENSE_CATEGORIES;
@@ -108,6 +109,7 @@ export async function createFarm(
       default_farmer_pct: tpl.default_farmer_pct,
       default_partner_pct: tpl.default_partner_pct,
       is_labour: tpl.is_labour,
+      is_establishment: Boolean(tpl.is_establishment),
       is_active: true,
       sort_order: tpl.sort_order
     }));
@@ -190,6 +192,7 @@ export interface FarmUpdateInput {
     worker_self_mark?: boolean;
     mandi_transport_paise_per_qtl_km?: number;
     road_distance_factor?: number;
+    orchard_year_start_month?: number;
   };
 }
 
@@ -238,7 +241,8 @@ export async function updateCurrentFarm(req: Request, input: FarmUpdateInput) {
       transport_as_deduction: false,
       worker_self_mark: false,
       mandi_transport_paise_per_qtl_km: 300,
-      road_distance_factor: 1.3
+      road_distance_factor: 1.3,
+      orchard_year_start_month: 4
     };
     if (input.settings.day_hours !== undefined) {
       currentSettings.day_hours = input.settings.day_hours;
@@ -260,6 +264,9 @@ export async function updateCurrentFarm(req: Request, input: FarmUpdateInput) {
     }
     if (input.settings.road_distance_factor !== undefined) {
       currentSettings.road_distance_factor = input.settings.road_distance_factor;
+    }
+    if (input.settings.orchard_year_start_month !== undefined) {
+      currentSettings.orchard_year_start_month = input.settings.orchard_year_start_month;
     }
     farm.settings = currentSettings;
   }

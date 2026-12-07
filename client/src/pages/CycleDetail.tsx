@@ -5,18 +5,22 @@ import {
   CheckCircle2,
   Coins,
   ReceiptIndianRupee,
+  Sprout,
   TrendingUp,
   Users,
   Wallet
 } from 'lucide-react';
 import { Cell, Pie, PieChart, ResponsiveContainer, Tooltip } from 'recharts';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { useCloseCycle, useCycleDetail } from '../api/plotsAndCycles';
+import { useCloseCycle, useCycleDetail, useCycleYears, useHarvestCycle } from '../api/plotsAndCycles';
+import { useAttendanceList } from '../api/workersAndAttendance';
 import { CycleExpensesSection } from '../components/domain/CycleExpensesSection';
+import { CycleHealthTab } from '../components/domain/CycleHealthTab';
 import { CycleLedgerTab } from '../components/domain/CycleLedgerTab';
 import { CyclePartnerTab } from '../components/domain/CyclePartnerTab';
 import { CycleSalesTab } from '../components/domain/CycleSalesTab';
+import { OrchardYearsTab } from '../components/domain/OrchardYearsTab';
 import { PageHeader } from '../components/layout/PageHeader';
 import {
   Badge,
@@ -25,6 +29,7 @@ import {
   ConfirmDialog,
   EmptyState,
   SectionCard,
+  Select,
   StatCard,
   Tabs,
   UpdatingBadge,
@@ -49,8 +54,10 @@ export default function CycleDetail() {
   const { id } = useParams<{ id: string }>();
   const { t, i18n } = useTranslation();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const { withSeason } = useSeasonFilter();
   const canClose = useCapability('cycle.close');
+  const canWriteCycle = useCapability('cycle.write');
 
   const {
     data: cycle,
@@ -63,18 +70,48 @@ export default function CycleDetail() {
     refetch
   } = useCycleDetail(id);
   const closeCycle = useCloseCycle(id ?? '');
+  const harvestCycle = useHarvestCycle(id ?? '');
+  const isOrchard = cycle?.mode === 'orchard';
+  const { data: orchardYears = [] } = useCycleYears(id, Boolean(isOrchard));
+
+  const selectedCropYear = useMemo<number | null>(() => {
+    if (!isOrchard) return null;
+    const raw = searchParams.get('crop_year');
+    if (!raw) return null;
+    const parsed = Number(raw);
+    return Number.isInteger(parsed) ? parsed : null;
+  }, [isOrchard, searchParams]);
+
+  const handleSelectCropYear = (year: number | null) => {
+    const next = new URLSearchParams(searchParams);
+    if (year === null) {
+      next.delete('crop_year');
+    } else {
+      next.set('crop_year', String(year));
+    }
+    setSearchParams(next, { replace: true });
+  };
 
   const [activeTab, setActiveTab] = useState('overview');
   const [closeDialogOpen, setCloseDialogOpen] = useState(false);
   const [closeBlockerMsg, setCloseBlockerMsg] = useState('');
 
+  const { data: orchardLabourRows = [], isLoading: orchardLabourLoading } = useAttendanceList({
+    cycle_id: isOrchard && activeTab === 'labour' ? id : undefined,
+    ...(isOrchard && selectedCropYear !== null ? { crop_year: selectedCropYear } : {})
+  });
+
   const tabs = useMemo<TabItem[]>(() => {
-    const base: TabItem[] = [
-      { value: 'overview', label: t('cycleDetail.tabs.overview') },
+    const base: TabItem[] = [{ value: 'overview', label: t('cycleDetail.tabs.overview') }];
+    if (isOrchard) {
+      base.push({ value: 'years', label: t('cycleDetail.tabs.years') });
+    }
+    base.push(
       { value: 'expenses', label: t('cycleDetail.tabs.expenses') },
       { value: 'labour', label: t('cycleDetail.tabs.labour') },
-      { value: 'sales', label: t('cycleDetail.tabs.sales') }
-    ];
+      { value: 'sales', label: t('cycleDetail.tabs.sales') },
+      { value: 'health', label: t('cycleDetail.tabs.health') }
+    );
     if (cycle?.has_partnership) {
       base.push(
         { value: 'partner', label: t('cycleDetail.tabs.partner') },
@@ -83,14 +120,17 @@ export default function CycleDetail() {
     }
     base.push({ value: 'documents', label: t('cycleDetail.tabs.documents') });
     return base;
-  }, [cycle?.has_partnership, t]);
+  }, [cycle?.has_partnership, isOrchard, t]);
 
   const effectiveTab = useMemo(() => {
+    if (!isOrchard && activeTab === 'years') {
+      return 'overview';
+    }
     if (!cycle?.has_partnership && (activeTab === 'partner' || activeTab === 'ledger')) {
       return 'overview';
     }
     return activeTab;
-  }, [activeTab, cycle?.has_partnership]);
+  }, [activeTab, cycle?.has_partnership, isOrchard]);
 
   const handleCloseCycle = async () => {
     setCloseBlockerMsg('');
@@ -100,6 +140,21 @@ export default function CycleDetail() {
       notify.success(t('cycles.closedMsg'));
     } catch (err) {
       setCloseDialogOpen(false);
+      const msg =
+        err && typeof err === 'object' && 'message' in err
+          ? String((err as { message: unknown }).message)
+          : t('plots.loadError');
+      setCloseBlockerMsg(msg);
+      notify.error(msg);
+    }
+  };
+
+  const handleHarvestCycle = async () => {
+    setCloseBlockerMsg('');
+    try {
+      await harvestCycle.mutateAsync();
+      notify.success(t('cropHealth.harvestedMsg'));
+    } catch (err) {
       const msg =
         err && typeof err === 'object' && 'message' in err
           ? String((err as { message: unknown }).message)
@@ -203,6 +258,17 @@ export default function CycleDetail() {
                 {t('cyclePnl.title')}
               </Button>
             </Link>
+            {canWriteCycle && cycle.status === 'active' ? (
+              <Button
+                variant="secondary"
+                size="sm"
+                loading={harvestCycle.isPending}
+                leftIcon={<Sprout className="w-4 h-4" aria-hidden="true" />}
+                onClick={() => void handleHarvestCycle()}
+              >
+                {t('cropHealth.markHarvestedBtn')}
+              </Button>
+            ) : null}
             {canClose && cycle.status !== 'settled' ? (
               <Button
                 variant="secondary"
@@ -223,12 +289,35 @@ export default function CycleDetail() {
         </Card>
       ) : null}
 
-      <Tabs
-        items={tabs}
-        value={effectiveTab}
-        onChange={setActiveTab}
-        ariaLabel={displayCrop}
-      />
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+        <div className="flex-1 min-w-0">
+          <Tabs
+            items={tabs}
+            value={effectiveTab}
+            onChange={setActiveTab}
+            ariaLabel={displayCrop}
+          />
+        </div>
+        {isOrchard ? (
+          <div className="w-full sm:w-52 shrink-0">
+            <Select
+              label={t('orchard.cropYearSelectLabel')}
+              value={selectedCropYear !== null ? String(selectedCropYear) : ''}
+              onChange={(e) => {
+                const v = e.target.value;
+                handleSelectCropYear(v ? Number(v) : null);
+              }}
+              options={[
+                { value: '', label: t('orchard.allYears') },
+                ...orchardYears.map((yr) => ({
+                  value: String(yr.crop_year),
+                  label: `${t('orchard.yearPrefix')} ${yr.crop_year}`
+                }))
+              ]}
+            />
+          </div>
+        ) : null}
+      </div>
 
       {effectiveTab === 'overview' ? (
         <div className="space-y-6">
@@ -376,38 +465,112 @@ export default function CycleDetail() {
             </SectionCard>
           </div>
         </div>
+      ) : effectiveTab === 'years' && isOrchard ? (
+        <OrchardYearsTab
+          cycleId={cycle.id}
+          selectedYear={selectedCropYear}
+          onSelectYear={handleSelectCropYear}
+        />
       ) : effectiveTab === 'expenses' ? (
         <CycleExpensesSection
           cycleId={cycle.id}
+          cropYear={isOrchard ? selectedCropYear : null}
           hasPartnership={cycle.has_partnership}
           isSettled={cycle.status === 'settled'}
         />
       ) : effectiveTab === 'labour' ? (
         <SectionCard
-          title={t('cycleDetail.tabs.labour')}
+          title={
+            isOrchard && selectedCropYear !== null
+              ? `${t('cycleDetail.tabs.labour')} (${selectedCropYear})`
+              : t('cycleDetail.tabs.labour')
+          }
           action={
-            <Link to={withSeason(`/attendance?cycleId=${cycle.id}`)}>
+            <Link
+              to={withSeason(
+                `/attendance?cycleId=${cycle.id}${
+                  isOrchard && selectedCropYear !== null ? `&crop_year=${selectedCropYear}` : ''
+                }`
+              )}
+            >
               <Button variant="primary" size="sm">
                 {t('attendancePage.title')}
               </Button>
             </Link>
           }
         >
-          <EmptyState
-            icon={<Users className="w-6 h-6" aria-hidden="true" />}
-            title={`${cycle.summary.worker_days} ${t('cycleDetail.daysUnit')}`}
-            hint={t('attendancePage.subtitle')}
-            action={
-              <Link to={withSeason(`/attendance?cycleId=${cycle.id}`)}>
-                <Button variant="secondary">{t('attendancePage.title')}</Button>
-              </Link>
-            }
-          />
+          {isOrchard ? (
+            orchardLabourLoading ? (
+              <div className="h-32 rounded-card bg-sand-100 animate-pulse" />
+            ) : orchardLabourRows.length === 0 ? (
+              <EmptyState
+                icon={<Users className="w-6 h-6" aria-hidden="true" />}
+                title={t('orchard.noLabourInYear')}
+                hint={t('attendancePage.subtitle')}
+                action={
+                  <Link
+                    to={withSeason(
+                      `/attendance?cycleId=${cycle.id}${
+                        selectedCropYear !== null ? `&crop_year=${selectedCropYear}` : ''
+                      }`
+                    )}
+                  >
+                    <Button variant="secondary">{t('attendancePage.title')}</Button>
+                  </Link>
+                }
+              />
+            ) : (
+              <div className="space-y-2.5">
+                {orchardLabourRows.map((row) => (
+                  <div
+                    key={row.id}
+                    className="flex items-center justify-between gap-3 py-2 border-b border-border/60 last:border-b-0 text-sm"
+                  >
+                    <div className="min-w-0">
+                      <div className="font-medium text-ink-900 truncate">
+                        {row.worker_name ?? row.worker_id}
+                      </div>
+                      <div className="text-caption text-ink-500">
+                        {new Date(row.work_date).toLocaleDateString('en-IN', {
+                          day: '2-digit',
+                          month: 'short',
+                          year: 'numeric',
+                          timeZone: 'UTC'
+                        })}{' '}
+                        · {row.day_fraction} {t('cycleDetail.daysUnit')}
+                      </div>
+                    </div>
+                    <div className="font-semibold tabular-nums text-ink-900 shrink-0">
+                      {formatINR(row.wage_paise + row.overtime_paise)}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )
+          ) : (
+            <EmptyState
+              icon={<Users className="w-6 h-6" aria-hidden="true" />}
+              title={`${cycle.summary.worker_days} ${t('cycleDetail.daysUnit')}`}
+              hint={t('attendancePage.subtitle')}
+              action={
+                <Link to={withSeason(`/attendance?cycleId=${cycle.id}`)}>
+                  <Button variant="secondary">{t('attendancePage.title')}</Button>
+                </Link>
+              }
+            />
+          )}
         </SectionCard>
       ) : effectiveTab === 'sales' ? (
         <CycleSalesTab
           cycleId={cycle.id}
+          cropYear={isOrchard ? selectedCropYear : null}
           hasPartnership={cycle.has_partnership}
+          isSettled={cycle.status === 'settled'}
+        />
+      ) : effectiveTab === 'health' ? (
+        <CycleHealthTab
+          cycleId={cycle.id}
+          plotId={cycle.plot_id}
           isSettled={cycle.status === 'settled'}
         />
       ) : effectiveTab === 'partner' && cycle.has_partnership ? (

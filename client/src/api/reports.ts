@@ -279,7 +279,23 @@ const PDF_LABEL_KEYS = [
   'partnerSignature',
   'workerSignature',
   'settledBadge',
-  'totalLabel'
+  'totalLabel',
+  'orchardReportTitle',
+  'allOrchardsTitle',
+  'lifetimeSummaryTitle',
+  'cropYearLabel',
+  'establishmentLabel',
+  'maintenanceLabel',
+  'avgAnnualMaintenanceLabel',
+  'breakEvenYearLabel',
+  'breakEvenReached',
+  'breakEvenNotReached',
+  'cumulativeNetLabel',
+  'yearsCountLabel',
+  'yearBreakdownTitle',
+  'harvestSalesTitle',
+  'noOrchardsMessage',
+  'plantingDateLabel'
 ] as const;
 
 export function buildPdfLabelsDict(t: TFunction): Record<string, string> {

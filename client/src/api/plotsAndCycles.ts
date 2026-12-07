@@ -101,6 +101,48 @@ export interface CycleSummary {
   last_activity_date: string | null;
 }
 
+export interface OrchardYearItem {
+  crop_year: number;
+  expense_count: number;
+  total_expenses_paise: number;
+  establishment_paise: number;
+  maintenance_paise: number;
+  revenue_count: number;
+  total_revenue_paise: number;
+  net_paise: number;
+  harvest_kg: number;
+  cost_per_kg_paise: number | null;
+  has_harvest: boolean;
+  first_activity: string | null;
+  last_activity: string | null;
+}
+
+export interface OrchardCumulativePoint {
+  crop_year: number;
+  cumulative_expenses_paise: number;
+  cumulative_revenue_paise: number;
+  cumulative_net_paise: number;
+}
+
+export interface OrchardSummaryData {
+  years: OrchardYearItem[];
+  lifetime: {
+    total_expenses_paise: number;
+    total_revenue_paise: number;
+    net_paise: number;
+    harvest_kg: number;
+    cost_per_kg_paise: number | null;
+    year_count: number;
+    first_year: number | null;
+    last_year: number | null;
+  };
+  cumulative: OrchardCumulativePoint[];
+  break_even_year: number | null;
+  establishment_paise: number;
+  maintenance_paise: number;
+  average_annual_maintenance_paise: number;
+}
+
 export interface CostBreakdownItem {
   category_id: string;
   category_name: string;
@@ -275,6 +317,30 @@ export function useCycleDetail(cycleId: string | undefined) {
   });
 }
 
+export function useCycleYears(cycleId: string | undefined, enabled = true) {
+  return useQuery({
+    queryKey: ['cycle-years', cycleId],
+    enabled: Boolean(cycleId) && enabled,
+    queryFn: async () => {
+      const res = await apiClient.get<ApiEnvelope<OrchardYearItem[]>>(`/cycles/${cycleId}/years`);
+      return res.data.data;
+    }
+  });
+}
+
+export function useOrchardSummary(cycleId: string | undefined, enabled = true) {
+  return useQuery({
+    queryKey: ['orchard-summary', cycleId],
+    enabled: Boolean(cycleId) && enabled,
+    queryFn: async () => {
+      const res = await apiClient.get<ApiEnvelope<OrchardSummaryData>>(
+        `/cycles/${cycleId}/orchard-summary`
+      );
+      return res.data.data;
+    }
+  });
+}
+
 export function useCreateCycle() {
   const queryClient = useQueryClient();
   return useMutation({
@@ -302,6 +368,22 @@ export function useCloseCycle(cycleId: string) {
       void queryClient.invalidateQueries({ queryKey: ['cycles'] });
       void queryClient.invalidateQueries({ queryKey: ['plots'] });
       void queryClient.invalidateQueries({ queryKey: ['plot', closed.plot_id] });
+    }
+  });
+}
+
+export function useHarvestCycle(cycleId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async () => {
+      const res = await apiClient.post<ApiEnvelope<CycleListItem>>(`/cycles/${cycleId}/harvest`, {});
+      return res.data.data;
+    },
+    onSuccess: (updated) => {
+      void queryClient.invalidateQueries({ queryKey: ['cycle', cycleId] });
+      void queryClient.invalidateQueries({ queryKey: ['cycles'] });
+      void queryClient.invalidateQueries({ queryKey: ['plots'] });
+      void queryClient.invalidateQueries({ queryKey: ['plot', updated.plot_id] });
     }
   });
 }

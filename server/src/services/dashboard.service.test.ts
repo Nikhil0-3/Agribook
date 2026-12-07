@@ -209,4 +209,96 @@ describe('Dashboard and Season Aggregation', () => {
     expect(emptyDash.summary.net_profit_paise).toBe(0);
     expect(emptyDash.summary.cost_per_kg_paise).toBeNull();
   });
+
+  it('tracks onboarding checklist on an empty farm and marks completed once plot, cycle, and expense exist', async () => {
+    const emptyFarm = await Farm.create({
+      name: `Empty Onboarding Farm ${Date.now()}`,
+      district: 'Pune',
+      is_active: true
+    });
+    const emptyOwner = await User.create({
+      farm_id: emptyFarm._id,
+      name: 'New Farmer',
+      phone: `96500${Date.now().toString().slice(-5)}`,
+      role: 'owner'
+    });
+    try {
+      const req = makeReq({ farmId: emptyFarm._id.toString(), userId: emptyOwner._id.toString() });
+      const d0 = await getDashboardSummary(req);
+      expect(d0.onboarding).toEqual({
+        plots_count: 0,
+        cycles_count: 0,
+        expenses_count: 0,
+        has_plot: false,
+        has_cycle: false,
+        has_expense: false,
+        completed: false
+      });
+
+      const plot = await Plot.create({ farm_id: emptyFarm._id, name: 'Plot 1', area: 1 });
+      const c1 = await CropCycle.create({
+        farm_id: emptyFarm._id,
+        plot_id: plot._id,
+        crop_name: 'Tomato',
+        mode: 'batch',
+        planting_date: new Date('2026-06-01T00:00:00.000Z'),
+        expected_harvest_date: new Date('2026-09-01T00:00:00.000Z'),
+        status: 'active'
+      });
+      await CropCycle.create([
+        {
+          farm_id: emptyFarm._id,
+          plot_id: plot._id,
+          crop_name: 'Onion',
+          mode: 'batch',
+          planting_date: new Date('2026-07-01T00:00:00.000Z'),
+          expected_harvest_date: new Date('2026-10-01T00:00:00.000Z'),
+          status: 'active'
+        },
+        {
+          farm_id: emptyFarm._id,
+          plot_id: plot._id,
+          crop_name: 'Mango',
+          mode: 'orchard',
+          planting_date: new Date('2026-08-01T00:00:00.000Z'),
+          status: 'active'
+        }
+      ]);
+      const cat = await ExpenseCategory.create({
+        farm_id: emptyFarm._id,
+        name: 'Seeds',
+        group: 'seeds'
+      });
+      await Expense.create({
+        farm_id: emptyFarm._id,
+        cycle_id: c1._id,
+        plot_id: plot._id,
+        category_id: cat._id,
+        amount_paise: 10_000,
+        paid_by_user_id: emptyOwner._id,
+        expense_date: new Date('2026-06-02T00:00:00.000Z'),
+        status: 'posted'
+      });
+
+      const d1 = await getDashboardSummary(req);
+      expect(d1.onboarding).toEqual({
+        plots_count: 1,
+        cycles_count: 3,
+        expenses_count: 1,
+        has_plot: true,
+        has_cycle: true,
+        has_expense: true,
+        completed: true
+      });
+    } finally {
+      await Promise.all([
+        Expense.deleteMany({ farm_id: emptyFarm._id }),
+        ExpenseCategory.deleteMany({ farm_id: emptyFarm._id }),
+        CropCycle.deleteMany({ farm_id: emptyFarm._id }),
+        Plot.deleteMany({ farm_id: emptyFarm._id }),
+        User.deleteMany({ farm_id: emptyFarm._id }),
+        Farm.deleteOne({ _id: emptyFarm._id })
+      ]);
+    }
+  });
 });

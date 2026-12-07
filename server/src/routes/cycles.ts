@@ -5,6 +5,9 @@ import {
   closeCycle,
   createCycle,
   getCycleDetail,
+  getCycleYears,
+  getOrchardSummary,
+  harvestCycle,
   listCycleSeasons,
   listCycles,
   updateCycle
@@ -138,6 +141,15 @@ const addPartnerSchema = z
   });
 
 router.post(
+  '/:id/harvest',
+  requireCapability('cycle.write'),
+  asyncHandler(async (req, res) => {
+    const cycle = await harvestCycle(req, String(req.params.id ?? ''));
+    ok(res, cycle);
+  })
+);
+
+router.post(
   '/:id/close',
   requireCapability('cycle.close'),
   asyncHandler(async (req, res) => {
@@ -162,6 +174,24 @@ router.post(
     const body = addPartnerSchema.parse(req.body);
     const created = await createPartnership(req, String(req.params.id ?? ''), body);
     ok(res, created, undefined, 201);
+  })
+);
+
+router.get(
+  '/:id/years',
+  requireCapability('cycle.read'),
+  asyncHandler(async (req, res) => {
+    const years = await getCycleYears(req, String(req.params.id ?? ''));
+    ok(res, years);
+  })
+);
+
+router.get(
+  '/:id/orchard-summary',
+  requireCapability('cycle.read'),
+  asyncHandler(async (req, res) => {
+    const summary = await getOrchardSummary(req, String(req.params.id ?? ''));
+    ok(res, summary);
   })
 );
 

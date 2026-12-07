@@ -19,7 +19,7 @@ Generated from Mongoose models in `server/src/db/models/`. Every collection uses
 | `language` | String | enum: [mr, hi, en]; default: "mr" |
 | `plan` | String | default: "free" |
 | `is_active` | Boolean | default: true |
-| `settings` | Embedded | day_hours, overtime_multiplier, labour_advance_limit_paise, transport_as_deduction, worker_self_mark (default false), mandi_transport_paise_per_qtl_km (default 300), road_distance_factor (default 1.3) |
+| `settings` | Embedded | day_hours, overtime_multiplier, labour_advance_limit_paise, transport_as_deduction, worker_self_mark (default false), mandi_transport_paise_per_qtl_km (default 300), road_distance_factor (default 1.3), orchard_year_start_month (default 4) |
 | `_id` | ObjectId | - |
 | `created_at` | Date | - |
 | `updated_at` | Date | - |
@@ -201,6 +201,7 @@ Generated from Mongoose models in `server/src/db/models/`. Every collection uses
 | `default_farmer_pct` | Number | default: 50 |
 | `default_partner_pct` | Number | default: 50 |
 | `is_labour` | Boolean | default: false |
+| `is_establishment` | Boolean | default: false |
 | `is_active` | Boolean | default: true |
 | `sort_order` | Number | default: 0 |
 | `_id` | ObjectId | - |
@@ -233,6 +234,7 @@ Generated from Mongoose models in `server/src/db/models/`. Every collection uses
 | `bill_no` | String | default: "" |
 | `bill_photo_url` | String | default: "" |
 | `expense_date` | Date | required |
+| `crop_year` | Number | optional; computed from `expense_date` and farm `orchard_year_start_month` |
 | `is_labour` | Boolean | default: false |
 | `attendance_ids` | Array | - |
 | `source` | String | enum: [manual, attendance, import]; default: "manual" |
@@ -249,6 +251,8 @@ Generated from Mongoose models in `server/src/db/models/`. Every collection uses
 
 **Indexes:**
 - `{"farm_id":1}` ({"background":true})
+- `{"farm_id":1,"cycle_id":1,"crop_year":1}` ({"background":true})
+- `{"cycle_id":1,"crop_year":1}` ({"background":true})
 - `{"farm_id":1,"client_uuid":1}` ({"unique":true,"partialFilterExpression":{"client_uuid":{"$type":"string"}},"background":true})
 
 ## 10. `expense_allocations`
@@ -384,6 +388,7 @@ Generated from Mongoose models in `server/src/db/models/`. Every collection uses
 | `cycle_id` | ObjectId | required; ref: CropCycle |
 | `plot_id` | ObjectId | ref: Plot; default: null |
 | `sale_date` | Date | required |
+| `crop_year` | Number | optional; computed from `sale_date` and farm `orchard_year_start_month` |
 | `buyer_name` | String | default: "" |
 | `buyer_type` | String | enum: [trader, mandi, direct, export]; default: "trader" |
 | `lot_no` | String | default: "" |
@@ -410,6 +415,8 @@ Generated from Mongoose models in `server/src/db/models/`. Every collection uses
 
 **Indexes:**
 - `{"farm_id":1}` ({"background":true})
+- `{"farm_id":1,"cycle_id":1,"crop_year":1}` ({"background":true})
+- `{"cycle_id":1,"crop_year":1}` ({"background":true})
 - `{"farm_id":1,"client_uuid":1}` ({"unique":true,"partialFilterExpression":{"client_uuid":{"$type":"string"}},"background":true})
 
 ## 15. `receipts`
@@ -499,6 +506,12 @@ Generated from Mongoose models in `server/src/db/models/`. Every collection uses
 | `body` | String | default: "" |
 | `link` | String | default: "" |
 | `read_at` | Date | default: null |
+| `whatsapp_provider` | String | default: "" |
+| `whatsapp_template` | String | default: "" |
+| `whatsapp_status` | String | enum: ["", pending, sent, skipped, failed]; default: "" |
+| `whatsapp_message_id` | String | default: "" |
+| `whatsapp_attempts` | Number | default: 0 |
+| `whatsapp_error` | String | default: "" |
 | `_id` | ObjectId | - |
 | `created_at` | Date | - |
 | `updated_at` | Date | - |
@@ -625,3 +638,84 @@ Generated from Mongoose models in `server/src/db/models/`. Every collection uses
 - `{"aliases":1}` ({"background":true})
 - `{"district":1,"subdistrict":1}` ({"background":true})
 - Text index on `name`, `name_local`, `aliases`, `district`, `subdistrict` (`default_language: "none"`)
+
+## 24. `market_sync_runs`
+
+**Purpose:** Execution log of global APMC state-wide market sync runs (one entry per sync run across unique active farm states).
+
+| Field | Type | Constraints / Default |
+| --- | --- | --- |
+| `started_at` | Date | required |
+| `finished_at` | Date | default: null |
+| `states` | Array&lt;String&gt; | default: [] |
+| `pages_fetched` | Number | default: 0 |
+| `rows_upserted` | Number | default: 0 |
+| `distinct_commodities` | Number | default: 0 |
+| `distinct_markets` | Number | default: 0 |
+| `duration_ms` | Number | default: 0 |
+| `status` | String | required; enum: [running, succeeded, failed] |
+| `error` | String | default: "" |
+| `_id` | ObjectId | - |
+| `created_at` | Date | - |
+| `updated_at` | Date | - |
+
+**Indexes:**
+- `{"started_at":-1}` ({"background":true})
+- `{"status":1,"finished_at":-1}` ({"background":true})
+
+## 25. `job_runs`
+
+**Purpose:** Durable execution log and DB-backed lock table for asynchronous scheduled/external maintenance jobs.
+
+| Field | Type | Constraints / Default |
+| --- | --- | --- |
+| `job` | String | required; enum: [mandi-sync, expire-requests, overdue-receivables, monthly-summary] |
+| `status` | String | required; enum: [queued, running, succeeded, failed]; default: "queued" |
+| `accepted_at` | Date | required |
+| `started_at` | Date | default: null |
+| `finished_at` | Date | default: null |
+| `duration_ms` | Number | default: null |
+| `summary` | Mixed | default: null |
+| `error` | String | default: "" |
+| `_id` | ObjectId | - |
+| `created_at` | Date | - |
+| `updated_at` | Date | - |
+
+**Indexes:**
+- `{"job":1}` ({"unique":true,"partialFilterExpression":{"status":{"$in":["queued","running"]}},"background":true})
+- `{"accepted_at":-1}` ({"background":true})
+
+## 26. `spray_logs`
+
+**Purpose:** Pesticide/fungicide spray logs per crop cycle with computed safe harvest dates (PHI) and active pre-harvest interval lock state.
+
+| Field | Type | Constraints / Default |
+| --- | --- | --- |
+| `farm_id` | ObjectId | required; ref: Farm; indexed |
+| `cycle_id` | ObjectId | required; ref: CropCycle |
+| `plot_id` | ObjectId | ref: Plot; default: null |
+| `applied_on` | Date | required |
+| `chemical_name` | String | required |
+| `dose` | Number | default: 0 |
+| `dose_unit` | String | default: "ml/L" |
+| `water_litres` | Number | default: 0 |
+| `phi_days` | Number | required |
+| `safe_harvest_date` | Date | required (`applied_on + phi_days`) |
+| `applied_by` | String | default: "" |
+| `notes` | String | default: "" |
+| `photo_url` | String | default: "" |
+| `client_uuid` | String | optional; partial unique per `(farm_id, client_uuid)` |
+| `created_by` | ObjectId | ref: User; default: null |
+| `status` | String | enum: [posted, void]; default: "posted" |
+| `void_reason` | String | default: "" |
+| `voided_by` | ObjectId | ref: User; default: null |
+| `voided_at` | Date | default: null |
+| `_id` | ObjectId | - |
+| `created_at` | Date | - |
+| `updated_at` | Date | - |
+
+**Indexes:**
+- `{"farm_id":1}` ({"background":true})
+- `{"farm_id":1,"client_uuid":1}` ({"unique":true,"partialFilterExpression":{"client_uuid":{"$type":"string"}},"background":true})
+- `{"farm_id":1,"cycle_id":1,"status":1,"safe_harvest_date":-1}` ({"background":true})
+- `{"farm_id":1,"applied_on":-1}` ({"background":true})

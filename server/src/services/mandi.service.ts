@@ -10,7 +10,6 @@ import {
   upsertDiscoveredCommodities
 } from '../db/commoditiesCatalog.js';
 import { findMaharashtraCoords, haversineDistanceKm } from '../db/maharashtraPlaces.js';
-import AuditLog from '../db/models/AuditLog.js';
 import CommodityMaster, {
   COMMODITY_CATEGORIES,
   type CommodityCategory
@@ -18,6 +17,7 @@ import CommodityMaster, {
 import CropCycle from '../db/models/CropCycle.js';
 import Farm from '../db/models/Farm.js';
 import MandiPrice from '../db/models/MandiPrice.js';
+import MarketSyncRun from '../db/models/MarketSyncRun.js';
 import Sale from '../db/models/Sale.js';
 import UserPlace from '../db/models/UserPlace.js';
 import { getScope } from '../db/scope.js';
@@ -47,7 +47,27 @@ export interface FarmSyncSummary {
   fetched_at: string;
 }
 
-const refreshCooldownCache = new Map<string, { at: number; summary: FarmSyncSummary }>();
+export interface GlobalMandiSyncSummary {
+  run_id: string | null;
+  skipped: boolean;
+  cooldown_active: boolean;
+  states: string[];
+  pages_fetched: number;
+  rows_upserted: number;
+  distinct_commodities: number;
+  distinct_markets: number;
+  commodities_synced: string[];
+  duration_ms: number;
+  fetched_at: string;
+  status: 'succeeded' | 'skipped';
+}
+
+let globalCooldownCache: { at: number; summary: GlobalMandiSyncSummary } | null = null;
+let inFlightGlobalSync: Promise<GlobalMandiSyncSummary> | null = null;
+
+export function resetMandiSyncCooldown(): void {
+  globalCooldownCache = null;
+}
 
 export function isMarketConfigured(): boolean {
   return Boolean((process.env.APMC_API_KEY ?? env.APMC_API_KEY)?.trim());
@@ -298,101 +318,255 @@ export async function syncStateFromApmc(filters: {
   };
 }
 
-export async function syncFarmMandiPrices(
-  farmId: string,
-  options: { force?: boolean; enforceCooldown60s?: boolean; actorUserId?: string | null } = {}
-): Promise<FarmSyncSummary> {
+async function resolveDistinctActiveStates(explicitStates?: string[]): Promise<string[]> {
+  const candidates =
+    explicitStates && explicitStates.length > 0
+      ? explicitStates
+      : (
+          await Farm.find({ is_active: true })
+            .select('state')
+            .lean()
+        ).map((f) => (typeof f.state === 'string' ? f.state : ''));
+
+  const seen = new Set<string>();
+  const uniqueStates: string[] = [];
+  for (const raw of candidates) {
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    const key = trimmed.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    uniqueStates.push(trimmed);
+  }
+  return uniqueStates.length > 0 ? uniqueStates : ['Maharashtra'];
+}
+
+export async function syncGlobalMandiPrices(
+  options: {
+    states?: string[];
+    force?: boolean;
+    enforceCooldown60s?: boolean;
+  } = {}
+): Promise<GlobalMandiSyncSummary> {
   assertMarketConfigured();
   const startedAt = Date.now();
 
   if (options.enforceCooldown60s) {
-    const cached = refreshCooldownCache.get(farmId);
-    if (cached && Date.now() - cached.at < COOLDOWN_MS) {
+    if (globalCooldownCache && Date.now() - globalCooldownCache.at < COOLDOWN_MS) {
       return {
-        ...cached.summary,
+        ...globalCooldownCache.summary,
+        cooldown_active: true
+      };
+    }
+    if (inFlightGlobalSync) {
+      const runningSummary = await inFlightGlobalSync;
+      return {
+        ...runningSummary,
         cooldown_active: true
       };
     }
   }
 
+  if (inFlightGlobalSync) {
+    return inFlightGlobalSync;
+  }
+
   if (!options.force) {
     const sixHoursAgo = new Date(Date.now() - SIX_HOURS_MS);
-    const recentSync = await AuditLog.findOne({
-      farm_id: farmId,
-      action: 'SYNC_MANDI_FARM',
-      created_at: { $gte: sixHoursAgo }
+    const recentRun = await MarketSyncRun.findOne({
+      status: 'succeeded',
+      finished_at: { $gte: sixHoursAgo }
     })
-      .select('created_at')
+      .sort({ finished_at: -1 })
       .lean();
-    if (recentSync) {
-      const summary: FarmSyncSummary = {
-        farm_id: farmId,
+    if (recentRun) {
+      const summary: GlobalMandiSyncSummary = {
+        run_id: recentRun._id.toString(),
         skipped: true,
         cooldown_active: false,
+        states: recentRun.states ?? [],
         pages_fetched: 0,
+        rows_upserted: 0,
         distinct_commodities: 0,
         distinct_markets: 0,
         commodities_synced: [],
-        rows_upserted: 0,
         duration_ms: Date.now() - startedAt,
-        fetched_at: recentSync.created_at
-          ? recentSync.created_at.toISOString()
-          : new Date().toISOString()
+        fetched_at: recentRun.finished_at
+          ? recentRun.finished_at.toISOString()
+          : new Date().toISOString(),
+        status: 'skipped'
       };
-      logger.info(summary, 'Mandi sync skipped (synced within last 6 hours)');
+      logger.info(summary, 'Global mandi sync skipped (completed within last 6 hours)');
       return summary;
     }
   }
 
-  const farm = await Farm.findById(farmId).select('state district').lean();
-  const stateFilter = farm?.state?.trim() || 'Maharashtra';
+  const runPromise = (async (): Promise<GlobalMandiSyncSummary> => {
+    const states = await resolveDistinctActiveStates(options.states);
+    const runDoc = await MarketSyncRun.create({
+      started_at: new Date(startedAt),
+      states,
+      status: 'running'
+    });
 
-  const res = await syncStateFromApmc({ state: stateFilter });
-  const durationMs = Date.now() - startedAt;
+    try {
+      let totalPages = 0;
+      let totalUpserted = 0;
+      const commoditySet = new Set<string>();
+      let totalMarkets = 0;
+      let lastFetchedAt = new Date();
+
+      for (const state of states) {
+        const res = await syncStateFromApmc({ state });
+        totalPages += res.pages_fetched;
+        totalUpserted += res.upserted;
+        totalMarkets += res.distinct_markets;
+        for (const c of res.commodities) {
+          commoditySet.add(c);
+        }
+        lastFetchedAt = res.fetched_at;
+      }
+
+      const finishedAt = new Date();
+      const durationMs = finishedAt.getTime() - startedAt;
+
+      await MarketSyncRun.updateOne(
+        { _id: runDoc._id },
+        {
+          $set: {
+            finished_at: finishedAt,
+            pages_fetched: totalPages,
+            rows_upserted: totalUpserted,
+            distinct_commodities: commoditySet.size,
+            distinct_markets: totalMarkets,
+            duration_ms: durationMs,
+            status: 'succeeded',
+            error: ''
+          }
+        }
+      );
+
+      const summary: GlobalMandiSyncSummary = {
+        run_id: runDoc._id.toString(),
+        skipped: false,
+        cooldown_active: false,
+        states,
+        pages_fetched: totalPages,
+        rows_upserted: totalUpserted,
+        distinct_commodities: commoditySet.size,
+        distinct_markets: totalMarkets,
+        commodities_synced: Array.from(commoditySet).sort(),
+        duration_ms: durationMs,
+        fetched_at: lastFetchedAt.toISOString(),
+        status: 'succeeded'
+      };
+
+      globalCooldownCache = { at: Date.now(), summary };
+
+      logger.info(
+        {
+          run_id: summary.run_id,
+          states: summary.states,
+          pages_fetched: summary.pages_fetched,
+          rows_upserted: summary.rows_upserted,
+          distinct_commodities: summary.distinct_commodities,
+          distinct_markets: summary.distinct_markets,
+          duration_ms: summary.duration_ms
+        },
+        'Global mandi sync completed'
+      );
+
+      return summary;
+    } catch (err) {
+      const finishedAt = new Date();
+      const message = err instanceof Error ? err.message : String(err);
+      await MarketSyncRun.updateOne(
+        { _id: runDoc._id },
+        {
+          $set: {
+            finished_at: finishedAt,
+            duration_ms: finishedAt.getTime() - startedAt,
+            status: 'failed',
+            error: message
+          }
+        }
+      );
+      throw err;
+    }
+  })();
+
+  inFlightGlobalSync = runPromise;
+  try {
+    return await runPromise;
+  } finally {
+    if (inFlightGlobalSync === runPromise) {
+      inFlightGlobalSync = null;
+    }
+  }
+}
+
+export async function listMarketSyncRuns(limit = 20) {
+  const safeLimit = Math.min(200, Math.max(1, Math.floor(limit) || 20));
+  const rows = await MarketSyncRun.find()
+    .sort({ started_at: -1 })
+    .limit(safeLimit)
+    .lean();
+
+  return rows.map((row) => ({
+    id: row._id.toString(),
+    started_at: row.started_at,
+    finished_at: row.finished_at,
+    states: row.states,
+    pages_fetched: row.pages_fetched,
+    rows_upserted: row.rows_upserted,
+    distinct_commodities: row.distinct_commodities,
+    distinct_markets: row.distinct_markets,
+    duration_ms: row.duration_ms,
+    status: row.status,
+    error: row.error
+  }));
+}
+
+export async function syncFarmMandiPrices(
+  farmId: string,
+  options: { force?: boolean; enforceCooldown60s?: boolean; actorUserId?: string | null } = {}
+): Promise<FarmSyncSummary> {
+  const globalSummary = await syncGlobalMandiPrices({
+    force: options.force,
+    enforceCooldown60s: options.enforceCooldown60s
+  });
 
   const summary: FarmSyncSummary = {
     farm_id: farmId,
-    skipped: false,
-    cooldown_active: false,
-    pages_fetched: res.pages_fetched,
-    distinct_commodities: res.distinct_commodities,
-    distinct_markets: res.distinct_markets,
-    commodities_synced: res.commodities,
-    rows_upserted: res.upserted,
-    duration_ms: durationMs,
-    fetched_at: res.fetched_at.toISOString()
+    skipped: globalSummary.skipped,
+    cooldown_active: globalSummary.cooldown_active,
+    pages_fetched: globalSummary.pages_fetched,
+    distinct_commodities: globalSummary.distinct_commodities,
+    distinct_markets: globalSummary.distinct_markets,
+    commodities_synced: globalSummary.commodities_synced,
+    rows_upserted: globalSummary.rows_upserted,
+    duration_ms: globalSummary.duration_ms,
+    fetched_at: globalSummary.fetched_at
   };
 
-  refreshCooldownCache.set(farmId, { at: Date.now(), summary });
-
-  await recordAudit({
-    farmId,
-    userId: options.actorUserId ?? null,
-    action: 'SYNC_MANDI_FARM',
-    entity: 'mandi_prices',
-    entityId: farmId,
-    after: {
-      pages_fetched: summary.pages_fetched,
-      rows_upserted: summary.rows_upserted,
-      distinct_commodities: summary.distinct_commodities,
-      distinct_markets: summary.distinct_markets,
-      duration_ms: summary.duration_ms
-    },
-    source: options.actorUserId ? 'farmer' : 'system'
-  });
-
-  logger.info(
-    {
-      farm_id: farmId,
-      state: stateFilter,
-      pages_fetched: res.pages_fetched,
-      rows_upserted: res.upserted,
-      distinct_commodities: res.distinct_commodities,
-      distinct_markets: res.distinct_markets,
-      duration_ms: durationMs
-    },
-    'Mandi state-wide sync completed'
-  );
+  if (!summary.skipped && !summary.cooldown_active) {
+    await recordAudit({
+      farmId,
+      userId: options.actorUserId ?? null,
+      action: 'SYNC_MANDI_FARM',
+      entity: 'mandi_prices',
+      entityId: globalSummary.run_id ?? farmId,
+      after: {
+        run_id: globalSummary.run_id,
+        pages_fetched: summary.pages_fetched,
+        rows_upserted: summary.rows_upserted,
+        distinct_commodities: summary.distinct_commodities,
+        distinct_markets: summary.distinct_markets,
+        duration_ms: summary.duration_ms
+      },
+      source: options.actorUserId ? 'farmer' : 'system'
+    });
+  }
 
   return summary;
 }
@@ -1336,7 +1510,6 @@ export async function getYourCropsToday(req: Request) {
   };
 }
 
-export async function clearRefreshCooldownForTest(farmId?: string): Promise<void> {
-  if (farmId) refreshCooldownCache.delete(farmId);
-  else refreshCooldownCache.clear();
+export async function clearRefreshCooldownForTest(_farmId?: string): Promise<void> {
+  globalCooldownCache = null;
 }

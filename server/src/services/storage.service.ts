@@ -23,6 +23,7 @@ export interface StorageDriver {
     contentType: string;
     requestOrigin?: string;
   }): Promise<StoragePutResult>;
+  deleteObject(key: string): Promise<void>;
 }
 
 const MIME_TO_EXT: Record<string, string> = {
@@ -93,6 +94,21 @@ export function createLocalStorageDriver(uploadDir = env.UPLOAD_DIR, publicBase 
         content_type: contentType,
         size_bytes: body.byteLength
       };
+    },
+    async deleteObject(key: string) {
+      const baseDir = path.resolve(uploadDir);
+      const safeKey = key.replace(/^\/+/, '').replace(/\\/g, '/');
+      const targetPath = path.resolve(baseDir, safeKey);
+      if (!targetPath.startsWith(baseDir + path.sep) && targetPath !== baseDir) {
+        throw new AppError(400, 'VALIDATION_FAILED', 'Invalid upload key path');
+      }
+      try {
+        await fs.promises.unlink(targetPath);
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException | null)?.code !== 'ENOENT') {
+          throw err;
+        }
+      }
     }
   };
 }
@@ -131,100 +147,118 @@ export function getS3ConfigFromEnv(): S3DriverConfig {
   };
 }
 
+function signS3Request(params: {
+  method: 'PUT' | 'DELETE';
+  config: S3DriverConfig;
+  safeKey: string;
+  payloadHash: string;
+}): {
+  targetUrl: URL;
+  encodedKey: string;
+  host: string;
+  amzDate: string;
+  authorization: string;
+} {
+  const encodedKey = params.safeKey
+    .split('/')
+    .map((seg) => encodeURIComponent(seg))
+    .join('/');
+
+  const rawEndpoint =
+    params.config.endpoint || `https://s3.${params.config.region}.amazonaws.com`;
+  const parsedEndpoint = new URL(rawEndpoint.replace(/\/+$/, ''));
+  const basePath = parsedEndpoint.pathname.replace(/\/+$/, '');
+
+  const targetUrl = new URL(parsedEndpoint.toString());
+  if (params.config.forcePathStyle) {
+    targetUrl.pathname = `${basePath}/${encodeURIComponent(params.config.bucket)}/${encodedKey}`;
+  } else {
+    targetUrl.hostname = `${params.config.bucket}.${parsedEndpoint.hostname}`;
+    targetUrl.pathname = `${basePath}/${encodedKey}`;
+  }
+
+  const now = new Date();
+  const amzDate = now.toISOString().replace(/[:-]|\.\d{3}/g, '');
+  const dateStamp = amzDate.slice(0, 8);
+  const host = targetUrl.host;
+
+  const canonicalHeaders =
+    `host:${host}\n` +
+    `x-amz-content-sha256:${params.payloadHash}\n` +
+    `x-amz-date:${amzDate}\n`;
+  const signedHeaders = 'host;x-amz-content-sha256;x-amz-date';
+
+  const canonicalRequest = [
+    params.method,
+    targetUrl.pathname,
+    '',
+    canonicalHeaders,
+    signedHeaders,
+    params.payloadHash
+  ].join('\n');
+
+  const credentialScope = `${dateStamp}/${params.config.region}/s3/aws4_request`;
+  const stringToSign = [
+    'AWS4-HMAC-SHA256',
+    amzDate,
+    credentialScope,
+    sha256Hex(canonicalRequest)
+  ].join('\n');
+
+  const kDate = hmacSha256(`AWS4${params.config.secretAccessKey}`, dateStamp);
+  const kRegion = hmacSha256(kDate, params.config.region);
+  const kService = hmacSha256(kRegion, 's3');
+  const kSigning = hmacSha256(kService, 'aws4_request');
+  const signature = crypto
+    .createHmac('sha256', kSigning)
+    .update(stringToSign, 'utf8')
+    .digest('hex');
+
+  const authorization =
+    `AWS4-HMAC-SHA256 Credential=${params.config.accessKeyId}/${credentialScope}, ` +
+    `SignedHeaders=${signedHeaders}, Signature=${signature}`;
+
+  return { targetUrl, encodedKey, host, amzDate, authorization };
+}
+
 /**
  * S3-compatible uploader signed with AWS Signature Version 4 (works with AWS S3,
  * Cloudflare R2, Backblaze B2, and local S3-compatible servers without extra SDK bloat).
  */
 export function createS3StorageDriver(config: S3DriverConfig = getS3ConfigFromEnv()): StorageDriver {
+  const assertConfig = () => {
+    if (!config.bucket || !config.accessKeyId || !config.secretAccessKey) {
+      throw new AppError(
+        500,
+        'STORAGE_NOT_CONFIGURED',
+        'S3 storage driver requires S3_BUCKET, S3_ACCESS_KEY_ID, and S3_SECRET_ACCESS_KEY'
+      );
+    }
+  };
+
   return {
     name: 's3',
     async putObject({ key, body, contentType }) {
-      if (!config.bucket || !config.accessKeyId || !config.secretAccessKey) {
-        throw new AppError(
-          500,
-          'STORAGE_NOT_CONFIGURED',
-          'S3 storage driver requires S3_BUCKET, S3_ACCESS_KEY_ID, and S3_SECRET_ACCESS_KEY'
-        );
-      }
-
+      assertConfig();
       const safeKey = key.replace(/^\/+/, '').replace(/\\/g, '/');
-      const encodedKey = safeKey
-        .split('/')
-        .map((seg) => encodeURIComponent(seg))
-        .join('/');
-
-      const rawEndpoint =
-        config.endpoint || `https://s3.${config.region}.amazonaws.com`;
-      const parsedEndpoint = new URL(rawEndpoint.replace(/\/+$/, ''));
-      const basePath = parsedEndpoint.pathname.replace(/\/+$/, '');
-
-      let targetUrl: URL;
-      if (config.forcePathStyle) {
-        targetUrl = new URL(parsedEndpoint.toString());
-        targetUrl.pathname = `${basePath}/${encodeURIComponent(config.bucket)}/${encodedKey}`;
-      } else {
-        targetUrl = new URL(parsedEndpoint.toString());
-        targetUrl.hostname = `${config.bucket}.${parsedEndpoint.hostname}`;
-        targetUrl.pathname = `${basePath}/${encodedKey}`;
-      }
-
-      const now = new Date();
-      const amzDate = now.toISOString().replace(/[:-]|\.\d{3}/g, '');
-      const dateStamp = amzDate.slice(0, 8);
       const payloadHash = sha256Hex(body);
-      const host = targetUrl.host;
+      const signed = signS3Request({ method: 'PUT', config, safeKey, payloadHash });
 
-      const canonicalHeaders =
-        `host:${host}\n` +
-        `x-amz-content-sha256:${payloadHash}\n` +
-        `x-amz-date:${amzDate}\n`;
-      const signedHeaders = 'host;x-amz-content-sha256;x-amz-date';
-
-      const canonicalRequest = [
-        'PUT',
-        targetUrl.pathname,
-        '',
-        canonicalHeaders,
-        signedHeaders,
-        payloadHash
-      ].join('\n');
-
-      const credentialScope = `${dateStamp}/${config.region}/s3/aws4_request`;
-      const stringToSign = [
-        'AWS4-HMAC-SHA256',
-        amzDate,
-        credentialScope,
-        sha256Hex(canonicalRequest)
-      ].join('\n');
-
-      const kDate = hmacSha256(`AWS4${config.secretAccessKey}`, dateStamp);
-      const kRegion = hmacSha256(kDate, config.region);
-      const kService = hmacSha256(kRegion, 's3');
-      const kSigning = hmacSha256(kService, 'aws4_request');
-      const signature = crypto
-        .createHmac('sha256', kSigning)
-        .update(stringToSign, 'utf8')
-        .digest('hex');
-
-      const authorization =
-        `AWS4-HMAC-SHA256 Credential=${config.accessKeyId}/${credentialScope}, ` +
-        `SignedHeaders=${signedHeaders}, Signature=${signature}`;
-
-      await axios.put(targetUrl.toString(), body, {
+      await axios.put(signed.targetUrl.toString(), body, {
         headers: {
-          Host: host,
+          Host: signed.host,
           'Content-Type': contentType,
           'Content-Length': body.byteLength,
           'x-amz-content-sha256': payloadHash,
-          'x-amz-date': amzDate,
-          Authorization: authorization
+          'x-amz-date': signed.amzDate,
+          Authorization: signed.authorization
         },
         maxBodyLength: Infinity,
         timeout: 15000
       });
 
       const publicBase = config.publicBaseUrl.replace(/\/+$/, '');
-      const publicUrl = publicBase ? `${publicBase}/${encodedKey}` : targetUrl.toString();
+      const publicUrl = publicBase ? `${publicBase}/${signed.encodedKey}` : signed.targetUrl.toString();
 
       return {
         key: safeKey,
@@ -233,6 +267,22 @@ export function createS3StorageDriver(config: S3DriverConfig = getS3ConfigFromEn
         content_type: contentType,
         size_bytes: body.byteLength
       };
+    },
+    async deleteObject(key: string) {
+      assertConfig();
+      const safeKey = key.replace(/^\/+/, '').replace(/\\/g, '/');
+      const payloadHash = sha256Hex('');
+      const signed = signS3Request({ method: 'DELETE', config, safeKey, payloadHash });
+
+      await axios.delete(signed.targetUrl.toString(), {
+        headers: {
+          Host: signed.host,
+          'x-amz-content-sha256': payloadHash,
+          'x-amz-date': signed.amzDate,
+          Authorization: signed.authorization
+        },
+        timeout: 15000
+      });
     }
   };
 }

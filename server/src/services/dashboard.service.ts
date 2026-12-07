@@ -56,6 +56,9 @@ export async function getDashboardSummary(req: Request) {
     totalCycles,
     activeCrops,
     totalWorkers,
+    allFarmPlotsCount,
+    allFarmCyclesCount,
+    allFarmExpensesCount,
     expenseAgg,
     saleAgg,
     recentExpenses,
@@ -71,6 +74,9 @@ export async function getDashboardSummary(req: Request) {
       'cycleSelf'
     ).countDocuments(),
     scoped(User, req).where({ role: 'worker', is_active: true }).countDocuments(),
+    scoped(Plot, req).where({ is_active: { $ne: false } }).countDocuments(),
+    scoped(CropCycle, req).countDocuments(),
+    scoped(Expense, req).where({ status: { $ne: 'void' } }).countDocuments(),
     Expense.aggregate<AggregateTotal>([
       { $match: { ...farmMatch, ...cycleMatch, status: { $ne: 'void' } } },
       { $group: { _id: null, total: { $sum: '$amount_paise' } } }
@@ -160,8 +166,21 @@ export async function getDashboardSummary(req: Request) {
   const totalHarvestKg = Math.round((saleAgg[0]?.total_kg ?? 0) * 100) / 100;
   const costPerKgPaise = totalHarvestKg > 0 ? Math.round(totalExpensesPaise / totalHarvestKg) : null;
 
+  const hasPlot = allFarmPlotsCount > 0;
+  const hasCycle = allFarmCyclesCount > 0;
+  const hasExpense = allFarmExpensesCount > 0;
+
   return {
     season: seasonFilter ?? 'all',
+    onboarding: {
+      plots_count: allFarmPlotsCount,
+      cycles_count: allFarmCyclesCount,
+      expenses_count: allFarmExpensesCount,
+      has_plot: hasPlot,
+      has_cycle: hasCycle,
+      has_expense: hasExpense,
+      completed: hasPlot && hasCycle && hasExpense
+    },
     summary: {
       total_plots: totalPlots,
       total_cycles: totalCycles,

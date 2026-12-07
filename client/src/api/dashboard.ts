@@ -28,6 +28,15 @@ export interface DashboardMonthlySpend {
 
 export interface DashboardData {
   season: string;
+  onboarding: {
+    plots_count: number;
+    cycles_count: number;
+    expenses_count: number;
+    has_plot: boolean;
+    has_cycle: boolean;
+    has_expense: boolean;
+    completed: boolean;
+  };
   summary: DashboardSummary;
   expense_by_category: DashboardCategorySpend[];
   monthly_spend: DashboardMonthlySpend[];
@@ -88,8 +97,40 @@ function validateDashboardPayload(raw: unknown): DashboardData {
     };
   });
 
+  const rawOnboarding =
+    obj.onboarding && typeof obj.onboarding === 'object'
+      ? (obj.onboarding as Record<string, unknown>)
+      : null;
+
+  const plotsCount =
+    rawOnboarding && typeof rawOnboarding.plots_count === 'number'
+      ? rawOnboarding.plots_count
+      : assertFiniteNumber(s.total_plots, 'summary.total_plots');
+  const cyclesCount =
+    rawOnboarding && typeof rawOnboarding.cycles_count === 'number'
+      ? rawOnboarding.cycles_count
+      : assertFiniteNumber(s.total_cycles, 'summary.total_cycles');
+  const expensesCount =
+    rawOnboarding && typeof rawOnboarding.expenses_count === 'number'
+      ? rawOnboarding.expenses_count
+      : assertFiniteNumber(s.total_expenses_paise, 'summary.total_expenses_paise') > 0
+        ? 1
+        : 0;
+  const hasPlot = Boolean(rawOnboarding?.has_plot ?? plotsCount > 0);
+  const hasCycle = Boolean(rawOnboarding?.has_cycle ?? cyclesCount > 0);
+  const hasExpense = Boolean(rawOnboarding?.has_expense ?? expensesCount > 0);
+
   return {
     season: typeof obj.season === 'string' ? obj.season : 'all',
+    onboarding: {
+      plots_count: plotsCount,
+      cycles_count: cyclesCount,
+      expenses_count: expensesCount,
+      has_plot: hasPlot,
+      has_cycle: hasCycle,
+      has_expense: hasExpense,
+      completed: Boolean(rawOnboarding?.completed ?? (hasPlot && hasCycle && hasExpense))
+    },
     summary: {
       total_plots: assertFiniteNumber(s.total_plots, 'summary.total_plots'),
       total_cycles: assertFiniteNumber(s.total_cycles, 'summary.total_cycles'),

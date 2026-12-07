@@ -72,7 +72,23 @@ export const REPORT_LABEL_KEYS = [
   'partnerSignature',
   'workerSignature',
   'settledBadge',
-  'totalLabel'
+  'totalLabel',
+  'orchardReportTitle',
+  'allOrchardsTitle',
+  'lifetimeSummaryTitle',
+  'cropYearLabel',
+  'establishmentLabel',
+  'maintenanceLabel',
+  'avgAnnualMaintenanceLabel',
+  'breakEvenYearLabel',
+  'breakEvenReached',
+  'breakEvenNotReached',
+  'cumulativeNetLabel',
+  'yearsCountLabel',
+  'yearBreakdownTitle',
+  'harvestSalesTitle',
+  'noOrchardsMessage',
+  'plantingDateLabel'
 ] as const;
 
 export type ReportLabelKey = (typeof REPORT_LABEL_KEYS)[number];
@@ -149,7 +165,23 @@ export const DEFAULT_REPORT_LABELS: Record<ReportLang, ReportLabels> = {
     partnerSignature: 'Partner Signature',
     workerSignature: 'Worker Signature',
     settledBadge: 'Settled Cycle',
-    totalLabel: 'Total'
+    totalLabel: 'Total',
+    orchardReportTitle: 'Multi-Year Orchard Report',
+    allOrchardsTitle: 'All Orchards Report',
+    lifetimeSummaryTitle: 'Lifetime Summary',
+    cropYearLabel: 'Crop Year',
+    establishmentLabel: 'Establishment',
+    maintenanceLabel: 'Maintenance',
+    avgAnnualMaintenanceLabel: 'Avg Annual Maintenance',
+    breakEvenYearLabel: 'Break-Even Year',
+    breakEvenReached: 'This orchard repaid its total cost in {{year}}.',
+    breakEvenNotReached: 'Not yet repaid - {{amount}} still to recover.',
+    cumulativeNetLabel: 'Cumulative Net',
+    yearsCountLabel: 'Crop Years',
+    yearBreakdownTitle: 'Year-by-Year Summary',
+    harvestSalesTitle: 'Harvest & Sales',
+    noOrchardsMessage: 'No orchard crop cycles found on this farm.',
+    plantingDateLabel: 'Planted'
   },
   mr: {
     farmHeaderSubtitle: 'कृषीOS शेत हिशोब अहवाल',
@@ -221,7 +253,23 @@ export const DEFAULT_REPORT_LABELS: Record<ReportLang, ReportLabels> = {
     partnerSignature: 'भागीदार स्वाक्षरी',
     workerSignature: 'मजूर स्वाक्षरी',
     settledBadge: 'हिशोब पूर्ण (Settled)',
-    totalLabel: 'एकूण'
+    totalLabel: 'एकूण',
+    orchardReportTitle: 'बहुवार्षिक फळबाग अहवाल',
+    allOrchardsTitle: 'सर्व फळबागांचा अहवाल',
+    lifetimeSummaryTitle: 'जीवनकाल सारांश',
+    cropYearLabel: 'पीक वर्ष',
+    establishmentLabel: 'स्थापना खर्च',
+    maintenanceLabel: 'देखभाल खर्च',
+    avgAnnualMaintenanceLabel: 'सरासरी वार्षिक देखभाल',
+    breakEvenYearLabel: 'खर्च वसुली वर्ष',
+    breakEvenReached: 'या फळबागेने {{year}} मध्ये एकूण खर्च वसूल केला.',
+    breakEvenNotReached: 'खर्च अद्याप वसूल झालेला नाही - अजून {{amount}} वसूल करणे बाकी.',
+    cumulativeNetLabel: 'संचित निव्वळ नफा',
+    yearsCountLabel: 'पीक वर्षे',
+    yearBreakdownTitle: 'वर्षनिहाय कामगिरी',
+    harvestSalesTitle: 'काढणी व विक्री',
+    noOrchardsMessage: 'या शेतावर कोणतीही फळबाग नोंदवलेली नाही.',
+    plantingDateLabel: 'लागवड दिनांक'
   }
 };
 

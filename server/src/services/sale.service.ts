@@ -2,12 +2,14 @@ import type { Request } from 'express';
 import mongoose from 'mongoose';
 import { z } from 'zod';
 import CropCycle from '../db/models/CropCycle.js';
+import Farm from '../db/models/Farm.js';
 import MandiPrice from '../db/models/MandiPrice.js';
 import PartnerLedger from '../db/models/PartnerLedger.js';
 import Partnership from '../db/models/Partnership.js';
 import Receipt from '../db/models/Receipt.js';
 import Sale from '../db/models/Sale.js';
 import { assertPartnerCycleAccess, getAggregateFarmMatch, getScope } from '../db/scope.js';
+import { resolveCropYear } from '../utils/cropYear.js';
 import { AppError } from '../utils/errors.js';
 import { parseDateInput } from '../utils/pagination.js';
 import { recordAudit } from './auditService.js';
@@ -18,6 +20,7 @@ import {
   postLedgerLines
 } from './ledger.service.js';
 import { normalizeStoredPhotoUrl } from './storage.service.js';
+import { assertNoActivePhiWindow } from './spray.service.js';
 
 export const ALLOWED_DEDUCTION_TYPES = [
   'transport',
@@ -165,6 +168,14 @@ export async function createSaleWithLedger(rawInput: unknown, actor: ServiceActo
 
     const totals = computeSaleTotals(body.quantity, body.rate_paise, body.deductions);
     const saleDate = body.sale_date ? parseDateInput(body.sale_date) : new Date();
+    await assertNoActivePhiWindow(actor.farmId, cycle._id.toString(), saleDate, {
+      checkAppliedRangeOnly: true
+    });
+    const farm = await Farm.findById(actor.farmId)
+      .select('settings.orchard_year_start_month')
+      .session(session)
+      .lean();
+    const cropYear = resolveCropYear(saleDate, farm?.settings?.orchard_year_start_month ?? 4);
     const receivedByUserId = body.received_by_user_id || actor.userId;
 
     const sale = new Sale({
@@ -173,6 +184,7 @@ export async function createSaleWithLedger(rawInput: unknown, actor: ServiceActo
       cycle_id: cycle._id,
       plot_id: body.plot_id ?? cycle.plot_id ?? null,
       sale_date: saleDate,
+      crop_year: cropYear,
       buyer_name: body.buyer_name,
       buyer_type: body.buyer_type,
       lot_no: body.lot_no,

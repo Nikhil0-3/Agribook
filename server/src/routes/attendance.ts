@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import Attendance from '../db/models/Attendance.js';
+import Farm from '../db/models/Farm.js';
 import {
   assertPartnerCycleAccess,
   getScope,
@@ -25,6 +26,7 @@ import {
 import type { ServiceActor } from '../services/expense.service.js';
 import { submitPartnerWrite } from '../services/request.service.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
+import { cropYearDateRange } from '../utils/cropYear.js';
 import { AppError } from '../utils/errors.js';
 import { buildMeta, parseDateInput, parsePagination } from '../utils/pagination.js';
 import { ok } from '../utils/respond.js';
@@ -112,6 +114,17 @@ router.get(
       const startDate = parseDateInput(String(req.query.work_date));
       const endDate = new Date(startDate.getTime() + 86_400_000 - 1);
       extra.work_date = { $gte: startDate, $lte: endDate };
+    } else if (req.query.crop_year !== undefined && req.query.crop_year !== '') {
+      const cy = Number(req.query.crop_year);
+      if (!Number.isInteger(cy)) {
+        throw new AppError(400, 'VALIDATION_FAILED', 'Invalid crop_year');
+      }
+      const scope = getScope(req);
+      const farm = scope.farmId
+        ? await Farm.findById(scope.farmId).select('settings.orchard_year_start_month').lean()
+        : null;
+      const { start, end } = cropYearDateRange(cy, farm?.settings?.orchard_year_start_month ?? 4);
+      extra.work_date = { $gte: start, $lt: end };
     } else if (req.query.from || req.query.to || req.query.date_from || req.query.date_to) {
       const dateCond: Record<string, Date> = {};
       const fromStr = req.query.from || req.query.date_from;

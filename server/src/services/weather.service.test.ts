@@ -4,10 +4,9 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { assertTestDbName, getTestDbConfig } from '../test/dbGuard.js';
 import { _resetNominatimRateLimitForTests } from '../db/nominatimClient.js';
 import CropCycle from '../db/models/CropCycle.js';
-import Expense from '../db/models/Expense.js';
-import ExpenseCategory from '../db/models/ExpenseCategory.js';
 import Farm from '../db/models/Farm.js';
 import Plot from '../db/models/Plot.js';
+import SprayLog from '../db/models/SprayLog.js';
 import User from '../db/models/User.js';
 import UserPlace from '../db/models/UserPlace.js';
 import Village from '../db/models/Village.js';
@@ -55,15 +54,7 @@ describe('weather, NASA POWER fill values, advisories, PHI & places (real test D
     });
     ownerId = owner._id.toString();
 
-    const [plot, cat] = await Promise.all([
-      Plot.create({ farm_id: farm._id, name: `Plot ${tag}`, area: 10 }),
-      ExpenseCategory.create({
-        farm_id: farm._id,
-        name: `Pesticide ${tag}`,
-        local_name: 'कीटकनाशक',
-        group: 'protection'
-      })
-    ]);
+    const plot = await Plot.create({ farm_id: farm._id, name: `Plot ${tag}`, area: 10 });
 
     const cycle = await CropCycle.create({
       farm_id: farm._id,
@@ -76,18 +67,22 @@ describe('weather, NASA POWER fill values, advisories, PHI & places (real test D
     });
     cycleId = cycle._id.toString();
 
-    // Log a spray 2 days ago (Tomato PHI = 7 days -> harvest blocked)
+    // Log a spray 2 days ago in spray_logs (Tomato PHI = 7 days -> harvest blocked until +5d)
     const twoDaysAgo = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000);
     twoDaysAgo.setUTCHours(0, 0, 0, 0);
-    await Expense.create({
+    const safeDate = new Date(twoDaysAgo.getTime() + 7 * 24 * 60 * 60 * 1000);
+    await SprayLog.create({
       farm_id: farm._id,
       cycle_id: cycle._id,
       plot_id: plot._id,
-      category_id: cat._id,
-      description: 'Insecticide spray',
-      amount_paise: 15_000,
-      paid_by_user_id: owner._id,
-      expense_date: twoDaysAgo,
+      applied_on: twoDaysAgo,
+      chemical_name: 'Chlorpyrifos 20EC',
+      dose: 2,
+      dose_unit: 'ml/L',
+      water_litres: 200,
+      phi_days: 7,
+      safe_harvest_date: safeDate,
+      notes: 'Insecticide spray',
       status: 'posted'
     });
   });
@@ -97,8 +92,7 @@ describe('weather, NASA POWER fill values, advisories, PHI & places (real test D
     if (ownerId) await UserPlace.deleteMany({ user_id: ownerId });
     if (farmId) {
       await Promise.all([
-        Expense.deleteMany({ farm_id: farmId }),
-        ExpenseCategory.deleteMany({ farm_id: farmId }),
+        SprayLog.deleteMany({ farm_id: farmId }),
         CropCycle.deleteMany({ farm_id: farmId }),
         Plot.deleteMany({ farm_id: farmId }),
         User.deleteMany({ farm_id: farmId }),

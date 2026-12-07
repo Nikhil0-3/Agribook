@@ -17,6 +17,7 @@ export interface SeedCategoryTemplate {
   default_farmer_pct: number;
   default_partner_pct: number;
   is_labour: boolean;
+  is_establishment?: boolean;
   sort_order: number;
 }
 
@@ -43,7 +44,12 @@ export const GLOBAL_EXPENSE_CATEGORIES: SeedCategoryTemplate[] = [
   { name: 'Packaging', local_name: 'पॅकेजिंग', group: 'packaging', default_bearer: 'both', default_farmer_pct: 50, default_partner_pct: 50, is_labour: false, sort_order: 20 },
   { name: 'Land Rent', local_name: 'जमीन भाडे', group: 'land', default_bearer: 'farmer', default_farmer_pct: 100, default_partner_pct: 0, is_labour: false, sort_order: 21 },
   { name: 'Insurance', local_name: 'पीक विमा', group: 'other', default_bearer: 'both', default_farmer_pct: 50, default_partner_pct: 50, is_labour: false, sort_order: 22 },
-  { name: 'Miscellaneous', local_name: 'इतर खर्च', group: 'other', default_bearer: 'both', default_farmer_pct: 50, default_partner_pct: 50, is_labour: false, sort_order: 23 }
+  { name: 'Miscellaneous', local_name: 'इतर खर्च', group: 'other', default_bearer: 'both', default_farmer_pct: 50, default_partner_pct: 50, is_labour: false, sort_order: 23 },
+  { name: 'Saplings', local_name: 'रोपे', group: 'seeds', default_bearer: 'both', default_farmer_pct: 50, default_partner_pct: 50, is_labour: false, is_establishment: true, sort_order: 24 },
+  { name: 'Drip & Irrigation Installation', local_name: 'ठिबक व सिंचन उभारणी', group: 'irrigation', default_bearer: 'both', default_farmer_pct: 50, default_partner_pct: 50, is_labour: false, is_establishment: true, sort_order: 25 },
+  { name: 'Fencing', local_name: 'कुंपण', group: 'land', default_bearer: 'farmer', default_farmer_pct: 100, default_partner_pct: 0, is_labour: false, is_establishment: true, sort_order: 26 },
+  { name: 'Land Development', local_name: 'जमीन विकास', group: 'land', default_bearer: 'farmer', default_farmer_pct: 100, default_partner_pct: 0, is_labour: false, is_establishment: true, sort_order: 27 },
+  { name: 'Initial Soil Preparation', local_name: 'प्रारंभिक जमीन मशागत', group: 'land', default_bearer: 'both', default_farmer_pct: 50, default_partner_pct: 50, is_labour: false, is_establishment: true, sort_order: 28 }
 ];
 
 export interface SeedCropTemplate {

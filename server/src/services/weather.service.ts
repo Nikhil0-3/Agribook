@@ -6,13 +6,13 @@ import { MAHARASHTRA_PLACES, resolveMaharashtraCoords } from '../db/maharashtraP
 import { lookupNominatimVillage } from '../db/nominatimClient.js';
 import { normalizeGazetteerName, searchLocalVillages } from '../db/villageGazetteer.js';
 import CropCycle from '../db/models/CropCycle.js';
-import Expense from '../db/models/Expense.js';
 import Farm from '../db/models/Farm.js';
 import User from '../db/models/User.js';
 import UserPlace, { type UserPlaceSource } from '../db/models/UserPlace.js';
 import Village from '../db/models/Village.js';
 import WeatherCache from '../db/models/WeatherCache.js';
 import { AppError } from '../utils/errors.js';
+import { getActivePhiWindowForCycle } from './spray.service.js';
 
 const NASA_POWER_URL = 'https://power.larc.nasa.gov/api/temporal/daily/point';
 const OWM_BASE_URL = 'https://api.openweathermap.org/data/2.5';
@@ -62,19 +62,6 @@ export interface WeatherAdvisoryItem {
   action: string;
   date?: string;
 }
-
-const CROP_PHI_DAYS: Record<string, number> = {
-  tomato: 7,
-  cucumber: 5,
-  onion: 10,
-  grapes: 14,
-  mango: 14,
-  pomegranate: 14,
-  sugarcane: 21,
-  soybean: 14,
-  banana: 14,
-  chilli: 7
-};
 
 export function isWeatherApiConfigured(): boolean {
   return Boolean((process.env.WEATHER_API_KEY ?? env.WEATHER_API_KEY)?.trim());
@@ -845,46 +832,19 @@ export async function getWeatherAdvisories(params: {
       .lean();
 
     if (cycle) {
-      const expenses = await Expense.find({
-        farm_id: params.farmId,
-        cycle_id: cycle._id,
-        status: { $ne: 'void' }
-      })
-        .populate('category_id', 'name group')
-        .sort({ expense_date: -1 })
-        .limit(50)
-        .lean();
-
-      const sprayExpense = expenses.find((e) => {
-        const cat = e.category_id as unknown as { name?: string; group?: string } | null;
-        if (cat?.group === 'protection') return true;
-        const text = `${cat?.name ?? ''} ${e.description ?? ''}`.toLowerCase();
-        return /spray|pesticide|fungicide|insecticide|herbicide/.test(text);
-      });
-
-      if (sprayExpense) {
-        const cropKey = cycle.crop_name.trim().toLowerCase();
-        const phiDays = CROP_PHI_DAYS[cropKey] ?? 7;
-        const sprayDate = new Date(sprayExpense.expense_date);
-        const safeDate = new Date(sprayDate.getTime() + phiDays * 24 * 60 * 60 * 1000);
-        const nowMidnight = new Date();
-        nowMidnight.setUTCHours(0, 0, 0, 0);
-
-        if (safeDate.getTime() > nowMidnight.getTime()) {
-          const safeStr = safeDate.toISOString().slice(0, 10);
-          const sprayStr = sprayDate.toISOString().slice(0, 10);
-          advisories.unshift({
-            code: 'SPRAY_PHI_BLOCKED',
-            severity: 'critical',
-            date: safeStr,
-            statement: isMr
-              ? `${sprayStr} रोजी फवारणी केली आहे (${phiDays} दिवस प्रतीक्षा कालावधी) — ${safeStr} पर्यंत काढणी करू नका.`
-              : `Spray logged on ${sprayStr} (${phiDays}-day pre-harvest interval) - harvest is blocked until ${safeStr}.`,
-            action: isMr
-              ? `${safeStr} नंतरच मालाची काढणी व विक्री करा.`
-              : `Delay harvesting ${cycle.crop_name} until ${safeStr}.`
-          });
-        }
+      const phi = await getActivePhiWindowForCycle(params.farmId, cycle._id.toString());
+      if (phi) {
+        advisories.unshift({
+          code: 'SPRAY_PHI_BLOCKED',
+          severity: 'critical',
+          date: phi.safe_harvest_date,
+          statement: isMr
+            ? `${phi.applied_on} रोजी ${phi.chemical_name} फवारणी केली आहे (${phi.phi_days} दिवस प्रतीक्षा कालावधी) — ${phi.safe_harvest_date} पर्यंत काढणी करू नका.`
+            : `${phi.chemical_name} sprayed on ${phi.applied_on} (${phi.phi_days}-day pre-harvest interval) - harvest is blocked until ${phi.safe_harvest_date}.`,
+          action: isMr
+            ? `${phi.safe_harvest_date} नंतरच ${cycle.crop_name} पिकाची काढणी करा.`
+            : `Delay harvesting ${cycle.crop_name} until ${phi.safe_harvest_date}.`
+        });
       }
     }
   }

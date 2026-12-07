@@ -11,6 +11,7 @@ import {
   getYourCropsToday,
   listCommoditiesMaster,
   listMarketMandis,
+  listMarketSyncRuns,
   searchMarketCommodities,
   syncFarmMandiPrices,
   updateCommodityMaster
@@ -157,6 +158,15 @@ router.get(
   asyncHandler(async (req, res) => {
     const data = await getYourCropsToday(req);
     ok(res, data);
+  })
+);
+
+router.get(
+  '/sync-runs',
+  asyncHandler(async (req, res) => {
+    const rawLimit = req.query.limit ? Number(req.query.limit) : 20;
+    const runs = await listMarketSyncRuns(Number.isFinite(rawLimit) ? rawLimit : 20);
+    ok(res, runs);
   })
 );
 

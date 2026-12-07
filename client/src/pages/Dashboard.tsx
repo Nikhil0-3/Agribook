@@ -1,6 +1,8 @@
 import React, { useMemo } from 'react';
 import {
   ArrowRight,
+  CheckCircle2,
+  Circle,
   Clock,
   Coins,
   MapPin,
@@ -44,6 +46,7 @@ import { LazyChart } from '../components/ui/LazyChart';
 import { useCapability } from '../hooks/useCapability';
 import { formatINR } from '../lib/money';
 import { useSeasonFilter } from '../lib/season';
+import { useAuthStore } from '../stores/authStore';
 
 const CHART_PALETTE = [
   'var(--color-brand)',
@@ -72,6 +75,7 @@ export default function Dashboard() {
   const { t, i18n } = useTranslation();
   const navigate = useNavigate();
   const isMarathi = i18n.language === 'mr';
+  const currentUser = useAuthStore((s) => s.user);
   const canWriteCycle = useCapability('cycle.write');
   const { season, setSeason, withSeason } = useSeasonFilter();
 
@@ -177,7 +181,31 @@ export default function Dashboard() {
     );
   }
 
-  const { summary } = dashboard;
+  const { summary, onboarding } = dashboard;
+  const showFirstRun = currentUser?.role === 'owner' && !onboarding.completed;
+  const onboardingSteps = [
+    {
+      key: 'plot',
+      done: onboarding.has_plot,
+      title: t('dashboardPage.onboardingStep1Title'),
+      hint: t('dashboardPage.onboardingStep1Hint'),
+      to: withSeason('/plots')
+    },
+    {
+      key: 'cycle',
+      done: onboarding.has_cycle,
+      title: t('dashboardPage.onboardingStep2Title'),
+      hint: t('dashboardPage.onboardingStep2Hint'),
+      to: withSeason('/cycles/new')
+    },
+    {
+      key: 'expense',
+      done: onboarding.has_expense,
+      title: t('dashboardPage.onboardingStep3Title'),
+      hint: t('dashboardPage.onboardingStep3Hint'),
+      to: withSeason('/expenses')
+    }
+  ];
   const pendingCount = authMe.pending_requests_count;
   const netTone =
     summary.net_profit_paise > 0
@@ -222,6 +250,52 @@ export default function Dashboard() {
       />
 
       <WeatherDashboardCard />
+
+      {showFirstRun ? (
+        <SectionCard
+          title={t('dashboardPage.onboardingTitle')}
+          subtitle={t('dashboardPage.onboardingSubtitle')}
+        >
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            {onboardingSteps.map((step) => (
+              <Link
+                key={step.key}
+                to={step.to}
+                className={`block rounded-card border p-4 transition-colors min-h-[44px] ${
+                  step.done
+                    ? 'border-brand-600/30 bg-brand-50/70'
+                    : 'border-sand-200 bg-white hover:border-brand-500'
+                }`}
+              >
+                <div className="flex items-start gap-2.5">
+                  {step.done ? (
+                    <CheckCircle2
+                      className="w-5 h-5 text-brand-700 mt-0.5 shrink-0"
+                      aria-hidden="true"
+                    />
+                  ) : (
+                    <Circle
+                      className="w-5 h-5 text-ink-400 mt-0.5 shrink-0"
+                      aria-hidden="true"
+                    />
+                  )}
+                  <div className="min-w-0 flex-1">
+                    <div
+                      className={`text-sm font-semibold ${
+                        step.done ? 'line-through text-ink-500' : 'text-ink-900'
+                      }`}
+                    >
+                      {step.title}
+                    </div>
+                    <div className="text-caption text-ink-500 mt-0.5">{step.hint}</div>
+                  </div>
+                  <ArrowRight className="w-4 h-4 text-ink-400 mt-0.5 shrink-0" aria-hidden="true" />
+                </div>
+              </Link>
+            ))}
+          </div>
+        </SectionCard>
+      ) : null}
 
       {/* Header Row: Financial KPIs */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">

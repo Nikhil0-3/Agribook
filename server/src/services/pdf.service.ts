@@ -5,6 +5,7 @@ import PDFDocument from 'pdfkit';
 import { resolveReportLabels, type ReportLang, type ReportLabels } from '../config/reportLabels.js';
 import type {
   CyclePnlReport,
+  OrchardPdfReport,
   PartnerStatementReport,
   ReceivablesReportResult,
   WorkerStatementReport
@@ -384,7 +385,7 @@ function finalizeFootersAndToBuffer(
     const generatedDate = formatPdfDate(new Date());
     for (let i = 0; i < range.count; i += 1) {
       doc.switchToPage(range.start + i);
-      const footerY = A4_HEIGHT - 30;
+      const footerY = A4_HEIGHT - 48;
       doc
         .moveTo(MARGIN_PT, footerY - 6)
         .lineTo(MARGIN_PT + CONTENT_WIDTH, footerY - 6)
@@ -770,6 +771,283 @@ export async function generateReceivablesPdfBuffer(
       formatPdfMoney(report.summary.total_outstanding_paise, lang)
     ]
   );
+
+  return finalizeFootersAndToBuffer(doc, labels);
+}
+
+function appendOrchardToDoc(
+  doc: PDFKit.PDFDocument,
+  report: OrchardPdfReport,
+  labels: ReportLabels,
+  lang: ReportLang,
+  addLeadingPageBreak: boolean
+): void {
+  if (addLeadingPageBreak) {
+    doc.addPage();
+  }
+
+  const farmLoc = [report.farm?.village, report.farm?.district].filter(Boolean).join(', ');
+  const cropDisplay =
+    lang === 'mr' && report.cycle.crop_local_name
+      ? report.cycle.crop_local_name
+      : report.cycle.crop_name;
+
+  const subtitleParts = [
+    cropDisplay,
+    report.cycle.variety ? report.cycle.variety : '',
+    report.cycle.plot_name ? report.cycle.plot_name : '',
+    report.cycle.planting_date
+      ? `${labels.plantingDateLabel}: ${formatPdfDate(report.cycle.planting_date)}`
+      : ''
+  ].filter(Boolean);
+
+  let y = drawDocumentHeader(doc, {
+    farmName: report.farm?.name ?? 'KrishiOS',
+    farmLocation: farmLoc,
+    title: labels.orchardReportTitle,
+    subtitle: subtitleParts.join(' · ')
+  });
+
+  const { summary } = report;
+  y = drawKeyValueRow(doc, y, [
+    { label: labels.totalCostLabel, value: formatPdfMoney(summary.lifetime.total_expenses_paise, lang) },
+    { label: labels.netRevenueLabel, value: formatPdfMoney(summary.lifetime.total_revenue_paise, lang) },
+    { label: labels.grossProfitLabel, value: formatPdfMoney(summary.lifetime.net_paise, lang), bold: true },
+    {
+      label: labels.harvestedWeightLabel,
+      value: summary.lifetime.harvest_kg > 0 ? `${summary.lifetime.harvest_kg} kg` : '-'
+    }
+  ]);
+
+  y = drawKeyValueRow(doc, y, [
+    { label: labels.establishmentLabel, value: formatPdfMoney(summary.establishment_paise, lang) },
+    { label: labels.maintenanceLabel, value: formatPdfMoney(summary.maintenance_paise, lang) },
+    {
+      label: labels.avgAnnualMaintenanceLabel,
+      value: formatPdfMoney(summary.average_annual_maintenance_paise, lang)
+    },
+    {
+      label: labels.costPerKgLabel,
+      value:
+        summary.lifetime.cost_per_kg_paise !== null
+          ? formatPdfMoney(summary.lifetime.cost_per_kg_paise, lang)
+          : '-'
+    }
+  ]);
+
+  const remainingToRecover = Math.max(
+    0,
+    summary.lifetime.total_expenses_paise - summary.lifetime.total_revenue_paise
+  );
+  const breakEvenText =
+    summary.break_even_year !== null
+      ? labels.breakEvenReached.replace('{{year}}', String(summary.break_even_year))
+      : labels.breakEvenNotReached.replace(
+          '{{amount}}',
+          formatPdfMoney(remainingToRecover, lang)
+        );
+
+  doc
+    .rect(MARGIN_PT, y, CONTENT_WIDTH, 28)
+    .fill(summary.break_even_year !== null ? '#E9F5EE' : '#FDF3E7');
+  doc
+    .rect(MARGIN_PT, y, CONTENT_WIDTH, 28)
+    .strokeColor(summary.break_even_year !== null ? '#B7DFC7' : '#EED2A4')
+    .lineWidth(0.75)
+    .stroke();
+  drawMixedText(doc, breakEvenText, MARGIN_PT + 10, y + 8, {
+    size: 9.2,
+    bold: true,
+    color: summary.break_even_year !== null ? '#1F5B3A' : '#8A5300',
+    width: CONTENT_WIDTH - 20
+  });
+  y += 38;
+
+  drawMixedText(doc, labels.yearBreakdownTitle, MARGIN_PT, y, {
+    size: 11,
+    bold: true,
+    color: '#10201A',
+    width: CONTENT_WIDTH
+  });
+  y += 18;
+
+  if (summary.years.length > 0) {
+    drawTable(
+      doc,
+      y,
+      [
+        { header: labels.cropYearLabel, width: CONTENT_WIDTH * 0.11 },
+        { header: labels.establishmentLabel, width: CONTENT_WIDTH * 0.16, align: 'right' },
+        { header: labels.maintenanceLabel, width: CONTENT_WIDTH * 0.16, align: 'right' },
+        { header: labels.totalCostLabel, width: CONTENT_WIDTH * 0.15, align: 'right' },
+        { header: labels.netRevenueLabel, width: CONTENT_WIDTH * 0.15, align: 'right' },
+        { header: labels.grossProfitLabel, width: CONTENT_WIDTH * 0.15, align: 'right' },
+        { header: labels.harvestedWeightLabel, width: CONTENT_WIDTH * 0.12, align: 'right' }
+      ],
+      summary.years.map((yr) => [
+        String(yr.crop_year),
+        formatPdfMoney(yr.establishment_paise, lang),
+        formatPdfMoney(yr.maintenance_paise, lang),
+        formatPdfMoney(yr.total_expenses_paise, lang),
+        formatPdfMoney(yr.total_revenue_paise, lang),
+        formatPdfMoney(yr.net_paise, lang),
+        yr.harvest_kg > 0 ? `${yr.harvest_kg} kg` : '-'
+      ]),
+      [
+        labels.totalLabel,
+        formatPdfMoney(summary.establishment_paise, lang),
+        formatPdfMoney(summary.maintenance_paise, lang),
+        formatPdfMoney(summary.lifetime.total_expenses_paise, lang),
+        formatPdfMoney(summary.lifetime.total_revenue_paise, lang),
+        formatPdfMoney(summary.lifetime.net_paise, lang),
+        summary.lifetime.harvest_kg > 0 ? `${summary.lifetime.harvest_kg} kg` : '-'
+      ]
+    );
+  }
+
+  const cumulativeMap = new Map(summary.cumulative.map((c) => [c.crop_year, c.cumulative_net_paise]));
+
+  for (const yr of summary.years) {
+    doc.addPage();
+    const yearDetails = report.year_details[yr.crop_year] ?? { categories: [], sales: [] };
+    const dateSpan =
+      yr.first_activity && yr.last_activity
+        ? `${formatPdfDate(yr.first_activity)} - ${formatPdfDate(yr.last_activity)}`
+        : labels.allDatesLabel;
+
+    let yy = drawDocumentHeader(doc, {
+      farmName: report.farm?.name ?? 'KrishiOS',
+      farmLocation: farmLoc,
+      title: `${cropDisplay} - ${labels.cropYearLabel} ${yr.crop_year}`,
+      subtitle: `${labels.periodLabel}: ${dateSpan}`
+    });
+
+    yy = drawKeyValueRow(doc, yy, [
+      { label: labels.totalCostLabel, value: formatPdfMoney(yr.total_expenses_paise, lang) },
+      { label: labels.establishmentLabel, value: formatPdfMoney(yr.establishment_paise, lang) },
+      { label: labels.maintenanceLabel, value: formatPdfMoney(yr.maintenance_paise, lang) },
+      { label: labels.netRevenueLabel, value: formatPdfMoney(yr.total_revenue_paise, lang) }
+    ]);
+
+    yy = drawKeyValueRow(doc, yy, [
+      { label: labels.grossProfitLabel, value: formatPdfMoney(yr.net_paise, lang), bold: true },
+      {
+        label: labels.harvestedWeightLabel,
+        value: yr.harvest_kg > 0 ? `${yr.harvest_kg} kg` : '-'
+      },
+      {
+        label: labels.costPerKgLabel,
+        value: yr.cost_per_kg_paise !== null ? formatPdfMoney(yr.cost_per_kg_paise, lang) : '-'
+      },
+      {
+        label: labels.cumulativeNetLabel,
+        value: formatPdfMoney(cumulativeMap.get(yr.crop_year) ?? 0, lang),
+        bold: true
+      }
+    ]);
+
+    drawMixedText(doc, labels.categoryBreakdownTitle, MARGIN_PT, yy, {
+      size: 10.5,
+      bold: true,
+      color: '#10201A',
+      width: CONTENT_WIDTH
+    });
+    yy += 16;
+
+    if (yearDetails.categories.length === 0) {
+      drawMixedText(doc, labels.noExpensesTitle, MARGIN_PT, yy, {
+        size: 9,
+        color: '#55655C',
+        width: CONTENT_WIDTH
+      });
+      yy += 20;
+    } else {
+      // Cap category rows on each year page to preserve strictly 1 page per crop year
+      const maxCats = yearDetails.categories.slice(0, 10);
+      yy = drawTable(
+        doc,
+        yy,
+        [
+          { header: labels.colCategory, width: CONTENT_WIDTH * 0.48 },
+          { header: labels.colType, width: CONTENT_WIDTH * 0.24 },
+          { header: labels.colAmount, width: CONTENT_WIDTH * 0.28, align: 'right' }
+        ],
+        maxCats.map((cat) => [
+          lang === 'mr' && cat.local_name ? cat.local_name : cat.category_name,
+          cat.is_establishment ? labels.establishmentLabel : labels.maintenanceLabel,
+          formatPdfMoney(cat.total_paise, lang)
+        ]),
+        [labels.totalLabel, '', formatPdfMoney(yr.total_expenses_paise, lang)]
+      );
+    }
+
+    if (yearDetails.sales.length > 0 && yy + 80 <= PAGE_BOTTOM_LIMIT) {
+      drawMixedText(doc, labels.harvestSalesTitle, MARGIN_PT, yy, {
+        size: 10.5,
+        bold: true,
+        color: '#10201A',
+        width: CONTENT_WIDTH
+      });
+      yy += 16;
+      const maxSales = yearDetails.sales.slice(0, 5);
+      drawTable(
+        doc,
+        yy,
+        [
+          { header: labels.colDate, width: CONTENT_WIDTH * 0.2 },
+          { header: labels.colBuyer, width: CONTENT_WIDTH * 0.36 },
+          { header: labels.colUnits, width: CONTENT_WIDTH * 0.2, align: 'right' },
+          { header: labels.colAmount, width: CONTENT_WIDTH * 0.24, align: 'right' }
+        ],
+        maxSales.map((s) => [
+          formatPdfDate(s.sale_date),
+          s.buyer_name,
+          `${s.quantity} ${s.unit}`,
+          formatPdfMoney(s.net_paise, lang)
+        ]),
+        [labels.totalLabel, '', yr.harvest_kg > 0 ? `${yr.harvest_kg} kg` : '', formatPdfMoney(yr.total_revenue_paise, lang)]
+      );
+    }
+  }
+}
+
+export async function generateOrchardPdfBuffer(
+  report: OrchardPdfReport,
+  lang: ReportLang,
+  customLabels?: unknown
+): Promise<Buffer> {
+  const labels = resolveReportLabels(lang, customLabels);
+  const doc = createDocContext();
+  appendOrchardToDoc(doc, report, labels, lang, false);
+  return finalizeFootersAndToBuffer(doc, labels);
+}
+
+export async function generateAllOrchardsPdfBuffer(
+  payload: { farm: OrchardPdfReport['farm']; orchards: OrchardPdfReport[] },
+  lang: ReportLang,
+  customLabels?: unknown
+): Promise<Buffer> {
+  const labels = resolveReportLabels(lang, customLabels);
+  const doc = createDocContext();
+  const farmLoc = [payload.farm?.village, payload.farm?.district].filter(Boolean).join(', ');
+
+  if (payload.orchards.length === 0) {
+    const y = drawDocumentHeader(doc, {
+      farmName: payload.farm?.name ?? 'KrishiOS',
+      farmLocation: farmLoc,
+      title: labels.allOrchardsTitle,
+      subtitle: ''
+    });
+    drawMixedText(doc, labels.noOrchardsMessage, MARGIN_PT, y + 8, {
+      size: 10,
+      color: '#55655C'
+    });
+    return finalizeFootersAndToBuffer(doc, labels);
+  }
+
+  payload.orchards.forEach((orchard, index) => {
+    appendOrchardToDoc(doc, orchard, labels, lang, index > 0);
+  });
 
   return finalizeFootersAndToBuffer(doc, labels);
 }
