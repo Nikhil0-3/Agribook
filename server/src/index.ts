@@ -43,6 +43,7 @@ import {
   startOverdueReceivablesJob,
   stopOverdueReceivablesJob
 } from './jobs/overdueReceivables.job.js';
+import { startMandiRetentionJob, stopMandiRetentionJob } from './jobs/mandiRetention.job.js';
 import { startSyncMandiJob, stopSyncMandiJob } from './jobs/syncMandi.job.js';
 
 export function createApp() {
@@ -136,6 +137,7 @@ async function start(): Promise<void> {
   } else {
     startExpireRequestsJob();
     startSyncMandiJob();
+    startMandiRetentionJob();
     startOverdueReceivablesJob();
   }
 }
@@ -144,6 +146,7 @@ async function shutdown(signal: string): Promise<void> {
   logger.info({ signal }, 'Shutdown signal received');
   stopExpireRequestsJob();
   stopSyncMandiJob();
+  stopMandiRetentionJob();
   stopOverdueReceivablesJob();
 
   if (server) {

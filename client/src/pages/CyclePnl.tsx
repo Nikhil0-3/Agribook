@@ -13,7 +13,11 @@ import {
 import { Cell, Pie, PieChart, ResponsiveContainer, Tooltip } from 'recharts';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { useCyclePnlReport } from '../api/reports';
+import {
+  buildPdfLabelsDict,
+  fetchReportPrintHtml,
+  useCyclePnlReport
+} from '../api/reports';
 import {
   ReportPreviewModal,
   type ReportPreviewTarget
@@ -30,6 +34,7 @@ import {
 } from '../components/ui';
 import { LazyChart } from '../components/ui/LazyChart';
 import { formatINR } from '../lib/money';
+import { openAndPrintAsyncHtml } from '../lib/printHtml';
 import { useSeasonFilter } from '../lib/season';
 
 const GROUP_PALETTE = [
@@ -152,7 +157,20 @@ export default function CyclePnl() {
               variant="secondary"
               size="sm"
               leftIcon={<Printer className="w-4 h-4" aria-hidden="true" />}
-              onClick={() => window.print()}
+              onClick={() => {
+                if (isMr) {
+                  void openAndPrintAsyncHtml(
+                    () =>
+                      fetchReportPrintHtml(`/reports/cycle/${report.cycle.id}/print`, {
+                        lang: 'mr',
+                        labels: buildPdfLabelsDict(t)
+                      }),
+                    { loadingMessage: t('reportsPage.generatingPreview') }
+                  ).catch(() => window.print());
+                  return;
+                }
+                window.print();
+              }}
             >
               {t('statement.printBtn')}
             </Button>

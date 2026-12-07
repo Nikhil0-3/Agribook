@@ -20,6 +20,8 @@ const auditLogSchema = new Schema(
   }
 );
 
+auditLogSchema.index({ created_at: 1 }, { expireAfterSeconds: 730 * 24 * 60 * 60 });
+
 export type AuditLogDoc = InferSchemaType<typeof auditLogSchema>;
 
 const AuditLog: Model<AuditLogDoc> =

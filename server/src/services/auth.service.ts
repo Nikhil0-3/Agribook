@@ -15,6 +15,11 @@ const OTP_TTL_MS = 10 * 60 * 1000;
 const OTP_WINDOW_MS = 60 * 60 * 1000;
 const OTP_MAX_PER_HOUR = 3;
 
+function digestRefreshToken(token: string): string {
+  // Hash full JWT with SHA-256 (64 hex chars) before bcrypt so bcrypt's 72-byte limit never ignores jti/exp/sig.
+  return crypto.createHash('sha256').update(token, 'utf8').digest('hex');
+}
+
 export interface SessionResponse {
   token: string;
   refresh_token: string;
@@ -113,7 +118,7 @@ async function issueSessionForUser(userId: string): Promise<SessionResponse> {
     { expiresIn: '30d' }
   );
 
-  user.refresh_token_hash = await bcrypt.hash(refreshToken, 10);
+  user.refresh_token_hash = await bcrypt.hash(digestRefreshToken(refreshToken), 10);
   user.last_login_at = new Date();
   await user.save();
 
@@ -290,7 +295,7 @@ export async function refreshAuthSession(refreshToken: string): Promise<SessionR
     throw new AppError(401, 'UNAUTHENTICATED', 'Refresh session revoked or inactive');
   }
 
-  const matches = await bcrypt.compare(refreshToken, user.refresh_token_hash);
+  const matches = await bcrypt.compare(digestRefreshToken(refreshToken), user.refresh_token_hash);
   if (!matches) {
     user.refresh_token_hash = '';
     await user.save();

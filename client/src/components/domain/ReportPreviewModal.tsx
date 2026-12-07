@@ -9,6 +9,7 @@ import {
   requestReportShareLink,
   toPrintHtmlPath
 } from '../../api/reports';
+import { openAndPrintAsyncHtml, openAsyncUrl, printHtmlInIframe } from '../../lib/printHtml';
 import { Button, Modal, notify } from '../ui';
 
 export interface ReportPreviewTarget {
@@ -135,8 +136,23 @@ export function ReportPreviewModal({ open, target, onClose }: ReportPreviewModal
     if (win) {
       win.focus();
       win.print();
-    } else if (blobUrl) {
-      window.open(blobUrl, '_blank', 'noopener,noreferrer');
+      return;
+    }
+    if (printHtml) {
+      void printHtmlInIframe(printHtml);
+      return;
+    }
+    if (target) {
+      void openAndPrintAsyncHtml(
+        () =>
+          fetchReportPrintHtml(toPrintHtmlPath(target.pdfPath), {
+            lang: 'mr',
+            from: target.from,
+            to: target.to,
+            labels: buildPdfLabelsDict(t)
+          }),
+        { loadingMessage: t('reportsPage.generatingPreview') }
+      );
     }
   };
 
@@ -166,8 +182,10 @@ export function ReportPreviewModal({ open, target, onClose }: ReportPreviewModal
 
   const handleWhatsappShare = async () => {
     try {
-      const msg = await ensureShareMessage();
-      window.open(buildWhatsappShareHref(msg), '_blank', 'noopener,noreferrer');
+      await openAsyncUrl(async () => {
+        const msg = await ensureShareMessage();
+        return buildWhatsappShareHref(msg);
+      });
     } catch (err) {
       notify.error(err instanceof Error ? err.message : t('plots.loadError'));
     }

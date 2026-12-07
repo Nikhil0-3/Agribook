@@ -2,14 +2,18 @@ import axios from 'axios';
 import mongoose from 'mongoose';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { assertTestDbName, getTestDbConfig } from '../test/dbGuard.js';
+import AuditLog from '../db/models/AuditLog.js';
 import Crop from '../db/models/Crop.js';
 import CropCycle from '../db/models/CropCycle.js';
 import Farm from '../db/models/Farm.js';
 import MandiPrice from '../db/models/MandiPrice.js';
+import MandiPriceMonthly from '../db/models/MandiPriceMonthly.js';
 import MarketSyncRun from '../db/models/MarketSyncRun.js';
+import Notification from '../db/models/Notification.js';
 import Plot from '../db/models/Plot.js';
 import Sale from '../db/models/Sale.js';
 import User from '../db/models/User.js';
+import { runMandiRetentionJob } from '../jobs/mandiRetention.job.js';
 import { runMandiSyncAllFarms } from '../jobs/syncMandi.job.js';
 import {
   assertMarketConfigured,
@@ -482,6 +486,89 @@ describe('mandi service mapper, upserts, trend, and config guard (real test DB)'
         MandiPrice.deleteMany({ market: { $in: [`APMC Global1 ${tag}`, `APMC Global2 ${tag}`] } }),
         MarketSyncRun.deleteMany({}),
         Farm.deleteMany({ _id: { $in: [farm2._id, farm3._id] } })
+      ]);
+    }
+  });
+
+  it('prunes 120-day-old mandi_prices into mandi_price_monthly, serves trend from aggregate, and defines retention/index specs', async () => {
+    const oldMarket = `APMC Retention ${tag}`;
+    const oldCommodity = `RetainOnion-${tag}`;
+    const oldKey = oldCommodity.toLowerCase();
+    const now = new Date();
+    const d120 = new Date(
+      Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - 120, 0, 0, 0, 0)
+    );
+    const expectedMonth = d120.toISOString().slice(0, 7);
+
+    await MandiPrice.create({
+      commodity: oldCommodity,
+      commodity_key: oldKey,
+      market: oldMarket,
+      district: 'Nashik',
+      state: 'Maharashtra',
+      arrival_date: d120,
+      min_paise: 110_000,
+      max_paise: 190_000,
+      modal_paise: 150_000,
+      unit: 'quintal',
+      fetched_at: new Date()
+    });
+
+    const beforeCount = await MandiPrice.countDocuments({ commodity_key: oldKey, market: oldMarket });
+    expect(beforeCount).toBe(1);
+
+    const prevKey = process.env.APMC_API_KEY;
+    process.env.APMC_API_KEY = 'test-key-present';
+    try {
+      const retentionRes = await runMandiRetentionJob({ retentionDays: 90, now });
+      expect(retentionRes.rows_deleted).toBeGreaterThanOrEqual(1);
+      expect(retentionRes.rows_aggregated).toBeGreaterThanOrEqual(1);
+
+      const afterCount = await MandiPrice.countDocuments({ commodity_key: oldKey, market: oldMarket });
+      expect(afterCount).toBe(0);
+
+      const monthlyDoc = await MandiPriceMonthly.findOne({
+        commodity_key: oldKey,
+        market: oldMarket,
+        month: expectedMonth
+      }).lean();
+      expect(monthlyDoc).toBeTruthy();
+      expect(monthlyDoc?.sample_count).toBe(1);
+      expect(monthlyDoc?.modal_paise).toBe(150_000);
+
+      const trend = await getMarketTrend({
+        farmId,
+        commodity: oldCommodity,
+        market: oldMarket,
+        days: 150
+      });
+      expect(trend.points.length).toBeGreaterThanOrEqual(1);
+      expect(trend.points[0]?.modal_paise).toBe(150_000);
+      expect(trend.points[0]?.source).toBe('monthly_aggregate');
+
+      // Assert index and TTL definitions
+      const mandiIndexes = MandiPrice.schema.indexes();
+      expect(
+        mandiIndexes.some(
+          ([fields]) =>
+            fields.commodity_key === 1 && fields.district === 1 && fields.arrival_date === -1
+        )
+      ).toBe(true);
+
+      const notifTtl = Notification.schema
+        .indexes()
+        .find(([fields, opts]) => fields.created_at === 1 && typeof opts?.expireAfterSeconds === 'number');
+      expect(notifTtl?.[1]?.expireAfterSeconds).toBe(90 * 24 * 60 * 60);
+
+      const auditTtl = AuditLog.schema
+        .indexes()
+        .find(([fields, opts]) => fields.created_at === 1 && typeof opts?.expireAfterSeconds === 'number');
+      expect(auditTtl?.[1]?.expireAfterSeconds).toBe(730 * 24 * 60 * 60);
+    } finally {
+      process.env.APMC_API_KEY = prevKey;
+      await Promise.all([
+        MandiPrice.deleteMany({ commodity_key: oldKey }),
+        MandiPriceMonthly.deleteMany({ commodity_key: oldKey })
       ]);
     }
   });

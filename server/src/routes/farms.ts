@@ -1,7 +1,11 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { authenticate, requireCapability } from '../middleware/auth.js';
-import { getCurrentFarm, updateCurrentFarm } from '../services/farm.service.js';
+import { authenticate, authorize, requireCapability } from '../middleware/auth.js';
+import {
+  exportCurrentFarmArchive,
+  getCurrentFarm,
+  updateCurrentFarm
+} from '../services/farm.service.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { ok } from '../utils/respond.js';
 
@@ -44,6 +48,23 @@ router.patch(
     const body = updateFarmSchema.parse(req.body);
     const farm = await updateCurrentFarm(req, body);
     ok(res, farm);
+  })
+);
+
+const exportQuerySchema = z.object({
+  format: z.enum(['json', 'csv']).optional().default('json')
+});
+
+router.get(
+  '/current/export',
+  authorize('owner'),
+  asyncHandler(async (req, res) => {
+    const { format } = exportQuerySchema.parse({ format: req.query.format });
+    const exported = await exportCurrentFarmArchive(req, format);
+    res.setHeader('Content-Type', 'application/zip');
+    res.setHeader('Content-Disposition', `attachment; filename="${exported.filename}"`);
+    res.setHeader('Content-Length', String(exported.buffer.length));
+    res.send(exported.buffer);
   })
 );
 

@@ -20,6 +20,7 @@ import {
   fetchReportPrintHtml
 } from '../../api/reports';
 import { formatINR } from '../../lib/money';
+import { openAndPrintAsyncHtml } from '../../lib/printHtml';
 import { Button, Card, EmptyState, SectionCard, StatCard, notify } from '../ui';
 import { LazyChart } from '../ui/LazyChart';
 
@@ -49,19 +50,14 @@ export function OrchardYearsTab({ cycleId, selectedYear, onSelectYear }: Orchard
     setDownloadingLang(lang);
     try {
       if (lang === 'mr') {
-        const html = await fetchReportPrintHtml(`/reports/orchard/print?cycle_id=${cycleId}`, {
-          lang: 'mr',
-          labels: buildPdfLabelsDict(t)
-        });
-        const printWin = window.open('', '_blank');
-        if (printWin) {
-          printWin.document.open();
-          printWin.document.write(html);
-          printWin.document.close();
-          printWin.focus();
-        } else {
-          window.print();
-        }
+        await openAndPrintAsyncHtml(
+          () =>
+            fetchReportPrintHtml(`/reports/orchard/print?cycle_id=${cycleId}`, {
+              lang: 'mr',
+              labels: buildPdfLabelsDict(t)
+            }),
+          { loadingMessage: t('reportsPage.generatingPreview') }
+        );
         return;
       }
 

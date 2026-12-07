@@ -27,6 +27,8 @@ const notificationSchema = new Schema(
 );
 
 notificationSchema.index({ user_id: 1, read_at: 1, created_at: -1 });
+// Automatically expire notifications after 90 days
+notificationSchema.index({ created_at: 1 }, { expireAfterSeconds: 90 * 24 * 60 * 60 });
 
 export type NotificationDoc = InferSchemaType<typeof notificationSchema>;
 

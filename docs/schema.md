@@ -492,6 +492,7 @@ Generated from Mongoose models in `server/src/db/models/`. Every collection uses
 
 **Indexes:**
 - `{"farm_id":1}` ({"background":true})
+- `{"created_at":1}` ({"expireAfterSeconds":63072000,"background":true}) — 730-day TTL
 
 ## 18. `notifications`
 
@@ -519,6 +520,7 @@ Generated from Mongoose models in `server/src/db/models/`. Every collection uses
 **Indexes:**
 - `{"user_id":1}` ({"background":true})
 - `{"farm_id":1}` ({"background":true})
+- `{"created_at":1}` ({"expireAfterSeconds":7776000,"background":true}) — 90-day TTL
 
 ## 19. `mandi_prices`
 
@@ -547,6 +549,30 @@ Generated from Mongoose models in `server/src/db/models/`. Every collection uses
 - `{"commodity_key":1,"market":1,"arrival_date":1}` ({"unique":true,"background":true})
 - `{"arrival_date":-1,"commodity_key":1}` ({"background":true})
 - `{"market":1,"arrival_date":-1}` ({"background":true})
+- `{"commodity_key":1,"district":1,"arrival_date":-1}` ({"background":true})
+
+## 19b. `mandi_price_monthly`
+
+**Purpose:** Monthly rolled-up mandi price averages preserved after raw `mandi_prices` older than 90 days are pruned.
+
+| Field | Type | Constraints / Default |
+| --- | --- | --- |
+| `commodity_key` | String | required |
+| `commodity` | String | default: "" |
+| `district` | String | default: "" |
+| `market` | String | required |
+| `month` | String | required (`"YYYY-MM"`) |
+| `min_paise` | Number | required (monthly avg min) |
+| `max_paise` | Number | required (monthly avg max) |
+| `modal_paise` | Number | required (monthly avg modal) |
+| `sample_count` | Number | required |
+| `_id` | ObjectId | - |
+| `created_at` | Date | - |
+| `updated_at` | Date | - |
+
+**Indexes:**
+- `{"commodity_key":1,"district":1,"market":1,"month":1}` ({"unique":true,"background":true})
+- `{"commodity_key":1,"market":1,"month":-1}` ({"background":true})
 
 ## 20. `weather_cache`
 

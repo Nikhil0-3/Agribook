@@ -3,13 +3,15 @@ import { ArrowLeft, Printer } from 'lucide-react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { usePartnershipLedger } from '../api/expensesAndLedger';
+import { buildPdfLabelsDict, fetchReportPrintHtml } from '../api/reports';
 import { Badge, Button, Card, UpdatingBadge } from '../components/ui';
 import { formatINR } from '../lib/money';
+import { openAndPrintAsyncHtml } from '../lib/printHtml';
 import { useSeasonFilter } from '../lib/season';
 
 export default function PartnerStatement() {
   const { id } = useParams<{ id: string }>();
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const navigate = useNavigate();
   const { withSeason } = useSeasonFilter();
 
@@ -55,7 +57,20 @@ export default function PartnerStatement() {
         <Button
           variant="primary"
           leftIcon={<Printer className="w-4 h-4" aria-hidden="true" />}
-          onClick={() => window.print()}
+          onClick={() => {
+            if (i18n.language === 'mr') {
+              void openAndPrintAsyncHtml(
+                () =>
+                  fetchReportPrintHtml(`/reports/partner/${partnership.id}/print`, {
+                    lang: 'mr',
+                    labels: buildPdfLabelsDict(t)
+                  }),
+                { loadingMessage: t('reportsPage.generatingPreview') }
+              ).catch(() => window.print());
+              return;
+            }
+            window.print();
+          }}
         >
           {t('statement.printBtn')}
         </Button>

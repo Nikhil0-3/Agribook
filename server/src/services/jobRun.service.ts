@@ -1,6 +1,7 @@
 import mongoose from 'mongoose';
 import { logger } from '../config/logger.js';
 import JobRun from '../db/models/JobRun.js';
+import { runMandiRetentionJob } from '../jobs/mandiRetention.job.js';
 import { notifyOverdueReceivables } from '../jobs/overdueReceivables.job.js';
 import { runMandiSyncAllFarms } from '../jobs/syncMandi.job.js';
 import { AppError } from '../utils/errors.js';
@@ -9,6 +10,7 @@ import { sendMonthlyOwnerSummaries } from './notification.service.js';
 
 export const SUPPORTED_JOBS = [
   'mandi-sync',
+  'mandi-retention',
   'expire-requests',
   'overdue-receivables',
   'monthly-summary'
@@ -53,6 +55,9 @@ export type JobExecutor = (
 async function defaultExecuteJob(job: SupportedJobName, options: { force?: boolean }): Promise<unknown> {
   if (job === 'mandi-sync') {
     return runMandiSyncAllFarms({ force: Boolean(options.force) });
+  }
+  if (job === 'mandi-retention') {
+    return runMandiRetentionJob();
   }
   if (job === 'expire-requests') {
     return expireStaleRequests();

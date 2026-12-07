@@ -17,3 +17,5 @@ uploads
 
 # OS metadata
 .DS_Store
+
+repomix-output*.xml

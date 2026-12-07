@@ -336,7 +336,7 @@ All `/api/v1/market/*` mandi endpoints return `503 MARKET_NOT_CONFIGURED` when `
 - `GET /api/v1/market/districts?commodity=` (`authenticated`)
   - Distinct cached districts with `arrival_date` and `fetched_at`.
 - `GET /api/v1/market/trend?commodity=&market=&days=30` (`authenticated`)
-  - Returns up to `days` days of `mandi_prices` plus `farm_realised_paise_per_quintal` for that crop on the current farm.
+  - Returns up to `days` (max `365`) days of `mandi_prices`, seamlessly blending `mandi_price_monthly` aggregate averages when raw rows older than 90 days have been pruned, plus `farm_realised_paise_per_quintal` for that crop on the current farm.
 - `GET /api/v1/market/your-crops` (`authenticated`)
   - Returns one entry per active cycle crop with its latest modal price at the nearest mandi (preferring the farm's district).
 
@@ -383,6 +383,13 @@ All `/api/v1/market/*` mandi endpoints return `503 MARKET_NOT_CONFIGURED` when `
 - `POST /api/v1/reports/share-link` (`report.read | cycle.read | partnership.read | worker.read | sale.read`)
   - Supports `type`: `cycle | partner | worker | receivables | orchard` and `lang`: `en | mr`. Generates a 7-day path-locked `share_token` URL pointing to `.pdf` for `lang=en` and `/print` HTML for `lang=mr` for sharing via WhatsApp (`wa.me`).
 
+## Farm Settings & Export
+
+- `GET /api/v1/farms/current` (`farm.manage`) & `PATCH /api/v1/farms/current` (`settings.manage`)
+  - Read or update farm metadata and `settings` (`day_hours`, `overtime_multiplier`, `labour_advance_limit_paise`, `transport_as_deduction`, `worker_self_mark`, `mandi_transport_paise_per_qtl_km`, `road_distance_factor`, `orchard_year_start_month`).
+- `GET /api/v1/farms/current/export?format=json|csv` (`owner` only)
+  - Streams a PKZIP archive (`application/zip`) containing `expenses`, `sales`, `attendance`, `worker_payments`, `ledger_entries`, `sprays`, and `cycles` scoped to the caller's farm in JSON or CSV format, and records an `EXPORT_FARM_DATA` audit row with per-collection record counts.
+
 ## Offline Sync & Notifications
 
 - All `POST` create endpoints (`expenses`, `revenue`, `revenue/:id/receipts`, `attendance`, `payments`, `plots`, `cycles`, `requests`) accept `client_uuid` and return `200` with the existing record (instead of `201`) on duplicate retries.
@@ -398,7 +405,7 @@ All `/api/v1/market/*` mandi endpoints return `503 MARKET_NOT_CONFIGURED` when `
 - `POST /api/v1/uploads` (`authenticated`)
   - Uploads a bill, receipt, or crop photo (`multipart/form-data` `file` or JSON `{ data_url, kind }`) to the configured `UPLOAD_DRIVER` (`local` or `s3`-compatible R2/B2/S3) and returns `{ url, key, driver, content_type, size_bytes }`. Always stores and returns a reachable `http(s)://` public URL (never a local filesystem path).
 - `POST /api/v1/jobs/run/:job` (`x-job-secret: <JOB_SECRET>` or `Authorization: Bearer <JOB_SECRET>`)
-  - Enqueues a background maintenance job (`mandi-sync`, `expire-requests`, `overdue-receivables`) with an atomic MongoDB lock and returns `202` `{ run_id, job, accepted_at }` immediately. Concurrent runs of the same job return `409 JOB_ALREADY_RUNNING` with the active `run_id`; locks older than 30 minutes automatically expire (`status: "failed"`, `error: "stale lock expired"`).
+  - Enqueues a background maintenance job (`mandi-sync`, `mandi-retention`, `expire-requests`, `overdue-receivables`, `monthly-summary`) with an atomic MongoDB lock and returns `202` `{ run_id, job, accepted_at }` immediately. Concurrent runs of the same job return `409 JOB_ALREADY_RUNNING` with the active `run_id`; locks older than 30 minutes automatically expire (`status: "failed"`, `error: "stale lock expired"`).
 - `GET /api/v1/jobs/runs/:id` & `GET /api/v1/jobs/runs?limit=20` (`x-job-secret` or `Authorization: Bearer`)
   - Returns job run status (`queued | running | succeeded | failed`), timestamps (`accepted_at`, `started_at`, `finished_at`, `duration_ms`), and `summary` or `error`.
 - `npm run storage:check`

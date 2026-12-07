@@ -17,6 +17,7 @@ import CommodityMaster, {
 import CropCycle from '../db/models/CropCycle.js';
 import Farm from '../db/models/Farm.js';
 import MandiPrice from '../db/models/MandiPrice.js';
+import MandiPriceMonthly from '../db/models/MandiPriceMonthly.js';
 import MarketSyncRun from '../db/models/MarketSyncRun.js';
 import Sale from '../db/models/Sale.js';
 import UserPlace from '../db/models/UserPlace.js';
@@ -1376,6 +1377,146 @@ async function computeFarmRealisedPrice(
   return totalQuintals > 0 ? Math.round(totalNetPaise / totalQuintals) : null;
 }
 
+export interface MandiRetentionResult {
+  cutoff_date: string;
+  buckets_updated: number;
+  rows_aggregated: number;
+  rows_deleted: number;
+}
+
+/**
+ * Aggregates raw mandi_prices older than retentionDays (default 90) into mandi_price_monthly,
+ * then deletes only those already-aggregated raw rows.
+ */
+export async function pruneMandiPricesAndRollup(
+  options: { retentionDays?: number; now?: Date } = {}
+): Promise<MandiRetentionResult> {
+  const retentionDays = Math.max(1, Math.round(options.retentionDays ?? 90));
+  const now = options.now ?? new Date();
+  const todayMid = new Date(
+    Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 0, 0, 0, 0)
+  );
+  const cutoffDate = new Date(todayMid.getTime() - retentionDays * 86_400_000);
+
+  const expiredRows = await MandiPrice.find({ arrival_date: { $lt: cutoffDate } })
+    .select('_id commodity commodity_key district market arrival_date min_paise max_paise modal_paise')
+    .lean();
+
+  if (expiredRows.length === 0) {
+    return {
+      cutoff_date: cutoffDate.toISOString().slice(0, 10),
+      buckets_updated: 0,
+      rows_aggregated: 0,
+      rows_deleted: 0
+    };
+  }
+
+  interface BucketAcc {
+    commodity_key: string;
+    commodity: string;
+    district: string;
+    market: string;
+    month: string;
+    sumMin: number;
+    sumMax: number;
+    sumModal: number;
+    count: number;
+    ids: unknown[];
+  }
+
+  const buckets = new Map<string, BucketAcc>();
+  for (const row of expiredRows) {
+    const month = new Date(row.arrival_date).toISOString().slice(0, 7);
+    const district = (row.district ?? '').trim();
+    const market = row.market.trim();
+    const key = `${row.commodity_key}::${district}::${market}::${month}`;
+    let acc = buckets.get(key);
+    if (!acc) {
+      acc = {
+        commodity_key: row.commodity_key,
+        commodity: row.commodity,
+        district,
+        market,
+        month,
+        sumMin: 0,
+        sumMax: 0,
+        sumModal: 0,
+        count: 0,
+        ids: []
+      };
+      buckets.set(key, acc);
+    }
+    acc.sumMin += Number(row.min_paise ?? 0);
+    acc.sumMax += Number(row.max_paise ?? 0);
+    acc.sumModal += Number(row.modal_paise ?? 0);
+    acc.count += 1;
+    acc.ids.push(row._id);
+  }
+
+  let bucketsUpdated = 0;
+  let rowsAggregated = 0;
+  let rowsDeleted = 0;
+
+  for (const acc of buckets.values()) {
+    const existing = await MandiPriceMonthly.findOne({
+      commodity_key: acc.commodity_key,
+      district: acc.district,
+      market: acc.market,
+      month: acc.month
+    }).lean();
+
+    const prevCount = existing?.sample_count ?? 0;
+    const totalCount = prevCount + acc.count;
+    const minAvg = Math.round(((existing?.min_paise ?? 0) * prevCount + acc.sumMin) / totalCount);
+    const maxAvg = Math.round(((existing?.max_paise ?? 0) * prevCount + acc.sumMax) / totalCount);
+    const modalAvg = Math.round(
+      ((existing?.modal_paise ?? 0) * prevCount + acc.sumModal) / totalCount
+    );
+
+    // Roll up into mandi_price_monthly BEFORE deleting the source rows
+    await MandiPriceMonthly.updateOne(
+      {
+        commodity_key: acc.commodity_key,
+        district: acc.district,
+        market: acc.market,
+        month: acc.month
+      },
+      {
+        $set: {
+          commodity: existing?.commodity || acc.commodity,
+          min_paise: minAvg,
+          max_paise: maxAvg,
+          modal_paise: modalAvg,
+          sample_count: totalCount
+        }
+      },
+      { upsert: true }
+    );
+
+    const delRes = await MandiPrice.deleteMany({ _id: { $in: acc.ids } });
+    bucketsUpdated += 1;
+    rowsAggregated += acc.count;
+    rowsDeleted += delRes.deletedCount ?? 0;
+  }
+
+  logger.info(
+    {
+      cutoff_date: cutoffDate.toISOString().slice(0, 10),
+      buckets_updated: bucketsUpdated,
+      rows_aggregated: rowsAggregated,
+      rows_deleted: rowsDeleted
+    },
+    'Mandi price retention rollup and prune completed'
+  );
+
+  return {
+    cutoff_date: cutoffDate.toISOString().slice(0, 10),
+    buckets_updated: bucketsUpdated,
+    rows_aggregated: rowsAggregated,
+    rows_deleted: rowsDeleted
+  };
+}
+
 export async function getMarketTrend(params: {
   farmId: string | null;
   commodity: string;
@@ -1383,7 +1524,7 @@ export async function getMarketTrend(params: {
   days?: number;
 }) {
   assertMarketConfigured();
-  const days = Math.min(90, Math.max(1, params.days ?? 30));
+  const days = Math.min(365, Math.max(1, params.days ?? 30));
   const resolved = await resolveCommodityMasterAndKey(params.commodity);
   const commodityKey = resolved.canonical_key;
 
@@ -1393,38 +1534,109 @@ export async function getMarketTrend(params: {
       .sort({ arrival_date: -1 })
       .select('market')
       .lean();
-    selectedMarket = sample?.market ?? '';
+    if (sample?.market) {
+      selectedMarket = sample.market;
+    } else {
+      const monthlySample = await MandiPriceMonthly.findOne({ commodity_key: commodityKey })
+        .sort({ month: -1 })
+        .select('market')
+        .lean();
+      selectedMarket = monthlySample?.market ?? '';
+    }
   }
+
+  const now = new Date();
+  const todayMid = new Date(
+    Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 0, 0, 0, 0)
+  );
+  const windowStart = new Date(todayMid.getTime() - (days - 1) * 86_400_000);
+  const windowStartMonth = windowStart.toISOString().slice(0, 7);
 
   const matchFilter: Record<string, unknown> = {
     commodity_key: commodityKey,
     ...(selectedMarket ? { market: selectedMarket } : {})
   };
 
-  const rows = await MandiPrice.find(matchFilter)
-    .sort({ arrival_date: -1 })
-    .limit(days)
-    .lean();
+  const [rawLatestDesc, monthlyInWindow] = await Promise.all([
+    MandiPrice.find(matchFilter)
+      .sort({ arrival_date: -1 })
+      .limit(days)
+      .lean(),
+    MandiPriceMonthly.find({ ...matchFilter, month: { $gte: windowStartMonth } })
+      .sort({ month: 1 })
+      .lean()
+  ]);
 
-  const chronological = [...rows].reverse();
-  const latestRow = rows[0] ?? null;
-  const farmRealisedPaisePerQuintal = await computeFarmRealisedPrice(params.farmId, commodityKey);
+  const rawRows = [...rawLatestDesc].reverse();
 
-  return {
-    commodity: latestRow?.commodity ?? resolved.canonical_name,
-    commodity_key: commodityKey,
-    market: selectedMarket,
-    days,
-    arrival_date: latestRow?.arrival_date ?? null,
-    fetched_at: latestRow?.fetched_at ?? null,
-    farm_realised_paise_per_quintal: farmRealisedPaisePerQuintal,
-    points: chronological.map((r) => ({
+  let monthlyRows = monthlyInWindow;
+  if (rawRows.length === 0 && monthlyRows.length === 0) {
+    const fallbackMonthly = await MandiPriceMonthly.find(matchFilter)
+      .sort({ month: -1 })
+      .limit(12)
+      .lean();
+    monthlyRows = [...fallbackMonthly].reverse();
+  }
+
+  const coveredRawMonths = new Set(
+    rawRows.map((r) => `${r.market}::${new Date(r.arrival_date).toISOString().slice(0, 7)}`)
+  );
+
+  const points: Array<{
+    arrival_date: Date;
+    min_paise: number;
+    max_paise: number;
+    modal_paise: number;
+    market: string;
+    source: 'daily' | 'monthly_aggregate';
+    month?: string;
+    sample_count?: number;
+  }> = [];
+
+  for (const m of monthlyRows) {
+    if (coveredRawMonths.has(`${m.market}::${m.month}`)) continue;
+    points.push({
+      arrival_date: new Date(`${m.month}-01T00:00:00.000Z`),
+      min_paise: m.min_paise,
+      max_paise: m.max_paise,
+      modal_paise: m.modal_paise,
+      market: m.market,
+      source: 'monthly_aggregate',
+      month: m.month,
+      sample_count: m.sample_count
+    });
+  }
+
+  for (const r of rawRows) {
+    points.push({
       arrival_date: r.arrival_date,
       min_paise: r.min_paise,
       max_paise: r.max_paise,
       modal_paise: r.modal_paise,
-      market: r.market
-    }))
+      market: r.market,
+      source: 'daily'
+    });
+  }
+
+  points.sort((a, b) => a.arrival_date.getTime() - b.arrival_date.getTime());
+
+  const latestRawRow = rawRows[rawRows.length - 1] ?? null;
+  const latestMonthlyRow = monthlyRows[monthlyRows.length - 1] ?? null;
+  const latestArrivalDate =
+    latestRawRow?.arrival_date ??
+    (latestMonthlyRow ? new Date(`${latestMonthlyRow.month}-01T00:00:00.000Z`) : null);
+  const latestFetchedAt = latestRawRow?.fetched_at ?? latestMonthlyRow?.updated_at ?? null;
+  const farmRealisedPaisePerQuintal = await computeFarmRealisedPrice(params.farmId, commodityKey);
+
+  return {
+    commodity: latestRawRow?.commodity ?? latestMonthlyRow?.commodity ?? resolved.canonical_name,
+    commodity_key: commodityKey,
+    market: selectedMarket,
+    days,
+    arrival_date: latestArrivalDate,
+    fetched_at: latestFetchedAt,
+    farm_realised_paise_per_quintal: farmRealisedPaisePerQuintal,
+    points
   };
 }
 

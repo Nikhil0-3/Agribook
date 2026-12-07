@@ -3,13 +3,15 @@ import { ArrowLeft, Printer } from 'lucide-react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useWorkerLedger } from '../api/workersAndAttendance';
+import { buildPdfLabelsDict, fetchReportPrintHtml } from '../api/reports';
 import { Badge, Button, Card, DateField, UpdatingBadge } from '../components/ui';
 import { formatINR } from '../lib/money';
+import { openAndPrintAsyncHtml } from '../lib/printHtml';
 import { useSeasonFilter } from '../lib/season';
 
 export default function WorkerStatement() {
   const { id } = useParams<{ id: string }>();
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const { withSeason } = useSeasonFilter();
@@ -70,7 +72,22 @@ export default function WorkerStatement() {
           <Button
             variant="primary"
             leftIcon={<Printer className="w-4 h-4" aria-hidden="true" />}
-            onClick={() => window.print()}
+            onClick={() => {
+              if (i18n.language === 'mr') {
+                void openAndPrintAsyncHtml(
+                  () =>
+                    fetchReportPrintHtml(`/reports/worker/${worker.id}/print`, {
+                      lang: 'mr',
+                      from: from || undefined,
+                      to: to || undefined,
+                      labels: buildPdfLabelsDict(t)
+                    }),
+                  { loadingMessage: t('reportsPage.generatingPreview') }
+                ).catch(() => window.print());
+                return;
+              }
+              window.print();
+            }}
           >
             {t('workerStatement.printBtn')}
           </Button>
