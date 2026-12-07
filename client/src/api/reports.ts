@@ -306,6 +306,33 @@ export function buildPdfLabelsDict(t: TFunction): Record<string, string> {
   return dict;
 }
 
+export function toPrintHtmlPath(pdfPath: string): string {
+  const [pathname, query] = pdfPath.split('?');
+  const printPath = (pathname ?? pdfPath).replace(/\.pdf$/, '/print');
+  return query ? `${printPath}?${query}` : printPath;
+}
+
+export async function fetchReportPrintHtml(
+  printPath: string,
+  options: {
+    lang: 'en' | 'mr';
+    from?: string;
+    to?: string;
+    labels?: Record<string, string>;
+  }
+): Promise<string> {
+  const res = await apiClient.get<string>(printPath, {
+    responseType: 'text',
+    params: {
+      lang: options.lang,
+      ...(options.from ? { from: options.from } : {}),
+      ...(options.to ? { to: options.to } : {}),
+      ...(options.labels ? { labels: JSON.stringify(options.labels) } : {})
+    }
+  });
+  return res.data;
+}
+
 export async function fetchReportPdfBlob(
   pdfPath: string,
   options: {

@@ -202,6 +202,7 @@ export function ReceivablesSection() {
                       <Button
                         variant="secondary"
                         size="sm"
+                        className="print:hidden"
                         onClick={() => {
                           setReceiptSale({
                             id: s.id,

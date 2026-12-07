@@ -3,6 +3,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import PDFDocument from 'pdfkit';
 import { resolveReportLabels, type ReportLang, type ReportLabels } from '../config/reportLabels.js';
+import { AppError } from '../utils/errors.js';
 import type {
   CyclePnlReport,
   OrchardPdfReport,
@@ -415,11 +416,23 @@ function finalizeFootersAndToBuffer(
   });
 }
 
+function assertEnglishPdfOnly(lang: ReportLang): void {
+  if (lang === 'mr') {
+    throw new AppError(
+      409,
+      'PDF_NOT_AVAILABLE_IN_LANGUAGE',
+      'Server-side PDF generation is available in English only. Use the print-ready HTML view to print or save as PDF in Marathi.',
+      { language: 'mr' }
+    );
+  }
+}
+
 export async function generateCyclePnlPdfBuffer(
   report: CyclePnlReport,
   lang: ReportLang,
   customLabels?: unknown
 ): Promise<Buffer> {
+  assertEnglishPdfOnly(lang);
   const labels = resolveReportLabels(lang, customLabels);
   const doc = createDocContext();
 
@@ -539,6 +552,7 @@ export async function generatePartnerStatementPdfBuffer(
   lang: ReportLang,
   customLabels?: unknown
 ): Promise<Buffer> {
+  assertEnglishPdfOnly(lang);
   const labels = resolveReportLabels(lang, customLabels);
   const doc = createDocContext();
 
@@ -627,6 +641,7 @@ export async function generateWorkerStatementPdfBuffer(
   lang: ReportLang,
   customLabels?: unknown
 ): Promise<Buffer> {
+  assertEnglishPdfOnly(lang);
   const labels = resolveReportLabels(lang, customLabels);
   const doc = createDocContext();
 
@@ -724,6 +739,7 @@ export async function generateReceivablesPdfBuffer(
   lang: ReportLang,
   customLabels?: unknown
 ): Promise<Buffer> {
+  assertEnglishPdfOnly(lang);
   const labels = resolveReportLabels(lang, customLabels);
   const doc = createDocContext();
 
@@ -1016,6 +1032,7 @@ export async function generateOrchardPdfBuffer(
   lang: ReportLang,
   customLabels?: unknown
 ): Promise<Buffer> {
+  assertEnglishPdfOnly(lang);
   const labels = resolveReportLabels(lang, customLabels);
   const doc = createDocContext();
   appendOrchardToDoc(doc, report, labels, lang, false);
@@ -1027,6 +1044,7 @@ export async function generateAllOrchardsPdfBuffer(
   lang: ReportLang,
   customLabels?: unknown
 ): Promise<Buffer> {
+  assertEnglishPdfOnly(lang);
   const labels = resolveReportLabels(lang, customLabels);
   const doc = createDocContext();
   const farmLoc = [payload.farm?.village, payload.farm?.district].filter(Boolean).join(', ');

@@ -5,7 +5,7 @@ import { logger } from '../config/logger.js';
 import { createExpense } from '../services/expense.service.js';
 import { getLedger, recordManualLedgerTransaction } from '../services/ledger.service.js';
 import { createSaleWithLedger } from '../services/sale.service.js';
-import { createSprayLog } from '../services/spray.service.js';
+import { createSprayLog, toIstCalendarYmd } from '../services/spray.service.js';
 import { resolveMaharashtraCoords } from './maharashtraPlaces.js';
 import { searchLocalVillages } from './villageGazetteer.js';
 import Attendance from './models/Attendance.js';
@@ -607,8 +607,8 @@ async function seedDemo(): Promise<void> {
   });
 
   // Two spray logs on Tomato cycle: one historical outside PHI, one inside active PHI window
-  const pastSprayYmd = new Date(Date.now() - 25 * 86_400_000).toISOString().slice(0, 10);
-  const recentSprayYmd = new Date(Date.now() - 1 * 86_400_000).toISOString().slice(0, 10);
+  const pastSprayYmd = toIstCalendarYmd(new Date(Date.now() - 25 * 86_400_000));
+  const recentSprayYmd = toIstCalendarYmd(new Date());
   await createSprayLog(
     {
       client_uuid: `${DEMO_SLUG}-spray-1`,

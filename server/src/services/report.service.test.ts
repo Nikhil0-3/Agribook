@@ -1,6 +1,11 @@
+import express from 'express';
+import jwt from 'jsonwebtoken';
 import mongoose from 'mongoose';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Request } from 'express';
+import { env } from '../config/env.js';
+import { errorHandler } from '../middleware/errorHandler.js';
+import reportsRouter from '../routes/reports.js';
 import { assertTestDbName, getTestDbConfig } from '../test/dbGuard.js';
 import Attendance from '../db/models/Attendance.js';
 import AuditLog from '../db/models/AuditLog.js';
@@ -29,6 +34,12 @@ import {
   generateWorkerStatementPdfBuffer,
   splitMixedScriptRuns
 } from './pdf.service.js';
+import {
+  renderCyclePnlPrintHtml,
+  renderPartnerStatementPrintHtml,
+  renderReceivablesPrintHtml,
+  renderWorkerStatementPrintHtml
+} from './printView.service.js';
 import {
   buildWeeklyCashflow,
   cashflow,
@@ -306,10 +317,14 @@ describe('report aggregations, scoping, settled immutability, and Devanagari PDF
     expect(enPartnerPdf.subarray(0, 5).toString()).toBe('%PDF-');
     expect(enPartnerPdf.length).toBeGreaterThan(2000);
 
-    const mrPartnerPdf = await generatePartnerStatementPdfBuffer(stmt, 'mr');
-    expect(mrPartnerPdf.subarray(0, 5).toString()).toBe('%PDF-');
-    // Embedded Devanagari TrueType font makes Marathi PDF distinctly larger & preserves glyph streams
-    expect(mrPartnerPdf.length).toBeGreaterThan(2000);
+    await expect(generatePartnerStatementPdfBuffer(stmt, 'mr')).rejects.toMatchObject({
+      statusCode: 409,
+      code: 'PDF_NOT_AVAILABLE_IN_LANGUAGE'
+    });
+    const mrPartnerHtml = renderPartnerStatementPrintHtml(stmt, 'mr');
+    expect(mrPartnerHtml).toContain('lang="mr"');
+    expect(mrPartnerHtml).toContain('भागीदार हिशोब पत्रक');
+    expect(mrPartnerHtml).toContain('रु. 70,500');
 
     const pnl = await cyclePnl(ownerReq, cycleId);
     expect(pnl.net_revenue_paise).toBe(20_000_000);
@@ -319,21 +334,35 @@ describe('report aggregations, scoping, settled immutability, and Devanagari PDF
     expect(pnl.partner_split).not.toBeNull();
     expect(pnl.partner_split?.partner_name).toBe('Ramesh');
 
-    const mrCyclePdf = await generateCyclePnlPdfBuffer(pnl, 'mr');
-    expect(mrCyclePdf.subarray(0, 5).toString()).toBe('%PDF-');
+    const enCyclePdf = await generateCyclePnlPdfBuffer(pnl, 'en');
+    expect(enCyclePdf.subarray(0, 5).toString()).toBe('%PDF-');
+    await expect(generateCyclePnlPdfBuffer(pnl, 'mr')).rejects.toMatchObject({
+      statusCode: 409,
+      code: 'PDF_NOT_AVAILABLE_IN_LANGUAGE'
+    });
+    const mrCycleHtml = renderCyclePnlPrintHtml(pnl, 'mr');
+    expect(mrCycleHtml).toContain('पीक नफा-तोटा पत्रक');
 
     const wStmt = await workerStatement(ownerReq, workerId);
     expect(wStmt.total_days).toBe(1.5);
     expect(wStmt.earned_paise).toBe(75_000);
     expect(wStmt.paid_paise).toBe(20_000);
     expect(wStmt.balance_paise).toBe(55_000);
-    const wPdf = await generateWorkerStatementPdfBuffer(wStmt, 'mr');
-    expect(wPdf.subarray(0, 5).toString()).toBe('%PDF-');
+    const enWorkerPdf = await generateWorkerStatementPdfBuffer(wStmt, 'en');
+    expect(enWorkerPdf.subarray(0, 5).toString()).toBe('%PDF-');
+    await expect(generateWorkerStatementPdfBuffer(wStmt, 'mr')).rejects.toMatchObject({
+      statusCode: 409,
+      code: 'PDF_NOT_AVAILABLE_IN_LANGUAGE'
+    });
+    const mrWorkerHtml = renderWorkerStatementPrintHtml(wStmt, 'mr');
+    expect(mrWorkerHtml).toContain('मजूर हजेरी व मजुरी पत्रक');
 
     const recv = await receivablesReport(ownerReq);
     expect(recv.summary.total_outstanding_paise).toBe(20_000_000);
     const recvPdf = await generateReceivablesPdfBuffer(recv, 'en');
     expect(recvPdf.subarray(0, 5).toString()).toBe('%PDF-');
+    const mrRecvHtml = renderReceivablesPrintHtml(recv, 'mr');
+    expect(mrRecvHtml).toContain('येणे बाकी');
 
     const cf = await cashflow(ownerReq);
     expect(cf.total_outflow_paise).toBe(4_120_000); // 41,000 expenses + 200 worker advance
@@ -373,5 +402,66 @@ describe('report aggregations, scoping, settled immutability, and Devanagari PDF
     expect(afterSettle.gross_profit_paise).toBe(beforeSettle.gross_profit_paise);
     expect(afterSettle.cost_per_kg_paise).toBe(beforeSettle.cost_per_kg_paise);
     expect(afterSettle.partner_split).toEqual(beforeSettle.partner_split);
+  });
+
+  it('returns 409 PDF_NOT_AVAILABLE_IN_LANGUAGE for lang=mr PDFs and serves print-ready Marathi HTML', async () => {
+    const app = express();
+    app.use(express.json());
+    app.use('/api/v1/reports', reportsRouter);
+    app.use(errorHandler);
+
+    const server = await new Promise<import('http').Server>((resolve) => {
+      const s = app.listen(0, '127.0.0.1', () => resolve(s));
+    });
+
+    try {
+      const addr = server.address();
+      if (!addr || typeof addr === 'string') throw new Error('Expected ephemeral port');
+      const baseUrl = `http://127.0.0.1:${addr.port}/api/v1/reports`;
+      const token = jwt.sign(
+        { id: farmerId, phone: '9990000001', role: 'owner' },
+        env.JWT_SECRET,
+        { expiresIn: '1h' }
+      );
+      const authHeaders = { Authorization: `Bearer ${token}` };
+
+      for (const pdfPath of [
+        `/partner/${partnershipId}.pdf?lang=mr`,
+        `/worker/${workerId}.pdf?lang=mr`,
+        `/cycle/${cycleId}.pdf?lang=mr`,
+        '/receivables.pdf?lang=mr',
+        `/orchard.pdf?cycle_id=${cycleId}&lang=mr`
+      ]) {
+        const res = await fetch(`${baseUrl}${pdfPath}`, { headers: authHeaders });
+        expect(res.status).toBe(409);
+        const body = (await res.json()) as {
+          error: { code: string; fields: { print_url: string; print_html_url: string } };
+        };
+        expect(body.error.code).toBe('PDF_NOT_AVAILABLE_IN_LANGUAGE');
+        expect(body.error.fields.print_url).toBeTruthy();
+        expect(body.error.fields.print_html_url).toContain('/print');
+      }
+
+      const printRes = await fetch(`${baseUrl}/partner/${partnershipId}/print?lang=mr`, {
+        headers: authHeaders
+      });
+      expect(printRes.status).toBe(200);
+      expect(printRes.headers.get('content-type')).toContain('text/html');
+      const html = await printRes.text();
+      expect(html).toContain('भागीदार हिशोब पत्रक');
+      expect(html).toContain('रु. 70,500');
+      expect(html).toContain('window.print()');
+
+      const shareRes = await fetch(`${baseUrl}/share-link`, {
+        method: 'POST',
+        headers: { ...authHeaders, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ type: 'partner', entity_id: partnershipId, lang: 'mr' })
+      });
+      expect(shareRes.status).toBe(200);
+      const shareData = (await shareRes.json()) as { data: { path: string } };
+      expect(shareData.data.path).toContain(`/api/v1/reports/partner/${partnershipId}/print`);
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close((e) => (e ? reject(e) : resolve())));
+    }
   });
 });

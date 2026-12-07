@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Calendar, CheckCircle2, Coins, FileDown, Sprout, TrendingUp } from 'lucide-react';
+import { Calendar, CheckCircle2, Coins, FileDown, Printer, Sprout, TrendingUp } from 'lucide-react';
 import {
   Bar,
   CartesianGrid,
@@ -14,7 +14,11 @@ import {
 } from 'recharts';
 import { useTranslation } from 'react-i18next';
 import { useOrchardSummary } from '../../api/plotsAndCycles';
-import { fetchReportPdfBlob } from '../../api/reports';
+import {
+  buildPdfLabelsDict,
+  fetchReportPdfBlob,
+  fetchReportPrintHtml
+} from '../../api/reports';
 import { formatINR } from '../../lib/money';
 import { Button, Card, EmptyState, SectionCard, StatCard, notify } from '../ui';
 import { LazyChart } from '../ui/LazyChart';
@@ -44,14 +48,32 @@ export function OrchardYearsTab({ cycleId, selectedYear, onSelectYear }: Orchard
   const handleDownloadPdf = async (lang: 'en' | 'mr') => {
     setDownloadingLang(lang);
     try {
+      if (lang === 'mr') {
+        const html = await fetchReportPrintHtml(`/reports/orchard/print?cycle_id=${cycleId}`, {
+          lang: 'mr',
+          labels: buildPdfLabelsDict(t)
+        });
+        const printWin = window.open('', '_blank');
+        if (printWin) {
+          printWin.document.open();
+          printWin.document.write(html);
+          printWin.document.close();
+          printWin.focus();
+        } else {
+          window.print();
+        }
+        return;
+      }
+
       const blob = await fetchReportPdfBlob(`/reports/orchard.pdf?cycle_id=${cycleId}`, {
-        lang,
-        download: true
+        lang: 'en',
+        download: true,
+        labels: buildPdfLabelsDict(t)
       });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `orchard-${cycleId}-${lang}.pdf`;
+      a.download = `orchard-${cycleId}-en.pdf`;
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -128,7 +150,7 @@ export function OrchardYearsTab({ cycleId, selectedYear, onSelectYear }: Orchard
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 shrink-0 print:hidden">
             <Button
               variant="secondary"
               size="sm"
@@ -142,7 +164,7 @@ export function OrchardYearsTab({ cycleId, selectedYear, onSelectYear }: Orchard
               variant="secondary"
               size="sm"
               loading={downloadingLang === 'mr'}
-              leftIcon={<FileDown className="w-4 h-4" aria-hidden="true" />}
+              leftIcon={<Printer className="w-4 h-4" aria-hidden="true" />}
               onClick={() => void handleDownloadPdf('mr')}
             >
               {t('orchard.downloadPdfMr')}

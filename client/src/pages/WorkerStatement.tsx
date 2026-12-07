@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { ArrowLeft, Printer } from 'lucide-react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useWorkerLedger } from '../api/workersAndAttendance';
 import { Badge, Button, Card, DateField, UpdatingBadge } from '../components/ui';
@@ -11,10 +11,11 @@ export default function WorkerStatement() {
   const { id } = useParams<{ id: string }>();
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const { withSeason } = useSeasonFilter();
 
-  const [from, setFrom] = useState('');
-  const [to, setTo] = useState('');
+  const [from, setFrom] = useState(() => searchParams.get('from') ?? '');
+  const [to, setTo] = useState(() => searchParams.get('to') ?? '');
 
   const {
     data: ledger,

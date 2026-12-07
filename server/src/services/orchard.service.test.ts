@@ -18,6 +18,7 @@ import { getCapabilitiesForRole } from '../utils/permissions.js';
 import { getCycleYears, getOrchardSummary } from './cycle.service.js';
 import { createExpense, updateExpense } from './expense.service.js';
 import { generateAllOrchardsPdfBuffer, generateOrchardPdfBuffer } from './pdf.service.js';
+import { renderAllOrchardsPrintHtml, renderOrchardPrintHtml } from './printView.service.js';
 import { allOrchardsReport, orchardReport } from './report.service.js';
 import { createSaleWithLedger } from './sale.service.js';
 
@@ -320,17 +321,27 @@ describe('Orchard multi-year accounting integration', () => {
     ]);
 
     const rep = await orchardReport(req, orchardCycleId);
-    const mrPdf = await generateOrchardPdfBuffer(rep, 'mr');
-    expect(mrPdf.subarray(0, 5).toString()).toBe('%PDF-');
+    const enPdf = await generateOrchardPdfBuffer(rep, 'en');
+    expect(enPdf.subarray(0, 5).toString()).toBe('%PDF-');
     // PDFKit stores /Type /Page for each page (excluding /Type /Pages catalog)
-    const pageMatches = mrPdf.toString('latin1').match(/\/Type\s*\/Page\b(?!s)/g) ?? [];
+    const pageMatches = enPdf.toString('latin1').match(/\/Type\s*\/Page\b(?!s)/g) ?? [];
     expect(pageMatches.length).toBe(1 + summary.years.length);
+
+    await expect(generateOrchardPdfBuffer(rep, 'mr')).rejects.toMatchObject({
+      statusCode: 409,
+      code: 'PDF_NOT_AVAILABLE_IN_LANGUAGE'
+    });
+    const mrHtml = renderOrchardPrintHtml(rep, 'mr');
+    expect(mrHtml).toContain('बहुवार्षिक फळबाग अहवाल');
+    expect(mrHtml).toContain('एकूण खर्च');
 
     const allRep = await allOrchardsReport(req);
     expect(allRep.orchards).toHaveLength(1);
-    const allPdf = await generateAllOrchardsPdfBuffer(allRep, 'mr');
-    expect(allPdf.subarray(0, 5).toString()).toBe('%PDF-');
-    const allPageMatches = allPdf.toString('latin1').match(/\/Type\s*\/Page\b(?!s)/g) ?? [];
+    const allEnPdf = await generateAllOrchardsPdfBuffer(allRep, 'en');
+    expect(allEnPdf.subarray(0, 5).toString()).toBe('%PDF-');
+    const allPageMatches = allEnPdf.toString('latin1').match(/\/Type\s*\/Page\b(?!s)/g) ?? [];
     expect(allPageMatches.length).toBe(1 + summary.years.length);
+    const allMrHtml = renderAllOrchardsPrintHtml(allRep, 'mr');
+    expect(allMrHtml).toContain('बहुवार्षिक फळबाग अहवाल');
   });
 });

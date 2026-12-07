@@ -377,9 +377,11 @@ All `/api/v1/market/*` mandi endpoints return `503 MARKET_NOT_CONFIGURED` when `
 - `GET /api/v1/reports/labour-by-employer?cycle_id=` (`report.read | attendance.read`)
   - Approved labour days, hours, pieces, and wages broken down by employer (`farmer` vs `partner`) for a cycle.
 - `GET /api/v1/reports/cycle/:id.pdf`, `GET /api/v1/reports/partner/:id.pdf`, `GET /api/v1/reports/worker/:id.pdf`, `GET /api/v1/reports/receivables.pdf`, `GET /api/v1/reports/orchard.pdf?cycle_id=`, `GET /api/v1/reports/orchards.pdf`
-  - Streams A4 (`12mm` margins) `application/pdf` generated via `pdfkit` with embedded `Noto Sans` & `Noto Sans Devanagari` fonts, right-aligned money columns, page-numbered footer, generation date, `?lang=en|mr`, optional `?labels=` dictionary overrides, `?download=1`, and writes a `GENERATE_REPORT_PDF` audit row. Supports verified `?share_token=` scoped to the exact PDF path. `orchard.pdf` outputs page 1 lifetime summary + break-even year + establishment vs maintenance followed by 1 page per crop year; `orchards.pdf` combines all orchard cycles on the farm.
+  - Streams A4 (`12mm` margins) `application/pdf` generated via `pdfkit` for English (`?lang=en`, default), with right-aligned money columns, page-numbered footer, generation date, optional `?labels=` dictionary overrides, `?download=1`, and writes a `GENERATE_REPORT_PDF` audit row. When `?lang=mr`, returns HTTP `409 PDF_NOT_AVAILABLE_IN_LANGUAGE` with `error.fields.print_url` and `error.fields.print_html_url` rather than shipping broken PDFKit Devanagari glyph ordering. Supports verified `?share_token=` scoped to the exact PDF path.
+- `GET /api/v1/reports/cycle/:id/print`, `GET /api/v1/reports/partner/:id/print`, `GET /api/v1/reports/worker/:id/print`, `GET /api/v1/reports/receivables/print`, `GET /api/v1/reports/orchard/print?cycle_id=`, `GET /api/v1/reports/orchards/print`
+  - Serves standalone A4 print-ready HTML (`text/html; charset=utf-8`) for browser Print → Save as PDF with native Devanagari script shaping (`?lang=mr` default or `?lang=en`), optional `?labels=` / `?from=` / `?to=`, and verified `?share_token=` support.
 - `POST /api/v1/reports/share-link` (`report.read | cycle.read | partnership.read | worker.read | sale.read`)
-  - Generates a 7-day path-locked `share_token` URL for sharing the PDF link via WhatsApp (`wa.me`).
+  - Supports `type`: `cycle | partner | worker | receivables | orchard` and `lang`: `en | mr`. Generates a 7-day path-locked `share_token` URL pointing to `.pdf` for `lang=en` and `/print` HTML for `lang=mr` for sharing via WhatsApp (`wa.me`).
 
 ## Offline Sync & Notifications
 

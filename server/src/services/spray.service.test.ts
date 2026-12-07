@@ -14,6 +14,7 @@ import {
   computePhiCountdownDays,
   computeSafeHarvestDate,
   createSprayLog,
+  toIstCalendarYmd,
   voidSprayLog
 } from './spray.service.js';
 import { getWeatherAdvisories } from './weather.service.js';
@@ -91,10 +92,67 @@ describe('spray_logs and PHI harvest blocking', () => {
     await mongoose.disconnect();
   });
 
+  it('computes identical safe_harvest_date in Asia/Kolkata at 00:30 IST and 23:30 IST', async () => {
+    const earlyIst = new Date('2026-12-07T00:30:00+05:30'); // 2026-12-06T19:00:00Z in UTC
+    const lateIst = new Date('2026-12-07T23:30:00+05:30'); // 2026-12-07T18:00:00Z in UTC
+
+    const safeEarly = computeSafeHarvestDate(earlyIst, 7);
+    const safeLate = computeSafeHarvestDate(lateIst, 7);
+    const safeEarlyIso = computeSafeHarvestDate('2026-12-07T00:30:00+05:30', 7);
+    const safeLateIso = computeSafeHarvestDate('2026-12-07T23:30:00+05:30', 7);
+    const safeCalendar = computeSafeHarvestDate('2026-12-07', 7);
+
+    expect(toIstCalendarYmd(safeEarly)).toBe('2026-12-14');
+    expect(toIstCalendarYmd(safeLate)).toBe('2026-12-14');
+    expect(toIstCalendarYmd(safeEarlyIso)).toBe('2026-12-14');
+    expect(toIstCalendarYmd(safeLateIso)).toBe('2026-12-14');
+    expect(toIstCalendarYmd(safeCalendar)).toBe('2026-12-14');
+    expect(safeEarly.getTime()).toBe(safeLate.getTime());
+    expect(safeEarly.getTime()).toBe(safeCalendar.getTime());
+
+    // Countdown on safe date at 00:30 IST must already be 0 (safe)
+    expect(computePhiCountdownDays(safeEarly, new Date('2026-12-14T00:30:00+05:30'))).toBe(0);
+    // Countdown the night before at 23:30 IST must still be 1 day remaining
+    expect(computePhiCountdownDays(safeEarly, new Date('2026-12-13T23:30:00+05:30'))).toBe(1);
+
+    const actor = { farmId, userId: ownerId, role: 'owner' as const };
+    const earlyCreated = await createSprayLog(
+      {
+        client_uuid: `spray-ist-early-${Date.now()}`,
+        cycle_id: cycleId,
+        plot_id: plotId,
+        applied_on: '2026-12-07T00:30:00+05:30',
+        chemical_name: 'Neem Oil',
+        phi_days: 7
+      },
+      actor
+    );
+    const lateCreated = await createSprayLog(
+      {
+        client_uuid: `spray-ist-late-${Date.now()}`,
+        cycle_id: cycleId,
+        plot_id: plotId,
+        applied_on: '2026-12-07T23:30:00+05:30',
+        chemical_name: 'Neem Oil',
+        phi_days: 7
+      },
+      actor
+    );
+
+    expect(earlyCreated.spray.applied_on).toBe('2026-12-07');
+    expect(lateCreated.spray.applied_on).toBe('2026-12-07');
+    expect(earlyCreated.spray.safe_harvest_date).toBe('2026-12-14');
+    expect(lateCreated.spray.safe_harvest_date).toBe('2026-12-14');
+
+    await Promise.all([
+      voidSprayLog(earlyCreated.spray.id, 'Boundary test cleanup', actor),
+      voidSprayLog(lateCreated.spray.id, 'Boundary test cleanup', actor)
+    ]);
+  });
+
   it('computes safe_harvest_date, blocks harvest with SPRAY_PHI_BLOCKED naming safe date, and unblocks on void', async () => {
-    const appliedDate = new Date(Date.now() - 2 * 86_400_000);
-    const appliedStr = appliedDate.toISOString().slice(0, 10);
-    const expectedSafeStr = computeSafeHarvestDate(appliedStr, 7).toISOString().slice(0, 10);
+    const appliedStr = toIstCalendarYmd(new Date(Date.now() - 2 * 86_400_000));
+    const expectedSafeStr = toIstCalendarYmd(computeSafeHarvestDate(appliedStr, 7));
     expect(computePhiCountdownDays(computeSafeHarvestDate(appliedStr, 7))).toBeGreaterThanOrEqual(4);
 
     const actor = { farmId, userId: ownerId, role: 'owner' as const };

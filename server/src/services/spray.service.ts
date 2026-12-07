@@ -3,48 +3,79 @@ import { z } from 'zod';
 import CropCycle from '../db/models/CropCycle.js';
 import SprayLog from '../db/models/SprayLog.js';
 import { AppError } from '../utils/errors.js';
-import { parseDateInput } from '../utils/pagination.js';
 import { recordAudit } from './auditService.js';
 import type { ServiceActor } from './expense.service.js';
 import { normalizeStoredPhotoUrl } from './storage.service.js';
 
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
+const IST_TIMEZONE = 'Asia/Kolkata';
+
+const istYmdFormatter = new Intl.DateTimeFormat('en-CA', {
+  timeZone: IST_TIMEZONE,
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit'
+});
+
+/**
+ * Resolves a calendar date ("YYYY-MM-DD") in Asia/Kolkata from a Date, timestamp, or YYYY-MM-DD string.
+ */
+export function toIstCalendarYmd(input: Date | string = new Date()): string {
+  if (typeof input === 'string') {
+    const trimmed = input.trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+      const check = new Date(`${trimmed}T00:00:00.000Z`);
+      if (Number.isNaN(check.getTime()) || check.toISOString().slice(0, 10) !== trimmed) {
+        throw new Error(`Invalid calendar date: ${input}`);
+      }
+      return trimmed;
+    }
+    const parsed = new Date(trimmed);
+    if (Number.isNaN(parsed.getTime())) {
+      throw new Error(`Invalid date: ${input}`);
+    }
+    return istYmdFormatter.format(parsed);
+  }
+  if (Number.isNaN(input.getTime())) {
+    throw new Error('Invalid date');
+  }
+  return istYmdFormatter.format(input);
+}
+
+/**
+ * Normalizes any Date/string into its Asia/Kolkata calendar date stored at 00:00:00.000Z.
+ */
+export function parseIstCalendarDate(input: Date | string = new Date()): Date {
+  const ymd = toIstCalendarYmd(input);
+  return new Date(`${ymd}T00:00:00.000Z`);
+}
 
 export function utcTodayMidnight(now = new Date()): Date {
-  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 0, 0, 0, 0));
+  return parseIstCalendarDate(now);
 }
 
 /**
- * Pure helper computing safe_harvest_date = applied_on (00:00 UTC) + phi_days days.
+ * Single source of truth for PHI safe harvest date:
+ * takes appliedOn as a calendar date in Asia/Kolkata, adds phiDays,
+ * and returns the resulting calendar date in the same frame (00:00 UTC / 05:30 IST on that date).
  */
 export function computeSafeHarvestDate(appliedOn: Date | string, phiDays: number): Date {
-  const base =
-    typeof appliedOn === 'string'
-      ? parseDateInput(appliedOn)
-      : new Date(
-          Date.UTC(
-            appliedOn.getUTCFullYear(),
-            appliedOn.getUTCMonth(),
-            appliedOn.getUTCDate(),
-            0,
-            0,
-            0,
-            0
-          )
-        );
+  const ymd = toIstCalendarYmd(appliedOn);
+  const [yStr, mStr, dStr] = ymd.split('-');
   const safeDays = Math.max(0, Math.round(phiDays));
-  return new Date(base.getTime() + safeDays * MS_PER_DAY);
+  return new Date(Date.UTC(Number(yStr), Number(mStr) - 1, Number(dStr) + safeDays, 0, 0, 0, 0));
 }
 
 /**
- * Pure helper returning positive days remaining until safeHarvestDate from todayMidnight (0 when safe).
+ * Pure helper returning positive days remaining until safeHarvestDate from asOfDate in Asia/Kolkata (0 when safe).
  */
 export function computePhiCountdownDays(
-  safeHarvestDate: Date,
-  asOfDate = utcTodayMidnight()
+  safeHarvestDate: Date | string,
+  asOfDate: Date | string = utcTodayMidnight()
 ): number {
-  const asOfMid = utcTodayMidnight(asOfDate);
-  const diff = safeHarvestDate.getTime() - asOfMid.getTime();
+  const safeMid = parseIstCalendarDate(safeHarvestDate);
+  const asOfMid = parseIstCalendarDate(asOfDate);
+  const diff = safeMid.getTime() - asOfMid.getTime();
   if (diff <= 0) return 0;
   return Math.ceil(diff / MS_PER_DAY);
 }
@@ -99,8 +130,8 @@ export function serializeSprayLog(doc: Record<string, unknown>, asOfDate = utcTo
         : doc.plot_id
           ? String(doc.plot_id)
           : null,
-    applied_on: appliedDate.toISOString().slice(0, 10),
-    safe_harvest_date: safeDate.toISOString().slice(0, 10),
+    applied_on: toIstCalendarYmd(appliedDate),
+    safe_harvest_date: toIstCalendarYmd(safeDate),
     is_phi_active: isPosted && daysRemaining > 0,
     days_remaining: daysRemaining
   };
@@ -114,7 +145,7 @@ export async function getActivePhiWindowForCycle(
   if (!mongoose.Types.ObjectId.isValid(cycleId) || !mongoose.Types.ObjectId.isValid(farmId)) {
     return null;
   }
-  const asOfMid = utcTodayMidnight(asOfDate);
+  const asOfMid = parseIstCalendarDate(asOfDate);
 
   const blocking = await SprayLog.findOne({
     farm_id: farmId,
@@ -131,9 +162,9 @@ export async function getActivePhiWindowForCycle(
   return {
     spray_id: blocking._id.toString(),
     chemical_name: blocking.chemical_name,
-    applied_on: blocking.applied_on.toISOString().slice(0, 10),
+    applied_on: toIstCalendarYmd(blocking.applied_on),
     phi_days: blocking.phi_days,
-    safe_harvest_date: blocking.safe_harvest_date.toISOString().slice(0, 10),
+    safe_harvest_date: toIstCalendarYmd(blocking.safe_harvest_date),
     days_remaining: daysRemaining
   };
 }
@@ -148,7 +179,7 @@ export async function assertNoActivePhiWindow(
   if (!active) return;
 
   if (options.checkAppliedRangeOnly) {
-    const asOfYmd = utcTodayMidnight(asOfDate).toISOString().slice(0, 10);
+    const asOfYmd = toIstCalendarYmd(asOfDate);
     if (asOfYmd < active.applied_on) {
       return;
     }
@@ -197,7 +228,14 @@ export async function createSprayLog(rawInput: unknown, actor: ServiceActor) {
     throw new AppError(409, 'CYCLE_SETTLED', 'Cannot add spray logs to a settled cycle');
   }
 
-  const appliedOn = parseDateInput(body.applied_on);
+  let appliedOn: Date;
+  try {
+    appliedOn = parseIstCalendarDate(body.applied_on);
+  } catch {
+    throw new AppError(400, 'VALIDATION_FAILED', 'Invalid applied_on date', {
+      applied_on: 'Must be a valid date'
+    });
+  }
   const safeHarvestDate = computeSafeHarvestDate(appliedOn, body.phi_days);
   const photoUrl = await normalizeStoredPhotoUrl(body.photo_url, {
     kind: 'crop',
@@ -265,7 +303,15 @@ export async function updateSprayLog(id: string, rawPatch: unknown, actor: Servi
   if (patch.plot_id !== undefined) {
     spray.plot_id = patch.plot_id ? new mongoose.Types.ObjectId(patch.plot_id) : null;
   }
-  if (patch.applied_on !== undefined) spray.applied_on = parseDateInput(patch.applied_on);
+  if (patch.applied_on !== undefined) {
+    try {
+      spray.applied_on = parseIstCalendarDate(patch.applied_on);
+    } catch {
+      throw new AppError(400, 'VALIDATION_FAILED', 'Invalid applied_on date', {
+        applied_on: 'Must be a valid date'
+      });
+    }
+  }
   if (patch.chemical_name !== undefined) spray.chemical_name = patch.chemical_name;
   if (patch.dose !== undefined) spray.dose = patch.dose;
   if (patch.dose_unit !== undefined) spray.dose_unit = patch.dose_unit;

@@ -1,11 +1,13 @@
-import React, { useEffect, useState } from 'react';
-import { Copy, Download, ExternalLink, FileText, Share2 } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Copy, Download, ExternalLink, FileText, Printer, Share2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import {
   buildPdfLabelsDict,
   buildWhatsappShareHref,
   fetchReportPdfBlob,
-  requestReportShareLink
+  fetchReportPrintHtml,
+  requestReportShareLink,
+  toPrintHtmlPath
 } from '../../api/reports';
 import { Button, Modal, notify } from '../ui';
 
@@ -29,9 +31,12 @@ export interface ReportPreviewModalProps {
 export function ReportPreviewModal({ open, target, onClose }: ReportPreviewModalProps) {
   const { t, i18n } = useTranslation();
   const lang: 'en' | 'mr' = i18n.language === 'mr' ? 'mr' : 'en';
+  const isMarathi = lang === 'mr';
 
+  const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const [blobUrl, setBlobUrl] = useState<string | null>(null);
   const [pdfBlob, setPdfBlob] = useState<Blob | null>(null);
+  const [printHtml, setPrintHtml] = useState<string>('');
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [shareUrl, setShareUrl] = useState<string>('');
@@ -44,6 +49,7 @@ export function ReportPreviewModal({ open, target, onClose }: ReportPreviewModal
         return null;
       });
       setPdfBlob(null);
+      setPrintHtml('');
       setShareUrl('');
       setErrorMsg('');
       return;
@@ -55,17 +61,33 @@ export function ReportPreviewModal({ open, target, onClose }: ReportPreviewModal
     const load = async () => {
       setLoading(true);
       setErrorMsg('');
+      setPdfBlob(null);
+      setPrintHtml('');
       try {
-        const blob = await fetchReportPdfBlob(target.pdfPath, {
-          lang,
-          from: target.from,
-          to: target.to,
-          labels: buildPdfLabelsDict(t)
-        });
-        if (cancelled) return;
-        createdUrl = URL.createObjectURL(blob);
-        setPdfBlob(blob);
-        setBlobUrl(createdUrl);
+        if (isMarathi) {
+          const html = await fetchReportPrintHtml(toPrintHtmlPath(target.pdfPath), {
+            lang: 'mr',
+            from: target.from,
+            to: target.to,
+            labels: buildPdfLabelsDict(t)
+          });
+          if (cancelled) return;
+          const htmlBlob = new Blob([html], { type: 'text/html;charset=utf-8' });
+          createdUrl = URL.createObjectURL(htmlBlob);
+          setPrintHtml(html);
+          setBlobUrl(createdUrl);
+        } else {
+          const blob = await fetchReportPdfBlob(target.pdfPath, {
+            lang,
+            from: target.from,
+            to: target.to,
+            labels: buildPdfLabelsDict(t)
+          });
+          if (cancelled) return;
+          createdUrl = URL.createObjectURL(blob);
+          setPdfBlob(blob);
+          setBlobUrl(createdUrl);
+        }
 
         try {
           const link = await requestReportShareLink({
@@ -93,7 +115,7 @@ export function ReportPreviewModal({ open, target, onClose }: ReportPreviewModal
       cancelled = true;
       if (createdUrl) URL.revokeObjectURL(createdUrl);
     };
-  }, [open, target, lang, t]);
+  }, [open, target, lang, isMarathi, t]);
 
   const handleDownload = () => {
     if (!pdfBlob || !target) return;
@@ -106,6 +128,16 @@ export function ReportPreviewModal({ open, target, onClose }: ReportPreviewModal
     a.remove();
     URL.revokeObjectURL(url);
     notify.success(t('reportsPage.downloadedMsg'));
+  };
+
+  const handlePrintHtml = () => {
+    const win = iframeRef.current?.contentWindow;
+    if (win) {
+      win.focus();
+      win.print();
+    } else if (blobUrl) {
+      window.open(blobUrl, '_blank', 'noopener,noreferrer');
+    }
   };
 
   const ensureShareMessage = async (): Promise<string> => {
@@ -159,6 +191,12 @@ export function ReportPreviewModal({ open, target, onClose }: ReportPreviewModal
       size="lg"
     >
       <div className="space-y-4">
+        {isMarathi && !loading && !errorMsg && printHtml ? (
+          <div className="rounded-card border border-brand-600/20 bg-brand-50/70 px-3 py-2 text-caption text-ink-700">
+            {t('reportsPage.marathiPrintBanner')}
+          </div>
+        ) : null}
+
         <div className="rounded-card border border-sand-200 bg-sand-50 overflow-hidden min-h-[420px] flex items-center justify-center">
           {loading ? (
             <div className="p-8 text-center space-y-2 text-ink-500">
@@ -167,6 +205,13 @@ export function ReportPreviewModal({ open, target, onClose }: ReportPreviewModal
             </div>
           ) : errorMsg ? (
             <div className="p-8 text-center space-y-2 text-red-600 text-sm">{errorMsg}</div>
+          ) : isMarathi && printHtml ? (
+            <iframe
+              ref={iframeRef}
+              title={target?.title ?? 'Marathi Print View'}
+              srcDoc={printHtml}
+              className="w-full h-[460px] bg-surface"
+            />
           ) : blobUrl ? (
             <iframe
               title={target?.title ?? 'Report PDF'}
@@ -178,14 +223,25 @@ export function ReportPreviewModal({ open, target, onClose }: ReportPreviewModal
 
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2 border-t border-sand-200">
           <div className="flex items-center gap-2 flex-wrap">
-            <Button
-              variant="primary"
-              onClick={handleDownload}
-              disabled={!pdfBlob || loading}
-              leftIcon={<Download className="w-4 h-4" aria-hidden="true" />}
-            >
-              {t('reportsPage.downloadPdfBtn')}
-            </Button>
+            {isMarathi ? (
+              <Button
+                variant="primary"
+                onClick={handlePrintHtml}
+                disabled={!printHtml || loading}
+                leftIcon={<Printer className="w-4 h-4" aria-hidden="true" />}
+              >
+                {t('statement.printBtn')}
+              </Button>
+            ) : (
+              <Button
+                variant="primary"
+                onClick={handleDownload}
+                disabled={!pdfBlob || loading}
+                leftIcon={<Download className="w-4 h-4" aria-hidden="true" />}
+              >
+                {t('reportsPage.downloadPdfBtn')}
+              </Button>
+            )}
 
             {blobUrl ? (
               <a
