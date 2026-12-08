@@ -1,9 +1,0 @@
-{
-  "name": "KrishiOS",
-  "short_name": "KrishiOS",
-  "start_url": "/",
-  "display": "standalone",
-  "theme_color": "#10b981",
-  "background_color": "#0a0a0f",
-  "icons": []
-}

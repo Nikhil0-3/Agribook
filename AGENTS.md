@@ -1,4 +1,4 @@
-# KrishiOS 2.0
+# AgriBook 2.0
 
 Farm accounting for Indian farmers who work with partners and hire labour.
 Four apps share one API: farmer (owner), partner, worker, super admin.

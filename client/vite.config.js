@@ -1,15 +1,30 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
+import { APP_NAME } from './src/lib/brand.ts';
+
+function htmlTitlePlugin() {
+  return {
+    name: 'agribook-html-title',
+    transformIndexHtml(html) {
+      return html.replace(/<title>.*?<\/title>/, `<title>${APP_NAME}</title>`);
+    }
+  };
+}
 
 export default defineConfig({
   plugins: [
+    htmlTitlePlugin(),
     react(),
     VitePWA({
       registerType: 'autoUpdate',
       injectRegister: 'auto',
       workbox: {
+        cleanupOutdatedCaches: true,
+        skipWaiting: true,
+        clientsClaim: true,
         globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
+        globIgnores: ['**/brand/logo-source.png'],
         maximumFileSizeToCacheInBytes: 3 * 1024 * 1024,
         runtimeCaching: [
           {
@@ -68,13 +83,42 @@ export default defineConfig({
         ]
       },
       manifest: {
-        name: 'KrishiOS 2.0',
-        short_name: 'KrishiOS',
+        name: APP_NAME,
+        short_name: 'AgriBook',
         description: 'Farm accounting, partnerships, labour wages, and market intelligence',
         theme_color: '#1F5B3A',
         background_color: '#FAF8F3',
         display: 'standalone',
-        start_url: '/'
+        orientation: 'portrait',
+        start_url: '/',
+        lang: 'mr-IN',
+        dir: 'ltr',
+        icons: [
+          {
+            src: '/icons/icon-192.png',
+            sizes: '192x192',
+            type: 'image/png',
+            purpose: 'any'
+          },
+          {
+            src: '/icons/icon-512.png',
+            sizes: '512x512',
+            type: 'image/png',
+            purpose: 'any'
+          },
+          {
+            src: '/icons/icon-maskable-512.png',
+            sizes: '512x512',
+            type: 'image/png',
+            purpose: 'maskable'
+          },
+          {
+            src: '/icons/apple-touch-icon-180.png',
+            sizes: '180x180',
+            type: 'image/png',
+            purpose: 'any'
+          }
+        ]
       }
     })
   ],

@@ -27,13 +27,20 @@ export function WorkerShell({ children }: WorkerShellProps) {
       {/* Single-column top bar (no sidebar) */}
       <header className="sticky top-0 z-20 h-16 border-b border-sand-200 bg-surface/95 backdrop-blur print:hidden">
         <div className="max-w-lg mx-auto h-full px-4 flex items-center justify-between gap-2">
-          <div className="min-w-0">
-            <div className="text-lg font-bold text-brand-800 truncate">
-              {user?.name ?? t('workerApp.title')}
+          <div className="flex items-center gap-2.5 min-w-0">
+            <img
+              src="/brand/logo-mark.png"
+              alt={t('app.title')}
+              className="w-6 h-6 shrink-0 object-contain"
+            />
+            <div className="min-w-0">
+              <div className="text-lg font-bold text-brand-800 truncate">
+                {user?.name ?? t('workerApp.title')}
+              </div>
+              {farm?.name ? (
+                <div className="text-caption text-ink-500 truncate">{farm.name}</div>
+              ) : null}
             </div>
-            {farm?.name ? (
-              <div className="text-caption text-ink-500 truncate">{farm.name}</div>
-            ) : null}
           </div>
 
           <div className="flex items-center gap-2 shrink-0">

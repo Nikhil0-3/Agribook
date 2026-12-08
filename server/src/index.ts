@@ -6,7 +6,7 @@ import helmet from 'helmet';
 import compression from 'compression';
 import mongoose from 'mongoose';
 
-import { env } from './config/env.js';
+import { APP_NAME, env } from './config/env.js';
 import { logger } from './config/logger.js';
 import { auditLogger } from './middleware/audit.js';
 import { errorHandler } from './middleware/errorHandler.js';
@@ -14,6 +14,7 @@ import { globalLimiter } from './middleware/rateLimit.js';
 import { fail } from './utils/respond.js';
 
 import healthRoutes from './routes/health.js';
+import brandRoutes from './routes/brand.js';
 import authRoutes from './routes/auth.js';
 import plotRoutes from './routes/plots.js';
 import cycleRoutes from './routes/cycles.js';
@@ -79,6 +80,7 @@ export function createApp() {
 
   const v1 = express.Router();
   v1.use('/health', healthRoutes);
+  v1.use('/brand', brandRoutes);
   v1.use('/auth', authRoutes);
   v1.use('/plots', plotRoutes);
   v1.use('/cycles', cycleRoutes);
@@ -130,7 +132,7 @@ async function start(): Promise<void> {
   }
 
   server = app.listen(env.PORT, () => {
-    logger.info({ port: env.PORT, env: env.NODE_ENV }, 'KrishiOS API listening');
+    logger.info({ port: env.PORT, env: env.NODE_ENV }, `${APP_NAME} API listening`);
   });
   if (env.disableCron) {
     logger.info({ disable_cron: true }, 'In-process node-cron jobs disabled via DISABLE_CRON=true');

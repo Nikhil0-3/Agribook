@@ -1,4 +1,4 @@
-# KrishiOS 2.0 — 10-Minute Manual UI Verification Checklist
+# AgriBook 2.0 — 10-Minute Manual UI Verification Checklist
 
 Run through these checks in a browser after a fresh demo seed to verify the UI behaviours that API checks alone cannot prove (visual layout, interactive season filtering, Recharts rendering, pending-approvals banner flow, and role isolation).
 

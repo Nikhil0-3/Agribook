@@ -4,6 +4,7 @@ import { apiClient } from '../api/client';
 import en from '../locales/en.json';
 import mr from '../locales/mr.json';
 import { useAuthStore } from '../stores/authStore';
+import { APP_NAME } from './brand';
 
 const LANG_STORAGE_KEY = 'krishios_lang';
 
@@ -18,7 +19,10 @@ void i18n.use(initReactI18next).init({
   lng: savedLang === 'mr' || savedLang === 'en' ? savedLang : 'en',
   fallbackLng: 'en',
   interpolation: {
-    escapeValue: false
+    escapeValue: false,
+    defaultVariables: {
+      appName: APP_NAME
+    }
   }
 });
 

@@ -1,5 +1,6 @@
 import axios from 'axios';
 import mongoose from 'mongoose';
+import { APP_NAME } from '../config/brand.js';
 import { env } from '../config/env.js';
 import { logger } from '../config/logger.js';
 import Expense from '../db/models/Expense.js';
@@ -60,7 +61,7 @@ export class GupshupWhatsAppProvider implements WhatsAppProvider {
 
   constructor(
     private readonly apiKey: string,
-    private readonly source: string = 'KrishiOS'
+    private readonly source: string = APP_NAME
   ) {}
 
   async sendTemplate(
@@ -161,7 +162,7 @@ export class Msg91WhatsAppProvider implements WhatsAppProvider {
 export function createWhatsAppProviderFromEnv(): WhatsAppProvider {
   const providerName = (process.env.WHATSAPP_PROVIDER ?? env.WHATSAPP_PROVIDER).trim().toLowerCase();
   const apiKey = (process.env.WHATSAPP_API_KEY ?? env.WHATSAPP_API_KEY).trim();
-  const sender = (process.env.WHATSAPP_SENDER ?? env.WHATSAPP_SENDER).trim() || 'KrishiOS';
+  const sender = (process.env.WHATSAPP_SENDER ?? env.WHATSAPP_SENDER).trim() || APP_NAME;
   const namespace = (
     process.env.WHATSAPP_TEMPLATE_NAMESPACE ?? env.WHATSAPP_TEMPLATE_NAMESPACE
   ).trim();

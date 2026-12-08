@@ -2,6 +2,7 @@ import axios from 'axios';
 import mongoose from 'mongoose';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { assertTestDbName, getTestDbConfig } from '../test/dbGuard.js';
+import { APP_NAME } from '../config/brand.js';
 import { _resetNominatimRateLimitForTests } from '../db/nominatimClient.js';
 import CropCycle from '../db/models/CropCycle.js';
 import Farm from '../db/models/Farm.js';
@@ -435,7 +436,7 @@ describe('weather, NASA POWER fill values, advisories, PHI & places (real test D
       // Second uncached Nominatim query enforces >= 1000ms spacing
       await searchPlaces(`VarudiPatharTest ${uniqueSuffix}`, ownerId);
       expect(callTimestamps.length).toBe(2);
-      expect(seenUserAgents.every((ua) => ua.includes('KrishiOS/2.0'))).toBe(true);
+      expect(seenUserAgents.every((ua) => ua.includes(`${APP_NAME}/2.0`))).toBe(true);
       const spacingMs = (callTimestamps[1] ?? 0) - (callTimestamps[0] ?? 0);
       expect(spacingMs).toBeGreaterThanOrEqual(950);
 

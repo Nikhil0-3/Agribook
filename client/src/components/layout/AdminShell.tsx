@@ -1,5 +1,5 @@
 import React from 'react';
-import { BarChart3, Building2, Database, FileSearch, LogOut, ShieldCheck } from 'lucide-react';
+import { BarChart3, Building2, Database, FileSearch, LogOut } from 'lucide-react';
 import { NavLink } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { cn } from '../../lib/cn';
@@ -28,8 +28,12 @@ export function AdminShell({ children }: AdminShellProps) {
     <div className="min-h-screen bg-sand-50 text-ink-900 flex text-sm">
       {/* Dense Desktop-First Left Rail (no bottom bar) */}
       <aside className="w-56 shrink-0 border-r border-sand-200 bg-surface flex flex-col sticky top-0 h-screen print:hidden">
-        <div className="h-14 px-4 border-b border-sand-200 flex items-center gap-2">
-          <ShieldCheck className="w-5 h-5 text-brand-700 shrink-0" aria-hidden="true" />
+        <div className="h-14 px-4 border-b border-sand-200 flex items-center gap-2.5">
+          <img
+            src="/brand/logo-mark.png"
+            alt={t('app.title')}
+            className="w-6 h-6 shrink-0 object-contain"
+          />
           <div className="min-w-0">
             <div className="font-bold text-brand-800 truncate">{t('app.title')}</div>
             <div className="text-[11px] text-ink-500 truncate">{t('adminApp.consoleLabel')}</div>

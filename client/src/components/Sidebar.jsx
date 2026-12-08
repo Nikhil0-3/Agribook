@@ -24,7 +24,12 @@ export const Sidebar = ({ isOpen, setMenuOpen }) => {
 
   return (
     <aside className={`sidebar ${isOpen ? 'open' : ''}`}>
-      <div style={{ padding: '1.25rem 1.5rem', borderBottom: '1px solid var(--border-glass)', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+      <div style={{ padding: '1.25rem 1.5rem', borderBottom: '1px solid var(--border-glass)', display: 'flex', alignItems: 'center', gap: '0.625rem' }}>
+        <img
+          src="/brand/logo-mark.png"
+          alt={t('app.title')}
+          style={{ width: '24px', height: '24px', objectFit: 'contain', flexShrink: 0 }}
+        />
         <div>
           <h2 style={{ margin: 0, background: 'linear-gradient(90deg, var(--accent-green), var(--accent-emerald))', WebkitBackgroundClip: 'text', color: 'transparent', fontSize: '1.5rem', fontWeight: 700 }}>
             {t('app.title')}

@@ -39,6 +39,7 @@ export interface FarmSyncSummary {
   farm_id: string;
   skipped: boolean;
   cooldown_active: boolean;
+  cooldown_remaining_seconds: number;
   pages_fetched: number;
   distinct_commodities: number;
   distinct_markets: number;
@@ -46,12 +47,16 @@ export interface FarmSyncSummary {
   rows_upserted: number;
   duration_ms: number;
   fetched_at: string;
+  last_sync_at: string | null;
+  budget_used: number;
+  budget_limit: number;
 }
 
 export interface GlobalMandiSyncSummary {
   run_id: string | null;
   skipped: boolean;
   cooldown_active: boolean;
+  cooldown_remaining_seconds: number;
   states: string[];
   pages_fetched: number;
   rows_upserted: number;
@@ -60,7 +65,138 @@ export interface GlobalMandiSyncSummary {
   commodities_synced: string[];
   duration_ms: number;
   fetched_at: string;
+  last_sync_at: string | null;
+  budget_used: number;
+  budget_limit: number;
   status: 'succeeded' | 'skipped';
+}
+
+export interface CachedMarketSnapshot {
+  arrival_date: Date | null;
+  fetched_at: Date | null;
+  last_sync_at: string | null;
+  budget_used: number;
+  budget_limit: number;
+  total_rows: number;
+  items: Array<{
+    id: string;
+    commodity: string;
+    commodity_key: string;
+    market: string;
+    district: string;
+    state: string;
+    arrival_date: Date;
+    min_paise: number;
+    max_paise: number;
+    modal_paise: number;
+    unit: string;
+    fetched_at: Date;
+  }>;
+}
+
+export class MarketSyncBudgetExhaustedError extends Error {
+  public readonly statusCode = 429;
+  public readonly code = 'SYNC_BUDGET_EXHAUSTED';
+  public readonly budgetUsed: number;
+  public readonly budgetLimit: number;
+  public readonly cached: CachedMarketSnapshot;
+
+  constructor(budgetUsed: number, budgetLimit: number, cached: CachedMarketSnapshot) {
+    super("Today's price refresh limit is used up. Showing saved prices.");
+    this.name = 'MarketSyncBudgetExhaustedError';
+    this.budgetUsed = budgetUsed;
+    this.budgetLimit = budgetLimit;
+    this.cached = cached;
+    Object.setPrototypeOf(this, MarketSyncBudgetExhaustedError.prototype);
+  }
+}
+
+export function getDailySyncBudgetLimit(): number {
+  const raw = process.env.MARKET_DAILY_SYNC_BUDGET;
+  if (raw !== undefined && raw.trim() !== '') {
+    const parsed = Number(raw);
+    if (Number.isFinite(parsed) && parsed >= 1) {
+      return Math.floor(parsed);
+    }
+  }
+  return env.MARKET_DAILY_SYNC_BUDGET;
+}
+
+function getTodayIstStart(): Date {
+  const istNow = new Date(Date.now() + 330 * 60 * 1000);
+  const ymd = istNow.toISOString().slice(0, 10);
+  return new Date(`${ymd}T00:00:00.000+05:30`);
+}
+
+export async function getTodaySyncBudgetUsage(): Promise<{ used: number; limit: number }> {
+  const [used, limit] = await Promise.all([
+    MarketSyncRun.countDocuments({ started_at: { $gte: getTodayIstStart() } }),
+    Promise.resolve(getDailySyncBudgetLimit())
+  ]);
+  return { used, limit };
+}
+
+export async function getLatestSucceededSyncAt(): Promise<string | null> {
+  const row = await MarketSyncRun.findOne({ status: 'succeeded' })
+    .sort({ finished_at: -1, started_at: -1 })
+    .select('finished_at started_at')
+    .lean();
+  const dt = row?.finished_at ?? row?.started_at ?? null;
+  return dt ? dt.toISOString() : null;
+}
+
+export async function getCachedMarketSnapshot(
+  budgetUsed: number,
+  budgetLimit: number,
+  limit = 50
+): Promise<CachedMarketSnapshot> {
+  const [latestDoc, lastSyncAt] = await Promise.all([
+    MandiPrice.findOne().sort({ arrival_date: -1 }).select('arrival_date fetched_at').lean(),
+    getLatestSucceededSyncAt()
+  ]);
+
+  if (!latestDoc) {
+    return {
+      arrival_date: null,
+      fetched_at: null,
+      last_sync_at: lastSyncAt,
+      budget_used: budgetUsed,
+      budget_limit: budgetLimit,
+      total_rows: 0,
+      items: []
+    };
+  }
+
+  const [rows, totalRows] = await Promise.all([
+    MandiPrice.find({ arrival_date: latestDoc.arrival_date })
+      .sort({ modal_paise: -1, market: 1 })
+      .limit(limit)
+      .lean(),
+    MandiPrice.countDocuments({ arrival_date: latestDoc.arrival_date })
+  ]);
+
+  return {
+    arrival_date: latestDoc.arrival_date,
+    fetched_at: latestDoc.fetched_at,
+    last_sync_at: lastSyncAt,
+    budget_used: budgetUsed,
+    budget_limit: budgetLimit,
+    total_rows: totalRows,
+    items: rows.map((r) => ({
+      id: r._id.toString(),
+      commodity: r.commodity,
+      commodity_key: r.commodity_key,
+      market: r.market,
+      district: r.district,
+      state: r.state,
+      arrival_date: r.arrival_date,
+      min_paise: r.min_paise,
+      max_paise: r.max_paise,
+      modal_paise: r.modal_paise,
+      unit: r.unit,
+      fetched_at: r.fetched_at
+    }))
+  };
 }
 
 let globalCooldownCache: { at: number; summary: GlobalMandiSyncSummary } | null = null;
@@ -347,23 +483,35 @@ export async function syncGlobalMandiPrices(
     states?: string[];
     force?: boolean;
     enforceCooldown60s?: boolean;
+    enforceDailyBudget?: boolean;
   } = {}
 ): Promise<GlobalMandiSyncSummary> {
   assertMarketConfigured();
   const startedAt = Date.now();
+  const budget = await getTodaySyncBudgetUsage();
+
+  if (options.enforceDailyBudget && budget.used >= budget.limit) {
+    const cached = await getCachedMarketSnapshot(budget.used, budget.limit);
+    throw new MarketSyncBudgetExhaustedError(budget.used, budget.limit, cached);
+  }
 
   if (options.enforceCooldown60s) {
     if (globalCooldownCache && Date.now() - globalCooldownCache.at < COOLDOWN_MS) {
+      const remainingMs = Math.max(0, COOLDOWN_MS - (Date.now() - globalCooldownCache.at));
       return {
         ...globalCooldownCache.summary,
-        cooldown_active: true
+        cooldown_active: true,
+        cooldown_remaining_seconds: Math.max(1, Math.ceil(remainingMs / 1000)),
+        budget_used: budget.used,
+        budget_limit: budget.limit
       };
     }
     if (inFlightGlobalSync) {
       const runningSummary = await inFlightGlobalSync;
       return {
         ...runningSummary,
-        cooldown_active: true
+        cooldown_active: true,
+        cooldown_remaining_seconds: Math.round(COOLDOWN_MS / 1000)
       };
     }
   }
@@ -381,10 +529,14 @@ export async function syncGlobalMandiPrices(
       .sort({ finished_at: -1 })
       .lean();
     if (recentRun) {
+      const lastSyncIso = recentRun.finished_at
+        ? recentRun.finished_at.toISOString()
+        : new Date().toISOString();
       const summary: GlobalMandiSyncSummary = {
         run_id: recentRun._id.toString(),
         skipped: true,
         cooldown_active: false,
+        cooldown_remaining_seconds: 0,
         states: recentRun.states ?? [],
         pages_fetched: 0,
         rows_upserted: 0,
@@ -392,9 +544,10 @@ export async function syncGlobalMandiPrices(
         distinct_markets: 0,
         commodities_synced: [],
         duration_ms: Date.now() - startedAt,
-        fetched_at: recentRun.finished_at
-          ? recentRun.finished_at.toISOString()
-          : new Date().toISOString(),
+        fetched_at: lastSyncIso,
+        last_sync_at: lastSyncIso,
+        budget_used: budget.used,
+        budget_limit: budget.limit,
         status: 'skipped'
       };
       logger.info(summary, 'Global mandi sync skipped (completed within last 6 hours)');
@@ -447,10 +600,12 @@ export async function syncGlobalMandiPrices(
         }
       );
 
+      const usedAfter = budget.used + 1;
       const summary: GlobalMandiSyncSummary = {
         run_id: runDoc._id.toString(),
         skipped: false,
         cooldown_active: false,
+        cooldown_remaining_seconds: Math.round(COOLDOWN_MS / 1000),
         states,
         pages_fetched: totalPages,
         rows_upserted: totalUpserted,
@@ -459,6 +614,9 @@ export async function syncGlobalMandiPrices(
         commodities_synced: Array.from(commoditySet).sort(),
         duration_ms: durationMs,
         fetched_at: lastFetchedAt.toISOString(),
+        last_sync_at: finishedAt.toISOString(),
+        budget_used: usedAfter,
+        budget_limit: budget.limit,
         status: 'succeeded'
       };
 
@@ -472,7 +630,9 @@ export async function syncGlobalMandiPrices(
           rows_upserted: summary.rows_upserted,
           distinct_commodities: summary.distinct_commodities,
           distinct_markets: summary.distinct_markets,
-          duration_ms: summary.duration_ms
+          duration_ms: summary.duration_ms,
+          budget_used: summary.budget_used,
+          budget_limit: summary.budget_limit
         },
         'Global mandi sync completed'
       );
@@ -530,24 +690,35 @@ export async function listMarketSyncRuns(limit = 20) {
 
 export async function syncFarmMandiPrices(
   farmId: string,
-  options: { force?: boolean; enforceCooldown60s?: boolean; actorUserId?: string | null } = {}
+  options: {
+    force?: boolean;
+    enforceCooldown60s?: boolean;
+    enforceDailyBudget?: boolean;
+    mode?: 'live' | 'manual';
+    actorUserId?: string | null;
+  } = {}
 ): Promise<FarmSyncSummary> {
   const globalSummary = await syncGlobalMandiPrices({
     force: options.force,
-    enforceCooldown60s: options.enforceCooldown60s
+    enforceCooldown60s: options.enforceCooldown60s,
+    enforceDailyBudget: options.enforceDailyBudget
   });
 
   const summary: FarmSyncSummary = {
     farm_id: farmId,
     skipped: globalSummary.skipped,
     cooldown_active: globalSummary.cooldown_active,
+    cooldown_remaining_seconds: globalSummary.cooldown_remaining_seconds,
     pages_fetched: globalSummary.pages_fetched,
     distinct_commodities: globalSummary.distinct_commodities,
     distinct_markets: globalSummary.distinct_markets,
     commodities_synced: globalSummary.commodities_synced,
     rows_upserted: globalSummary.rows_upserted,
     duration_ms: globalSummary.duration_ms,
-    fetched_at: globalSummary.fetched_at
+    fetched_at: globalSummary.fetched_at,
+    last_sync_at: globalSummary.last_sync_at,
+    budget_used: globalSummary.budget_used,
+    budget_limit: globalSummary.budget_limit
   };
 
   if (!summary.skipped && !summary.cooldown_active) {
@@ -559,11 +730,14 @@ export async function syncFarmMandiPrices(
       entityId: globalSummary.run_id ?? farmId,
       after: {
         run_id: globalSummary.run_id,
+        mode: options.mode ?? 'manual',
         pages_fetched: summary.pages_fetched,
         rows_upserted: summary.rows_upserted,
         distinct_commodities: summary.distinct_commodities,
         distinct_markets: summary.distinct_markets,
-        duration_ms: summary.duration_ms
+        duration_ms: summary.duration_ms,
+        budget_used: summary.budget_used,
+        budget_limit: summary.budget_limit
       },
       source: options.actorUserId ? 'farmer' : 'system'
     });
@@ -762,7 +936,8 @@ export async function searchMarketCommodities(params: {
     return {
       items: [],
       arrival_date: null,
-      is_fallback_date: false
+      is_fallback_date: false,
+      last_sync_at: await getLatestSucceededSyncAt()
     };
   }
 
@@ -863,7 +1038,221 @@ export async function searchMarketCommodities(params: {
   return {
     items,
     arrival_date: latestArrival,
-    is_fallback_date: anyFallback
+    is_fallback_date: anyFallback,
+    last_sync_at: await getLatestSucceededSyncAt()
+  };
+}
+
+export interface RecentPriceCell {
+  arrival_date: string;
+  present: boolean;
+  modal_paise: number | null;
+  delta_paise: number | null;
+  delta_pct: number | null;
+}
+
+export interface RecentMarketPriceEntry extends RecentPriceCell {
+  market: string | null;
+  district: string | null;
+  min_paise: number | null;
+  max_paise: number | null;
+  sample_count: number;
+  prev_arrival_date: string | null;
+}
+
+function buildRecentDateSlots(endDate: Date, days: number): Date[] {
+  const slots: Date[] = [];
+  for (let i = 0; i < days; i += 1) {
+    slots.push(
+      new Date(Date.UTC(endDate.getUTCFullYear(), endDate.getUTCMonth(), endDate.getUTCDate() - i))
+    );
+  }
+  return slots;
+}
+
+function computePriceDelta(currentModal: number, prevModal: number | null) {
+  if (prevModal === null) {
+    return { delta_paise: null, delta_pct: null };
+  }
+  const deltaPaise = currentModal - prevModal;
+  const deltaPct = prevModal > 0 ? Math.round((deltaPaise / prevModal) * 1000) / 10 : null;
+  return { delta_paise: deltaPaise, delta_pct: deltaPct };
+}
+
+async function fetchPreviousBeforeDateByMarket(
+  commodityKey: string,
+  markets: string[],
+  beforeDate: Date
+): Promise<Map<string, { modal_paise: number; arrival_date: Date }>> {
+  const map = new Map<string, { modal_paise: number; arrival_date: Date }>();
+  if (markets.length === 0) return map;
+
+  const agg = await MandiPrice.aggregate<{
+    _id: string;
+    modal_paise: number;
+    arrival_date: Date;
+  }>([
+    {
+      $match: {
+        commodity_key: commodityKey,
+        market: { $in: markets },
+        arrival_date: { $lt: beforeDate }
+      }
+    },
+    { $sort: { arrival_date: -1 } },
+    {
+      $group: {
+        _id: '$market',
+        modal_paise: { $first: '$modal_paise' },
+        arrival_date: { $first: '$arrival_date' }
+      }
+    }
+  ]);
+
+  for (const row of agg) {
+    map.set(row._id, { modal_paise: row.modal_paise, arrival_date: row.arrival_date });
+  }
+  return map;
+}
+
+/**
+ * Returns one entry per calendar date in the last N days from local DB only.
+ * Never invents missing dates and never triggers external API calls.
+ */
+export async function getRecentMarketPrices(params: {
+  farmId: string | null;
+  commodity: string;
+  market?: string;
+  days?: number;
+}) {
+  const days = Math.min(30, Math.max(1, Math.floor(params.days ?? 3) || 3));
+  const resolved = await resolveCommodityMasterAndKey(params.commodity);
+  const marketFilter = params.market?.trim() ?? '';
+
+  const todayMidnight = getTodayUtcMidnight();
+  const slots = buildRecentDateSlots(todayMidnight, days);
+  const windowStart = slots[slots.length - 1]!;
+
+  const queryFilter: Record<string, unknown> = {
+    commodity_key: resolved.canonical_key,
+    arrival_date: { $gte: windowStart, $lte: todayMidnight }
+  };
+  if (marketFilter) {
+    queryFilter.market = new RegExp(`^${escapeRegex(marketFilter)}$`, 'i');
+  }
+
+  const [windowRows, farmCoords, lastSyncAt] = await Promise.all([
+    MandiPrice.find(queryFilter).sort({ arrival_date: -1, modal_paise: -1, market: 1 }).lean(),
+    marketFilter ? Promise.resolve(null) : resolveFarmReferenceCoords(params.farmId),
+    getLatestSucceededSyncAt()
+  ]);
+
+  const rowsByDate = new Map<string, typeof windowRows>();
+  const rowsByMarketDesc = new Map<string, typeof windowRows>();
+
+  for (const row of windowRows) {
+    const dk = row.arrival_date.toISOString().slice(0, 10);
+    const list = rowsByDate.get(dk);
+    if (list) list.push(row);
+    else rowsByDate.set(dk, [row]);
+
+    const mList = rowsByMarketDesc.get(row.market);
+    if (mList) mList.push(row);
+    else rowsByMarketDesc.set(row.market, [row]);
+  }
+
+  // Choose consistent benchmark market when no explicit market filter is provided
+  let primaryMarket: string | null = marketFilter || null;
+  if (!primaryMarket && windowRows.length > 0) {
+    const newestDk = windowRows[0]!.arrival_date.toISOString().slice(0, 10);
+    const newestDayRows = rowsByDate.get(newestDk) ?? windowRows;
+    if (farmCoords) {
+      const scored = newestDayRows
+        .map((r) => ({
+          row: r,
+          dist: computeDistanceFromFarm(farmCoords, r.market, r.district) ?? Infinity
+        }))
+        .sort((a, b) => a.dist - b.dist || b.row.modal_paise - a.row.modal_paise);
+      primaryMarket = scored[0]?.row.market ?? null;
+    } else {
+      primaryMarket = newestDayRows[0]?.market ?? null;
+    }
+  }
+
+  // Pick one representative row per slot so we only query prior history for those markets
+  const chosenByDate = new Map<string, (typeof windowRows)[number]>();
+  const selectedMarkets = new Set<string>();
+
+  for (const slot of slots) {
+    const dk = slot.toISOString().slice(0, 10);
+    const dayRows = rowsByDate.get(dk);
+    if (!dayRows || dayRows.length === 0) continue;
+    const chosen =
+      (primaryMarket ? dayRows.find((r) => r.market === primaryMarket) : undefined) ?? dayRows[0]!;
+    chosenByDate.set(dk, chosen);
+    selectedMarkets.add(chosen.market);
+  }
+
+  const prevBeforeWindowMap = await fetchPreviousBeforeDateByMarket(
+    resolved.canonical_key,
+    Array.from(selectedMarkets),
+    windowStart
+  );
+
+  const entries: RecentMarketPriceEntry[] = slots.map((slot) => {
+    const dk = slot.toISOString().slice(0, 10);
+    const dayRows = rowsByDate.get(dk) ?? [];
+    const chosen = chosenByDate.get(dk);
+    if (!chosen) {
+      return {
+        arrival_date: dk,
+        present: false,
+        market: primaryMarket,
+        district: null,
+        modal_paise: null,
+        min_paise: null,
+        max_paise: null,
+        sample_count: 0,
+        delta_paise: null,
+        delta_pct: null,
+        prev_arrival_date: null
+      };
+    }
+
+    const marketHistory = rowsByMarketDesc.get(chosen.market) ?? [];
+    const earlierInWindow = marketHistory.find(
+      (r) => r.arrival_date.getTime() < slot.getTime()
+    );
+    const prevRow = earlierInWindow
+      ? { modal_paise: earlierInWindow.modal_paise, arrival_date: earlierInWindow.arrival_date }
+      : (prevBeforeWindowMap.get(chosen.market) ?? null);
+    const delta = computePriceDelta(chosen.modal_paise, prevRow ? prevRow.modal_paise : null);
+
+    return {
+      arrival_date: dk,
+      present: true,
+      market: chosen.market,
+      district: chosen.district || '',
+      modal_paise: chosen.modal_paise,
+      min_paise: chosen.min_paise,
+      max_paise: chosen.max_paise,
+      sample_count: dayRows.length,
+      delta_paise: delta.delta_paise,
+      delta_pct: delta.delta_pct,
+      prev_arrival_date: prevRow ? prevRow.arrival_date.toISOString().slice(0, 10) : null
+    };
+  });
+
+  return {
+    commodity: {
+      commodity_key: resolved.canonical_key,
+      canonical_name: resolved.canonical_name,
+      local_name: resolved.local_name
+    },
+    market: marketFilter || primaryMarket,
+    days,
+    last_sync_at: lastSyncAt,
+    entries
   };
 }
 
@@ -1026,10 +1415,80 @@ export async function getMarketCommodityDetail(params: {
     { $sort: { _id: 1 } }
   ]);
 
-  const farmRealisedPaisePerQuintal = await computeFarmRealisedPrice(
-    params.farmId,
-    resolved.canonical_key
-  );
+  const [farmRealisedPaisePerQuintal, lastSyncAt] = await Promise.all([
+    computeFarmRealisedPrice(params.farmId, resolved.canonical_key),
+    getLatestSucceededSyncAt()
+  ]);
+
+  // Attach 3-day recent history per mandi row in one batched read
+  const recentSlots = buildRecentDateSlots(todayMidnight, 3);
+  const recentDates = recentSlots.map((d) => d.toISOString().slice(0, 10));
+  const recentWindowStart = recentSlots[recentSlots.length - 1]!;
+  const detailMarketNames = mandis.map((m) => m.market);
+
+  const [recentWindowRows, priorBeforeWindowMap] =
+    detailMarketNames.length > 0
+      ? await Promise.all([
+          MandiPrice.find({
+            commodity_key: resolved.canonical_key,
+            market: { $in: detailMarketNames },
+            arrival_date: { $gte: recentWindowStart, $lte: todayMidnight }
+          })
+            .sort({ arrival_date: -1 })
+            .lean(),
+          fetchPreviousBeforeDateByMarket(
+            resolved.canonical_key,
+            detailMarketNames,
+            recentWindowStart
+          )
+        ])
+      : [[], new Map<string, { modal_paise: number; arrival_date: Date }>()];
+
+  const recentByMarketDesc = new Map<string, typeof recentWindowRows>();
+  const recentCellByMarketDate = new Map<string, (typeof recentWindowRows)[number]>();
+  for (const row of recentWindowRows) {
+    const dk = row.arrival_date.toISOString().slice(0, 10);
+    recentCellByMarketDate.set(`${row.market}::${dk}`, row);
+    const list = recentByMarketDesc.get(row.market);
+    if (list) list.push(row);
+    else recentByMarketDesc.set(row.market, [row]);
+  }
+
+  const mandisWithHistory = mandis.map((item) => {
+    const histDesc = recentByMarketDesc.get(item.market) ?? [];
+    const priorFallback = priorBeforeWindowMap.get(item.market) ?? null;
+
+    const recent_days: RecentPriceCell[] = recentSlots.map((slot, idx) => {
+      const dk = recentDates[idx]!;
+      const row = recentCellByMarketDate.get(`${item.market}::${dk}`);
+      if (!row) {
+        return {
+          arrival_date: dk,
+          present: false,
+          modal_paise: null,
+          delta_paise: null,
+          delta_pct: null
+        };
+      }
+      const prevInWindow = histDesc.find((h) => h.arrival_date.getTime() < slot.getTime());
+      const prevModal = prevInWindow
+        ? prevInWindow.modal_paise
+        : (priorFallback?.modal_paise ?? null);
+      const delta = computePriceDelta(row.modal_paise, prevModal);
+      return {
+        arrival_date: dk,
+        present: true,
+        modal_paise: row.modal_paise,
+        delta_paise: delta.delta_paise,
+        delta_pct: delta.delta_pct
+      };
+    });
+
+    return {
+      ...item,
+      recent_days
+    };
+  });
 
   return {
     commodity: {
@@ -1041,6 +1500,7 @@ export async function getMarketCommodityDetail(params: {
     },
     arrival_date: targetDate,
     fetched_at: latestRow?.fetched_at ?? null,
+    last_sync_at: lastSyncAt,
     is_fallback_date: isFallbackDate,
     days,
     radius_km: radiusKm,
@@ -1048,7 +1508,8 @@ export async function getMarketCommodityDetail(params: {
     road_distance_factor: roadDistanceFactor,
     total_mandis_all_radii: enriched.length,
     farm_realised_paise_per_quintal: farmRealisedPaisePerQuintal,
-    mandis,
+    recent_dates: recentDates,
+    mandis: mandisWithHistory,
     trend: stateTrendRows.map((r) => ({
       arrival_date: r._id,
       modal_paise: Math.round(r.modal_paise),
@@ -1220,6 +1681,7 @@ export async function getMarketPrices(req: Request) {
       items: [],
       arrival_date: null,
       fetched_at: null,
+      last_sync_at: await getLatestSucceededSyncAt(),
       is_fallback_date: false,
       meta: buildMeta(page, limit, 0)
     };
@@ -1282,6 +1744,7 @@ export async function getMarketPrices(req: Request) {
     items,
     arrival_date: targetDate,
     fetched_at: maxFetchedAt,
+    last_sync_at: await getLatestSucceededSyncAt(),
     is_fallback_date: isFallbackDate,
     meta: buildMeta(page, limit, total)
   };

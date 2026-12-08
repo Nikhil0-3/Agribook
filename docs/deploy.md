@@ -1,4 +1,4 @@
-# KrishiOS 2.0 — Staging & Production Deployment Runbook
+# AgriBook 2.0 — Staging & Production Deployment Runbook
 
 This guide walks step-by-step through deploying **MongoDB Atlas** (database), **Cloudflare R2 / S3** (receipt & bill photo storage), **Render** (Docker API service), **Vercel** (React PWA), and an external **Cron Trigger**.
 

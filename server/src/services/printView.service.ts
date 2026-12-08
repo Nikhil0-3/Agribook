@@ -1,4 +1,6 @@
+import { APP_NAME } from '../config/brand.js';
 import { resolveReportLabels, type ReportLang, type ReportLabels } from '../config/reportLabels.js';
+import { getBrandLogoDataUri } from '../utils/brandAssets.js';
 import { formatPdfDate, formatPdfMoney } from './pdf.service.js';
 import type {
   CyclePnlReport,
@@ -78,8 +80,14 @@ function renderBannerHtml(options: {
   subtitle: string;
 }): string {
   return `<header class="brand-header">
-    <div class="farm-name">${escapeHtml(options.farmName)}</div>
-    ${options.farmLocation ? `<div class="farm-loc">${escapeHtml(options.farmLocation)}</div>` : ''}
+    <div class="brand-logo-wrap">
+      <img class="brand-logo" src="${getBrandLogoDataUri()}" alt="${escapeHtml(APP_NAME)}" />
+    </div>
+    <div class="brand-meta">
+      <div class="brand-app">${escapeHtml(APP_NAME)}</div>
+      <div class="farm-name">${escapeHtml(options.farmName)}</div>
+      ${options.farmLocation ? `<div class="farm-loc">${escapeHtml(options.farmLocation)}</div>` : ''}
+    </div>
   </header>
   <section class="doc-title-block">
     <h1>${escapeHtml(options.title)}</h1>
@@ -159,13 +167,35 @@ function wrapPrintDocument(options: {
       padding: 18px 22px 24px;
     }
     .brand-header {
+      display: flex;
+      align-items: center;
+      gap: 14px;
       background: #1F5B3A;
       color: #FFFFFF;
-      padding: 14px 18px;
+      padding: 12px 18px;
       border-radius: 6px;
       margin-bottom: 14px;
     }
-    .farm-name { font-size: 18px; font-weight: 700; }
+    .brand-logo-wrap {
+      width: 56px;
+      height: 56px;
+      border-radius: 8px;
+      background: #FAF8F3;
+      padding: 5px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .brand-logo {
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      display: block;
+    }
+    .brand-meta { min-width: 0; }
+    .brand-app { font-size: 10px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #BCE0CB; }
+    .farm-name { font-size: 18px; font-weight: 700; line-height: 1.25; }
     .farm-loc { font-size: 12px; color: #DCEBE1; margin-top: 2px; }
     .doc-title-block { margin-bottom: 14px; }
     .doc-title-block h1 { margin: 0; font-size: 19px; font-weight: 700; color: #10201A; }
@@ -297,7 +327,7 @@ export function renderPartnerStatementPrintHtml(
 
   const bodyHtml = [
     renderBannerHtml({
-      farmName: report.farm?.name ?? 'KrishiOS',
+      farmName: report.farm?.name ?? APP_NAME,
       farmLocation: farmLoc,
       title: labels.partnerStatementTitle,
       subtitle: `${labels.partnerLabel}: ${report.partnership.partner_name}  •  ${labels.cropLabel}: ${report.cycle?.crop_name ?? '-'}  •  ${labels.periodLabel}: ${periodStr}`
@@ -410,7 +440,7 @@ export function renderWorkerStatementPrintHtml(
 
   const bodyHtml = [
     renderBannerHtml({
-      farmName: report.farm?.name ?? 'KrishiOS',
+      farmName: report.farm?.name ?? APP_NAME,
       farmLocation: farmLoc,
       title: labels.workerStatementTitle,
       subtitle: `${labels.workerLabel}: ${report.worker.name} (${report.worker.phone})  •  ${labels.periodLabel}: ${periodStr}`
@@ -522,7 +552,7 @@ export function renderCyclePnlPrintHtml(
     labels,
     bodyHtml: [
       renderBannerHtml({
-        farmName: report.farm?.name ?? 'KrishiOS',
+        farmName: report.farm?.name ?? APP_NAME,
         farmLocation: farmLoc,
         title: labels.cyclePnlTitle,
         subtitle: subParts.join('  •  ')
@@ -577,7 +607,7 @@ export function renderReceivablesPrintHtml(
     labels,
     bodyHtml: [
       renderBannerHtml({
-        farmName: report.farm?.name ?? 'KrishiOS',
+        farmName: report.farm?.name ?? APP_NAME,
         farmLocation: farmLoc,
         title: labels.receivablesTitle,
         subtitle: `${labels.totalOutstandingLabel}: ${formatPdfMoney(report.summary.total_outstanding_paise, lang)}`
@@ -708,7 +738,7 @@ function renderOrchardBodySection(
 
       return `<div class="page-break">
         ${renderBannerHtml({
-          farmName: report.farm?.name ?? 'KrishiOS',
+          farmName: report.farm?.name ?? APP_NAME,
           farmLocation: farmLoc,
           title: `${cropDisplay} - ${labels.cropYearLabel} ${yr.crop_year}`,
           subtitle: `${labels.periodLabel}: ${dateSpan}`
@@ -732,7 +762,7 @@ function renderOrchardBodySection(
 
   return `<div${addLeadingBreak ? ' class="page-break"' : ''}>
     ${renderBannerHtml({
-      farmName: report.farm?.name ?? 'KrishiOS',
+      farmName: report.farm?.name ?? APP_NAME,
       farmLocation: farmLoc,
       title: labels.orchardReportTitle,
       subtitle: subtitleParts.join(' · ')
@@ -802,7 +832,7 @@ export function renderAllOrchardsPrintHtml(
       labels,
       bodyHtml: [
         renderBannerHtml({
-          farmName: payload.farm?.name ?? 'KrishiOS',
+          farmName: payload.farm?.name ?? APP_NAME,
           farmLocation: farmLoc,
           title: labels.allOrchardsTitle,
           subtitle: ''

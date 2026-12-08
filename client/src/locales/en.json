@@ -1,6 +1,6 @@
 {
   "app": {
-    "title": "KrishiOS",
+    "title": "{{appName}}",
     "subtitle": "Farm Accounting & Operations"
   },
   "auth": {
@@ -88,7 +88,7 @@
     "delete": "Delete"
   },
   "design": {
-    "title": "KrishiOS Design System",
+    "title": "{{appName}} Design System",
     "subtitle": "Development-only living style guide built from Tailwind tokens",
     "breadcrumbHome": "Home",
     "breadcrumbDesign": "Design System",
@@ -987,7 +987,19 @@
     "transportDeducted": "Transport: -{{amount}}",
     "radiusSummary": "Ranked by net price after transport (Rs {{rate}}/qtl/km • {{factor}}x est. road) • {{shown}} of {{total}} mandis shown",
     "noMandisInRadiusHint": "No mandis within {{km}} km had quotes. Try widening the radius filter to 300 km or All distances.",
-    "widenRadiusBtn": "Show all distances"
+    "widenRadiusBtn": "Show all distances",
+    "last3DaysTitle": "Last 3 days",
+    "noData": "No data",
+    "dayChangeLabel": "vs prev",
+    "sampleMandis": "{{count}} mandis",
+    "statusLive": "Live - updated just now",
+    "statusSavedToday": "Saved prices from {{time}} today",
+    "statusSavedDate": "Saved prices from {{date}}",
+    "statusNoSync": "No sync recorded yet",
+    "statusBudgetReached": "Refresh limit reached - showing saved prices",
+    "statusLastSyncedTime": "Last sync: {{time}}",
+    "refreshCooldownBtn": "try again in {{seconds}}s",
+    "updatedJustNowMsg": "Updated just now"
   },
   "weatherPage": {
     "title": "Farm Weather & Advisories",
@@ -1076,7 +1088,7 @@
     "deletePlaceBody": "Remove \"{{name}}\" from your saved weather locations?"
   },
   "reportsPdf": {
-    "farmHeaderSubtitle": "KrishiOS Farm Accounting Report",
+    "farmHeaderSubtitle": "{{appName}} Farm Accounting Report",
     "cyclePnlTitle": "Crop Cycle Profit & Loss Statement",
     "partnerStatementTitle": "Partner Settlement Statement",
     "workerStatementTitle": "Worker Wage & Payment Statement",
@@ -1217,7 +1229,7 @@
     "copyMessageBtn": "Copy message",
     "downloadedMsg": "PDF downloaded",
     "copiedMsg": "Share message copied to clipboard",
-    "whatsappMessageTemplate": "Namaskar, please view {{title}} PDF from KrishiOS: {{link}}",
+    "whatsappMessageTemplate": "Namaskar, please view {{title}} PDF from {{appName}}: {{link}}",
     "emptyReportTitle": "No data in this period",
     "emptyCashflowHint": "Record sales receipts, expenses, or worker payments in this period to view weekly cashflow.",
     "emptyLabourHint": "Approve attendance records on this crop cycle to see labour hours and wages per employer.",

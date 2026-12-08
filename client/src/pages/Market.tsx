@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -25,11 +25,13 @@ import {
   useMarketDistricts,
   useMarketMandis,
   useMarketPrices,
+  useMarketRecent,
   useMarketSearch,
   useMarketYourCrops,
   useRefreshMarket,
   type MarketPriceRow
 } from '../api/market';
+import { ApiClientError } from '../stores/authStore';
 import { useCycles } from '../api/plotsAndCycles';
 import { CycleSalesSection } from '../components/domain/CycleSalesSection';
 import { ReceivablesSection } from '../components/domain/ReceivablesSection';
@@ -161,7 +163,56 @@ export default function Market() {
     marketEnabled && tab === 'mandi' && Boolean(selectedMandiName)
   );
 
+  const { data: recentMarketData } = useMarketRecent(
+    {
+      commodity: selectedCommodityKey,
+      days: 3
+    },
+    marketEnabled && tab === 'mandi' && Boolean(selectedCommodityKey) && !selectedMandiName
+  );
+
   const refreshMutation = useRefreshMarket();
+  const mountRefreshTriggeredRef = useRef(false);
+  const [statusMode, setStatusMode] = useState<'cache' | 'live' | 'budget'>('cache');
+  const [budgetBannerMsg, setBudgetBannerMsg] = useState<string | null>(null);
+  const [lastSyncOverride, setLastSyncOverride] = useState<string | null>(null);
+  const [cooldownRemaining, setCooldownRemaining] = useState(0);
+
+  useEffect(() => {
+    if (cooldownRemaining <= 0) return;
+    const timer = window.setInterval(() => {
+      setCooldownRemaining((prev) => (prev <= 1 ? 0 : prev - 1));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [cooldownRemaining]);
+
+  useEffect(() => {
+    if (!marketEnabled || !canRefresh || mountRefreshTriggeredRef.current) return;
+    mountRefreshTriggeredRef.current = true;
+    void refreshMutation
+      .mutateAsync({ mode: 'live' })
+      .then((res) => {
+        setLastSyncOverride(res.last_sync_at ?? res.fetched_at);
+        setStatusMode('live');
+        setBudgetBannerMsg(null);
+        setCooldownRemaining(res.cooldown_remaining_seconds ?? 60);
+        if (res.cooldown_active) {
+          notify.info(t('marketPage.updatedJustNowMsg'));
+        }
+      })
+      .catch((err) => {
+        if (err instanceof ApiClientError && err.code === 'SYNC_BUDGET_EXHAUSTED') {
+          setStatusMode('budget');
+          setBudgetBannerMsg(err.message);
+          if (err.fields?.last_sync_at) {
+            setLastSyncOverride(err.fields.last_sync_at);
+          }
+          notify.info(err.message);
+        }
+      });
+    // Trigger background live refresh once when Market mounts for owner/superadmin
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [marketEnabled, canRefresh]);
 
   const categoryItems = useMemo(
     () => [
@@ -187,14 +238,28 @@ export default function Market() {
   }, [districtsData?.items, farmDistrict, t]);
 
   const handleRefresh = async () => {
+    if (cooldownRemaining > 0) return;
     try {
-      const res = await refreshMutation.mutateAsync();
+      const res = await refreshMutation.mutateAsync({ mode: 'manual' });
+      setLastSyncOverride(res.last_sync_at ?? res.fetched_at);
+      setBudgetBannerMsg(null);
+      setCooldownRemaining(res.cooldown_remaining_seconds ?? 60);
+      setStatusMode('live');
       if (res.cooldown_active) {
-        notify.info(t('marketPage.cooldownMsg'));
+        notify.info(t('marketPage.updatedJustNowMsg'));
       } else {
         notify.success(t('marketPage.refreshedMsg', { count: res.rows_upserted }));
       }
     } catch (err) {
+      if (err instanceof ApiClientError && err.code === 'SYNC_BUDGET_EXHAUSTED') {
+        setStatusMode('budget');
+        setBudgetBannerMsg(err.message);
+        if (err.fields?.last_sync_at) {
+          setLastSyncOverride(err.fields.last_sync_at);
+        }
+        notify.info(err.message);
+        return;
+      }
       const msg =
         err && typeof err === 'object' && 'message' in err
           ? String((err as { message: unknown }).message)
@@ -212,12 +277,25 @@ export default function Market() {
     });
   };
 
+  const formatCompactDay = (iso: string | null | undefined) => {
+    if (!iso) return '—';
+    return new Date(iso).toLocaleDateString(i18n.language === 'mr' ? 'mr-IN' : 'en-IN', {
+      day: 'numeric',
+      month: 'short',
+      timeZone: 'UTC'
+    });
+  };
+
   const detailRows = useMemo(() => commodityDetail?.mandis ?? [], [commodityDetail?.mandis]);
   const mandiQuoteRows = useMemo(() => mandiPricesData?.items ?? [], [mandiPricesData?.items]);
   const activeRows = selectedMandiName ? mandiQuoteRows : detailRows;
+  const recentHeaderDates = useMemo(
+    () => commodityDetail?.recent_dates ?? [],
+    [commodityDetail?.recent_dates]
+  );
 
-  const columns = useMemo<TableColumn<MarketPriceRow>[]>(
-    () => [
+  const columns = useMemo<TableColumn<MarketPriceRow>[]>(() => {
+    const baseCols: TableColumn<MarketPriceRow>[] = [
       {
         key: 'market',
         header: selectedMandiName ? t('marketPage.commodityLabel') : t('marketPage.colMarket'),
@@ -267,7 +345,52 @@ export default function Market() {
             ) : null}
           </div>
         )
-      },
+      }
+    ];
+
+    if (!selectedMandiName && recentHeaderDates.length > 0) {
+      recentHeaderDates.forEach((dateIso, dayIdx) => {
+        baseCols.push({
+          key: `recent_${dayIdx}`,
+          header: formatCompactDay(dateIso),
+          align: 'right',
+          render: (row) => {
+            const cell = row.recent_days?.[dayIdx];
+            if (!cell || !cell.present || cell.modal_paise === null) {
+              return (
+                <span className="text-xs text-ink-400 italic">{t('marketPage.noData')}</span>
+              );
+            }
+            const delta = cell.delta_paise;
+            const isUp = delta !== null && delta > 0;
+            const isDown = delta !== null && delta < 0;
+            return (
+              <div className="space-y-0.5 text-right tabular-nums">
+                <div className="text-sm font-medium text-ink-900">
+                  {formatINR(cell.modal_paise)}
+                </div>
+                {delta !== null && delta !== 0 ? (
+                  <div
+                    className={`inline-flex items-center justify-end gap-0.5 text-[11px] font-medium ${
+                      isUp ? 'text-brand-700' : isDown ? 'text-red-600' : 'text-ink-500'
+                    }`}
+                  >
+                    {isUp ? (
+                      <ArrowUp className="w-3 h-3" aria-hidden="true" />
+                    ) : (
+                      <ArrowDown className="w-3 h-3" aria-hidden="true" />
+                    )}
+                    {formatINR(Math.abs(delta))}
+                  </div>
+                ) : null}
+              </div>
+            );
+          }
+        });
+      });
+    }
+
+    baseCols.push(
       {
         key: 'min',
         header: t('marketPage.colMin'),
@@ -319,10 +442,11 @@ export default function Market() {
           </span>
         )
       }
-    ],
+    );
+
+    return baseCols;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [t, selectedMandiName, i18n.language]
-  );
+  }, [t, selectedMandiName, i18n.language, recentHeaderDates]);
 
   const chartSeries = useMemo(() => {
     if (!commodityDetail?.trend) return [];
@@ -367,6 +491,57 @@ export default function Market() {
       : commodityDetail.commodity.canonical_name
     : selectedCommodityKey;
 
+  const resolvedLastSyncAt =
+    lastSyncOverride ??
+    commodityDetail?.last_sync_at ??
+    recentMarketData?.last_sync_at ??
+    searchData?.last_sync_at ??
+    mandiPricesData?.last_sync_at ??
+    null;
+
+  const syncStatusLine = useMemo(() => {
+    const syncDate = resolvedLastSyncAt ? new Date(resolvedLastSyncAt) : null;
+    const validSync = syncDate && !Number.isNaN(syncDate.getTime()) ? syncDate : null;
+    const locale = i18n.language === 'mr' ? 'mr-IN' : 'en-IN';
+    const timeStr = validSync
+      ? validSync.toLocaleTimeString(locale, {
+          hour: '2-digit',
+          minute: '2-digit',
+          hour12: false,
+          timeZone: 'Asia/Kolkata'
+        })
+      : '';
+    const isTodayIst = validSync
+      ? new Date(validSync.getTime() + 330 * 60 * 1000).toISOString().slice(0, 10) ===
+        new Date(Date.now() + 330 * 60 * 1000).toISOString().slice(0, 10)
+      : false;
+    const dateTimeStr = validSync
+      ? `${validSync.toLocaleDateString(locale, {
+          day: 'numeric',
+          month: 'short',
+          timeZone: 'Asia/Kolkata'
+        })} ${timeStr}`
+      : '';
+
+    if (statusMode === 'live') {
+      return timeStr
+        ? `${t('marketPage.statusLive')} (${t('marketPage.statusLastSyncedTime', { time: timeStr })})`
+        : t('marketPage.statusLive');
+    }
+    if (statusMode === 'budget') {
+      return timeStr
+        ? `${t('marketPage.statusBudgetReached')} (${t('marketPage.statusLastSyncedTime', { time: timeStr })})`
+        : t('marketPage.statusBudgetReached');
+    }
+    if (!validSync) {
+      return t('marketPage.statusNoSync');
+    }
+    if (isTodayIst) {
+      return t('marketPage.statusSavedToday', { time: timeStr });
+    }
+    return t('marketPage.statusSavedDate', { date: dateTimeStr });
+  }, [resolvedLastSyncAt, statusMode, i18n.language, t]);
+
   return (
     <div className="space-y-6">
       <PageHeader
@@ -378,10 +553,13 @@ export default function Market() {
               variant="secondary"
               size="sm"
               loading={refreshMutation.isPending}
+              disabled={cooldownRemaining > 0 || refreshMutation.isPending}
               leftIcon={<RefreshCw className="w-4 h-4" aria-hidden="true" />}
               onClick={() => void handleRefresh()}
             >
-              {t('marketPage.refreshBtn')}
+              {cooldownRemaining > 0
+                ? t('marketPage.refreshCooldownBtn', { seconds: cooldownRemaining })
+                : t('marketPage.refreshBtn')}
             </Button>
           ) : null
         }
@@ -629,6 +807,28 @@ export default function Market() {
             </SectionCard>
           ) : null}
 
+          {/* Status Line above quotes */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-1">
+            <div className="text-xs font-medium text-ink-600 flex items-center gap-2" data-testid="market-status-line">
+              <span
+                className={`inline-block w-2 h-2 rounded-full shrink-0 ${
+                  statusMode === 'live'
+                    ? 'bg-brand-600'
+                    : statusMode === 'budget'
+                      ? 'bg-amber-600'
+                      : 'bg-ink-400'
+                }`}
+                aria-hidden="true"
+              />
+              <span>{syncStatusLine}</span>
+            </div>
+            {budgetBannerMsg ? (
+              <div className="text-xs font-medium text-amber-700 bg-amber-50 border border-amber-600/20 rounded px-2.5 py-1">
+                {budgetBannerMsg}
+              </div>
+            ) : null}
+          </div>
+
           {/* Selected Commodity (or Selected Mandi) Quotes Table */}
           {selectedMandiName ? (
             <SectionCard title={t('marketPage.mandiQuotesTitle', { market: selectedMandiName })}>
@@ -646,6 +846,61 @@ export default function Market() {
             </SectionCard>
           ) : selectedCommodityKey ? (
             <>
+              {/* Last 3 days strip under commodity header */}
+              <SectionCard
+                title={`${displayCommodityName} • ${t('marketPage.last3DaysTitle')}`}
+              >
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  {(recentMarketData?.entries ?? []).map((entry) => {
+                    const delta = entry.delta_paise;
+                    const isUp = delta !== null && delta > 0;
+                    const isDown = delta !== null && delta < 0;
+                    return (
+                      <Card key={entry.arrival_date} className="p-3.5 space-y-1 bg-surface border-sand-200">
+                        <div className="flex items-center justify-between gap-2 text-xs text-ink-500">
+                          <span className="font-medium text-ink-700">
+                            {formatCompactDay(entry.arrival_date)}
+                          </span>
+                          {entry.present && entry.market ? (
+                            <span className="truncate">{entry.market}</span>
+                          ) : null}
+                        </div>
+                        {entry.present && entry.modal_paise !== null ? (
+                          <div className="flex items-baseline justify-between gap-2 pt-0.5">
+                            <span className="text-lg font-bold text-ink-900 tabular-nums">
+                              {formatINR(entry.modal_paise)}
+                            </span>
+                            {delta !== null && delta !== 0 ? (
+                              <span
+                                className={`inline-flex items-center gap-0.5 text-xs font-semibold tabular-nums ${
+                                  isUp ? 'text-brand-700' : isDown ? 'text-red-600' : 'text-ink-500'
+                                }`}
+                              >
+                                {isUp ? (
+                                  <ArrowUp className="w-3.5 h-3.5" aria-hidden="true" />
+                                ) : (
+                                  <ArrowDown className="w-3.5 h-3.5" aria-hidden="true" />
+                                )}
+                                {formatINR(Math.abs(delta))}
+                                {entry.delta_pct !== null
+                                  ? ` (${entry.delta_pct > 0 ? '+' : ''}${entry.delta_pct}%)`
+                                  : ''}
+                              </span>
+                            ) : (
+                              <span className="text-xs text-ink-400 tabular-nums">—</span>
+                            )}
+                          </div>
+                        ) : (
+                          <div className="text-sm text-ink-400 italic pt-1">
+                            {t('marketPage.noData')}
+                          </div>
+                        )}
+                      </Card>
+                    );
+                  })}
+                </div>
+              </SectionCard>
+
               <Card className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="space-y-1">
                   <div className="text-xs font-medium text-ink-600">

@@ -214,7 +214,14 @@ export default function Login() {
 
       <div className="w-full max-w-sm rounded-2xl border border-border bg-surface p-6 shadow-xl">
         <div className="text-center mb-6">
-          <h1 className="text-3xl font-bold tracking-tight text-brand">{t('app.title')}</h1>
+          <div className="mx-auto max-w-[180px] flex flex-col items-center">
+            <img
+              src="/brand/logo-mark.png"
+              alt={t('app.title')}
+              className="w-16 h-16 max-w-[180px] object-contain mb-2"
+            />
+            <h1 className="text-3xl font-bold tracking-tight text-brand">{t('app.title')}</h1>
+          </div>
           <p className="text-sm text-muted mt-1">
             {mode === 'setPin' ? t('auth.setPinTitle') : t('auth.title')}
           </p>

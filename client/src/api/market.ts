@@ -2,6 +2,35 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiClient } from './client';
 import type { ApiEnvelope } from './plotsAndCycles';
 
+export interface RecentPriceCell {
+  arrival_date: string;
+  present: boolean;
+  modal_paise: number | null;
+  delta_paise: number | null;
+  delta_pct: number | null;
+}
+
+export interface RecentMarketPriceEntry extends RecentPriceCell {
+  market: string | null;
+  district: string | null;
+  min_paise: number | null;
+  max_paise: number | null;
+  sample_count: number;
+  prev_arrival_date: string | null;
+}
+
+export interface MarketRecentResponse {
+  commodity: {
+    commodity_key: string;
+    canonical_name: string;
+    local_name: string;
+  };
+  market: string | null;
+  days: number;
+  last_sync_at: string | null;
+  entries: RecentMarketPriceEntry[];
+}
+
 export interface MarketPriceRow {
   id: string;
   commodity: string;
@@ -24,12 +53,14 @@ export interface MarketPriceRow {
   transport_paise?: number | null;
   net_paise?: number;
   is_best_price?: boolean;
+  recent_days?: RecentPriceCell[];
 }
 
 export interface MarketPricesResponse {
   items: MarketPriceRow[];
   arrival_date: string | null;
   fetched_at: string | null;
+  last_sync_at?: string | null;
   is_fallback_date: boolean;
 }
 
@@ -62,6 +93,7 @@ export interface MarketSearchCommodityItem {
 export interface MarketSearchResponse {
   items: MarketSearchCommodityItem[];
   arrival_date: string | null;
+  last_sync_at?: string | null;
   is_fallback_date: boolean;
 }
 
@@ -83,6 +115,7 @@ export interface MarketCommodityDetailResponse {
   };
   arrival_date: string | null;
   fetched_at: string | null;
+  last_sync_at?: string | null;
   is_fallback_date: boolean;
   days: number;
   radius_km?: number | null;
@@ -90,6 +123,7 @@ export interface MarketCommodityDetailResponse {
   road_distance_factor?: number;
   total_mandis_all_radii?: number;
   farm_realised_paise_per_quintal: number | null;
+  recent_dates?: string[];
   mandis: MarketPriceRow[];
   trend: MarketStateTrendPoint[];
 }
@@ -125,8 +159,10 @@ export interface MarketTrendResponse {
 
 export interface MarketRefreshSummary {
   farm_id: string;
+  mode?: 'live' | 'manual';
   skipped: boolean;
   cooldown_active: boolean;
+  cooldown_remaining_seconds?: number;
   pages_fetched?: number;
   distinct_commodities?: number;
   distinct_markets?: number;
@@ -134,6 +170,9 @@ export interface MarketRefreshSummary {
   rows_upserted: number;
   duration_ms: number;
   fetched_at: string;
+  last_sync_at?: string | null;
+  budget_used?: number;
+  budget_limit?: number;
 }
 
 function cacheKey(commodity: string, district: string) {
@@ -317,17 +356,41 @@ export function useMarketTrend(
   });
 }
 
+export function useMarketRecent(
+  params: { commodity: string; market?: string; days?: number },
+  enabled = true
+) {
+  return useQuery({
+    queryKey: ['market-recent', params],
+    enabled: enabled && Boolean(params.commodity),
+    queryFn: async () => {
+      const res = await apiClient.get<ApiEnvelope<MarketRecentResponse>>('/market/recent', {
+        params: {
+          commodity: params.commodity,
+          days: params.days ?? 3,
+          ...(params.market ? { market: params.market } : {})
+        }
+      });
+      return res.data.data;
+    }
+  });
+}
+
 export function useRefreshMarket() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async () => {
-      const res = await apiClient.post<ApiEnvelope<MarketRefreshSummary>>('/market/refresh');
+    mutationFn: async (input?: { mode?: 'live' | 'manual' }) => {
+      const mode = input?.mode ?? 'manual';
+      const res = await apiClient.post<ApiEnvelope<MarketRefreshSummary>>('/market/refresh', {
+        mode
+      });
       return res.data.data;
     },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['market-prices'] });
       void queryClient.invalidateQueries({ queryKey: ['market-search'] });
       void queryClient.invalidateQueries({ queryKey: ['market-commodity-detail'] });
+      void queryClient.invalidateQueries({ queryKey: ['market-recent'] });
       void queryClient.invalidateQueries({ queryKey: ['market-mandis'] });
       void queryClient.invalidateQueries({ queryKey: ['market-your-crops'] });
       void queryClient.invalidateQueries({ queryKey: ['market-commodities'] });

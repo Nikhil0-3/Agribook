@@ -2,6 +2,9 @@ import dotenv from 'dotenv';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { z } from 'zod';
+import { APP_NAME, APP_SUPPORT_EMAIL } from './brand.js';
+
+export { APP_NAME, APP_SUPPORT_EMAIL };
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -23,6 +26,10 @@ const envSchema = z.object({
     .string()
     .optional()
     .default('9ef84268-d588-465a-a308-a864a43d0070'),
+  MARKET_DAILY_SYNC_BUDGET: z.preprocess(
+    (val) => (val === '' || val === undefined ? undefined : val),
+    z.coerce.number().int().positive().default(200)
+  ),
   WEATHER_API_KEY: z.string().optional().default(''),
   UPLOAD_DRIVER: z
     .enum(['local', 's3', 's3-compatible'])
@@ -49,7 +56,7 @@ const envSchema = z.object({
     .optional()
     .default('noop'),
   WHATSAPP_API_KEY: z.string().trim().optional().default(''),
-  WHATSAPP_SENDER: z.string().trim().optional().default('KrishiOS'),
+  WHATSAPP_SENDER: z.string().trim().optional().default(APP_NAME),
   WHATSAPP_TEMPLATE_NAMESPACE: z.string().trim().optional().default(''),
   SEED_ADMIN_PHONE: z.string().optional().default(''),
   SEED_ADMIN_PIN: z.string().optional().default(''),

@@ -1,10 +1,11 @@
 import axios from 'axios';
+import { APP_NAME, APP_SUPPORT_EMAIL } from '../config/brand.js';
 import { logger } from '../config/logger.js';
 import Village from './models/Village.js';
 import { normalizeGazetteerName, type VillageSearchHit } from './villageGazetteer.js';
 
 const NOMINATIM_SEARCH_URL = 'https://nominatim.openstreetmap.org/search';
-const NOMINATIM_USER_AGENT = 'KrishiOS/2.0 (Farm Accounting & Agro-Weather; support@krishios.app)';
+const NOMINATIM_USER_AGENT = `${APP_NAME}/2.0 (Farm Accounting; ${APP_SUPPORT_EMAIL})`;
 const NOMINATIM_MIN_INTERVAL_MS = 1050;
 
 interface NominatimAddress {

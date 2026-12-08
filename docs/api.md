@@ -1,4 +1,4 @@
-# KrishiOS v2 API Reference
+# AgriBook v2 API Reference
 
 All endpoints are prefixed with `/api/v1`.
 
@@ -318,7 +318,9 @@ All routes under `/api/v1/admin` require `role === 'superadmin'` (`403` for any 
 All `/api/v1/market/*` mandi endpoints return `503 MARKET_NOT_CONFIGURED` when `APMC_API_KEY` is missing, and include `arrival_date` and `fetched_at` in every response. `GET /api/v1/auth/me` and login responses include `market_enabled` boolean.
 
 - `POST /api/v1/market/refresh` (`owner | superadmin`)
-  - Runs the global state-wide sync (`filters[state]`, once per unique active state, up to 15 pages × 1000 rows per state) from `api.data.gov.in` with 2s retry backoff (max 3 retries), canonicalizes commodity keys while preserving raw `commodity` names, records a `market_sync_runs` row (`started_at`, `finished_at`, `states`, `pages_fetched`, `rows_upserted`, `distinct_commodities`, `distinct_markets`, `duration_ms`, `status`, `error`), and shares a 60-second cooldown window globally so multiple farms do not trigger duplicate fetches.
+  - Runs the global state-wide sync (`filters[state]`, once per unique active state, up to 15 pages × 1000 rows per state) from `api.data.gov.in` with 2s retry backoff (max 3 retries), canonicalizes commodity keys while preserving raw `commodity` names, records a `market_sync_runs` row (`started_at`, `finished_at`, `states`, `pages_fetched`, `rows_upserted`, `distinct_commodities`, `distinct_markets`, `duration_ms`, `status`, `error`), and shares a 60-second cooldown window globally so multiple farms do not trigger duplicate fetches. Accepts optional `{ mode: "live" | "manual" }`: `live` bypasses the 6-hour freshness check while preserving the 60s cooldown, logs actor/farm/duration/rows/budget, and enforces `MARKET_DAILY_SYNC_BUDGET` (default `200`, returning `429 SYNC_BUDGET_EXHAUSTED` with `"Today's price refresh limit is used up. Showing saved prices."` plus cached price `data` when reached).
+- `GET /api/v1/market/recent?commodity=&market=&days=3` (`authenticated`)
+  - Read-only local DB lookup returning one entry per calendar date in the last `N` (`1..30`, default `3`) days sorted newest first: `arrival_date`, `present`, `market`, `district`, `modal_paise`, `min_paise`, `max_paise`, `sample_count`, `delta_paise`, `delta_pct`, and `prev_arrival_date` compared against the previous available date for that same market. Days without data return `present: false` (never filled or interpolated).
 - `GET /api/v1/market/sync-runs?limit=20` (`authenticated`)
   - Returns the latest 20 (max 200) global `market_sync_runs` execution logs sorted newest first.
 - `GET /api/v1/market/search?q=&category=&district=&date=` (`authenticated`)
@@ -358,7 +360,7 @@ All `/api/v1/market/*` mandi endpoints return `503 MARKET_NOT_CONFIGURED` when `
 - `GET /api/v1/weather/advisories?place_id=&cycle_id=` (`authenticated`)
   - Computes heavy rain (`>=10mm`), fungal humidity (`RH2M >= 85%` & `20-30°C`), heat stress (`T2M_MAX >= 38°C`), and wind drift (`>=15 km/h`) advisories in the user's language, plus optional `cycle_id` pre-harvest spray interval block (`SPRAY_PHI_BLOCKED`).
 - `GET /api/v1/places`, `POST /api/v1/places`, `PATCH /api/v1/places/:id`, `DELETE /api/v1/places/:id`, `POST /api/v1/places/:id/default`, `GET /api/v1/places/search?q=` (`authenticated`)
-  - Manages the user's saved places (auto-seeding the farm's village via the local `villages` gazetteer or `lgd_taluka_centre` fallback when none exist), enforcing exactly one `is_default` place per user inside a MongoDB transaction. Normalized `source` enum: `pinned | lgd | lgd_taluka_centre | nominatim | openweather | manual`. `POST /api/v1/places` accepts optional `source` and `accuracy_m` (geolocation accuracy in metres), defaulting pinned places to active/default while preserving existing LGD entries for comparison. `GET /api/v1/places/search?q=` returns user `pinned` matches first, then local `villages` with GeoNames (`lgd`) or cached OSM `nominatim` coordinates, then `openweather` Geocoding, then live rate-limited (`<= 1 req/sec`, `KrishiOS/2.0` User-Agent, cached in `villages`) OpenStreetMap Nominatim lookup, and finally LGD `"<Village> (approx, taluka centre)"` (`source: "lgd_taluka_centre"`) and built-in Maharashtra presets (`manual`).
+  - Manages the user's saved places (auto-seeding the farm's village via the local `villages` gazetteer or `lgd_taluka_centre` fallback when none exist), enforcing exactly one `is_default` place per user inside a MongoDB transaction. Normalized `source` enum: `pinned | lgd | lgd_taluka_centre | nominatim | openweather | manual`. `POST /api/v1/places` accepts optional `source` and `accuracy_m` (geolocation accuracy in metres), defaulting pinned places to active/default while preserving existing LGD entries for comparison. `GET /api/v1/places/search?q=` returns user `pinned` matches first, then local `villages` with GeoNames (`lgd`) or cached OSM `nominatim` coordinates, then `openweather` Geocoding, then live rate-limited (`<= 1 req/sec`, `AgriBook/2.0` User-Agent, cached in `villages`) OpenStreetMap Nominatim lookup, and finally LGD `"<Village> (approx, taluka centre)"` (`source: "lgd_taluka_centre"`) and built-in Maharashtra presets (`manual`).
 
 ## Financial Reports, PDFs & WhatsApp Share
 
@@ -414,3 +416,5 @@ All `/api/v1/market/*` mandi endpoints return `503 MARKET_NOT_CONFIGURED` when `
   - Liveness probe returning `200` `{ status: "ok", db, version, uptime }`.
 - `GET /health/ready` & `GET /api/v1/health/ready` (Public)
   - Readiness probe pinging MongoDB; returns `200` `{ status: "ready", db: "connected", version, uptime }` when reachable or `503 SERVICE_UNAVAILABLE` when MongoDB is unreachable.
+- `GET /api/v1/brand/logo.png` (Public)
+  - Serves the `512 × 512` brand PNG (`image/png`) with `Cache-Control: public, max-age=31536000, immutable`.

@@ -101,14 +101,23 @@ export function AppShell({
       >
         <div className="h-16 px-4 border-b border-sand-200 flex items-center justify-between gap-2">
           {!collapsed ? (
-            <div className="min-w-0">
-              <div className="text-lg font-bold text-brand-800 truncate">{brandTitle}</div>
-              <div className="text-caption text-ink-500 truncate">{brandSubtitle}</div>
+            <div className="flex items-center gap-2.5 min-w-0">
+              <img
+                src="/brand/logo-mark.png"
+                alt={t('app.title')}
+                className="w-6 h-6 shrink-0 object-contain"
+              />
+              <div className="min-w-0">
+                <div className="text-lg font-bold text-brand-800 truncate">{brandTitle}</div>
+                <div className="text-caption text-ink-500 truncate">{brandSubtitle}</div>
+              </div>
             </div>
           ) : (
-            <span className="text-lg font-bold text-brand-800 mx-auto">
-              {isPartnerRole && user ? user.name.charAt(0).toUpperCase() : 'K'}
-            </span>
+            <img
+              src="/brand/logo-mark.png"
+              alt={t('app.title')}
+              className="w-6 h-6 mx-auto shrink-0 object-contain"
+            />
           )}
           <IconButton
             aria-label={collapsed ? t('nav.expandSidebar') : t('nav.collapseSidebar')}
@@ -182,8 +191,15 @@ export function AppShell({
       <div className="flex-1 min-w-0 flex flex-col">
         {/* Top Bar */}
         <header className="sticky top-0 z-20 h-16 border-b border-sand-200 bg-surface/95 backdrop-blur px-4 md:px-6 flex items-center justify-between gap-2 print:hidden">
-          <div className="flex items-center gap-3 min-w-0">
-            <span className="font-bold text-brand-800 truncate lg:hidden">{mobileHeaderTitle}</span>
+          <div className="flex items-center gap-2.5 min-w-0">
+            <img
+              src="/brand/logo-mark.png"
+              alt={t('app.title')}
+              className="w-6 h-6 shrink-0 object-contain lg:hidden"
+            />
+            <span className="hidden sm:inline font-bold text-brand-800 truncate lg:hidden">
+              {mobileHeaderTitle}
+            </span>
             {!isPartnerRole ? (
               <>
                 <label htmlFor="season-select" className="sr-only">
@@ -193,7 +209,7 @@ export function AppShell({
                   id="season-select"
                   value={season}
                   onChange={(e) => setSeason(e.target.value)}
-                  className="min-h-[44px] max-w-[160px] md:max-w-none rounded border border-sand-200 bg-sand-50 px-2.5 text-sm font-medium text-ink-900 focus:outline-none focus:ring-2 focus:ring-brand-600"
+                  className="min-h-[44px] min-w-0 w-full max-w-[132px] sm:w-auto sm:max-w-[180px] md:max-w-none rounded border border-sand-200 bg-sand-50 px-2 text-sm font-medium text-ink-900 focus:outline-none focus:ring-2 focus:ring-brand-600"
                 >
                   <option value="all">{t('seasons.all')}</option>
                   <option value="kharif2026">{t('nav.seasons.kharif2026')}</option>

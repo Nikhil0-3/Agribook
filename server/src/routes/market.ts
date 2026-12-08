@@ -1,4 +1,6 @@
 import { Router } from 'express';
+import { z } from 'zod';
+import { logger } from '../config/logger.js';
 import { getScope, resolveWriteFarmId } from '../db/scope.js';
 import { authenticate, authorize } from '../middleware/auth.js';
 import { attachScope } from '../middleware/scope.js';
@@ -8,10 +10,12 @@ import {
   getMarketDistricts,
   getMarketPrices,
   getMarketTrend,
+  getRecentMarketPrices,
   getYourCropsToday,
   listCommoditiesMaster,
   listMarketMandis,
   listMarketSyncRuns,
+  MarketSyncBudgetExhaustedError,
   searchMarketCommodities,
   syncFarmMandiPrices,
   updateCommodityMaster
@@ -19,6 +23,19 @@ import {
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { AppError } from '../utils/errors.js';
 import { ok } from '../utils/respond.js';
+
+const recentQuerySchema = z.object({
+  commodity: z.string().trim().min(1, 'Commodity is required'),
+  market: z.string().trim().optional(),
+  days: z.coerce.number().int().min(1).max(30).optional().default(3)
+});
+
+const refreshBodySchema = z
+  .object({
+    mode: z.enum(['live', 'manual']).optional().default('manual')
+  })
+  .optional()
+  .default({ mode: 'manual' });
 
 const router = Router();
 router.use(authenticate, attachScope);
@@ -105,6 +122,7 @@ router.get(
         items: data.items,
         arrival_date: data.arrival_date,
         fetched_at: data.fetched_at,
+        last_sync_at: data.last_sync_at,
         is_fallback_date: data.is_fallback_date
       },
       data.meta
@@ -162,6 +180,21 @@ router.get(
 );
 
 router.get(
+  '/recent',
+  asyncHandler(async (req, res) => {
+    const scope = getScope(req);
+    const parsed = recentQuerySchema.parse(req.query);
+    const data = await getRecentMarketPrices({
+      farmId: scope.farmId,
+      commodity: parsed.commodity,
+      market: parsed.market || undefined,
+      days: parsed.days
+    });
+    ok(res, data);
+  })
+);
+
+router.get(
   '/sync-runs',
   asyncHandler(async (req, res) => {
     const rawLimit = req.query.limit ? Number(req.query.limit) : 20;
@@ -176,12 +209,70 @@ router.post(
   asyncHandler(async (req, res) => {
     const scope = getScope(req);
     const farmId = resolveWriteFarmId(req);
-    const summary = await syncFarmMandiPrices(farmId, {
-      force: true,
-      enforceCooldown60s: true,
-      actorUserId: scope.userId
-    });
-    ok(res, summary);
+    const body = refreshBodySchema.parse(req.body);
+    const mode =
+      req.query.mode === 'live' ? 'live' : req.query.mode === 'manual' ? 'manual' : body.mode;
+
+    try {
+      const summary = await syncFarmMandiPrices(farmId, {
+        force: true,
+        enforceCooldown60s: true,
+        enforceDailyBudget: true,
+        mode,
+        actorUserId: scope.userId
+      });
+
+      logger.info(
+        {
+          who: scope.userId,
+          role: scope.role,
+          farm_id: farmId,
+          mode,
+          duration_ms: summary.duration_ms,
+          rows: summary.rows_upserted,
+          pages_fetched: summary.pages_fetched,
+          cooldown_active: summary.cooldown_active,
+          cooldown_remaining_seconds: summary.cooldown_remaining_seconds,
+          budget_used: summary.budget_used,
+          budget_limit: summary.budget_limit
+        },
+        'Market refresh handled'
+      );
+
+      ok(res, { ...summary, mode });
+    } catch (err) {
+      if (err instanceof MarketSyncBudgetExhaustedError) {
+        logger.warn(
+          {
+            who: scope.userId,
+            role: scope.role,
+            farm_id: farmId,
+            mode,
+            duration_ms: 0,
+            rows: 0,
+            budget_used: err.budgetUsed,
+            budget_limit: err.budgetLimit,
+            code: err.code
+          },
+          'Market refresh rejected: daily sync budget exhausted'
+        );
+
+        res.status(429).json({
+          error: {
+            code: err.code,
+            message: err.message,
+            fields: {
+              budget_used: String(err.budgetUsed),
+              budget_limit: String(err.budgetLimit),
+              ...(err.cached.last_sync_at ? { last_sync_at: err.cached.last_sync_at } : {})
+            }
+          },
+          data: err.cached
+        });
+        return;
+      }
+      throw err;
+    }
   })
 );
 

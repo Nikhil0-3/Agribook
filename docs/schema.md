@@ -1,4 +1,4 @@
-# KrishiOS v2 Database Schema
+# AgriBook v2 Database Schema
 
 Generated from Mongoose models in `server/src/db/models/`. Every collection uses `created_at` and `updated_at` timestamps. All money fields store integer paise (`*_paise`).
 

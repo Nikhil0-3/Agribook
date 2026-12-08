@@ -1,6 +1,6 @@
 {
   "app": {
-    "title": "कृषीओएस",
+    "title": "{{appName}}",
     "subtitle": "शेत हिशोब आणि व्यवस्थापन"
   },
   "auth": {
@@ -88,7 +88,7 @@
     "delete": "काढून टाका"
   },
   "design": {
-    "title": "कृषीओएस डिझाईन प्रणाली",
+    "title": "{{appName}} डिझाईन प्रणाली",
     "subtitle": "Tailwind टोकन्सवर आधारित जिवंत स्टाइल मार्गदर्शक (फक्त डेव्हलपमेंट)",
     "breadcrumbHome": "मुख्यपृष्ठ",
     "breadcrumbDesign": "डिझाईन प्रणाली",
@@ -987,7 +987,19 @@
     "transportDeducted": "वाहतूक खर्च: -{{amount}}",
     "radiusSummary": "वाहतूक वजा जाता निव्वळ भावानुसार क्रमवारी (₹{{rate}}/क्विंटल/किमी • {{factor}}x अंदाजे रस्ता) • {{total}} पैकी {{shown}} बाजार",
     "noMandisInRadiusHint": "{{km}} किमी परिसरात सध्या भाव उपलब्ध नाहीत. ३०० किमी किंवा सर्व अंतरे निवडा.",
-    "widenRadiusBtn": "सर्व बाजार पहा"
+    "widenRadiusBtn": "सर्व बाजार पहा",
+    "last3DaysTitle": "मागील ३ दिवस",
+    "noData": "माहिती नाही",
+    "dayChangeLabel": "मागील दिवसापेक्षा",
+    "sampleMandis": "{{count}} बाजार",
+    "statusLive": "थेट - आत्ताच अद्ययावत",
+    "statusSavedToday": "आज {{time}} चे जतन केलेले भाव",
+    "statusSavedDate": "{{date}} चे जतन केलेले भाव",
+    "statusNoSync": "अजून सिंक नोंदवलेले नाही",
+    "statusBudgetReached": "रिफ्रेश मर्यादा संपली - जतन केलेले भाव दाखवत आहे",
+    "statusLastSyncedTime": "शेवटचा सिंक: {{time}}",
+    "refreshCooldownBtn": "{{seconds}} से. नंतर प्रयत्न करा",
+    "updatedJustNowMsg": "आत्ताच अद्ययावत केले"
   },
   "weatherPage": {
     "title": "शेत हवामान व सल्ले",
@@ -1076,7 +1088,7 @@
     "deletePlaceBody": "\"{{name}}\" हे जतन केलेल्या हवामान ठिकाणांमधून काढायचे का?"
   },
   "reportsPdf": {
-    "farmHeaderSubtitle": "कृषीOS शेत हिशोब अहवाल",
+    "farmHeaderSubtitle": "{{appName}} शेती हिशोब अहवाल",
     "cyclePnlTitle": "पीक नफा-तोटा पत्रक (P&L)",
     "partnerStatementTitle": "भागीदार हिशोब पत्रक",
     "workerStatementTitle": "मजूर हजेरी व मजुरी पत्रक",
@@ -1217,7 +1229,7 @@
     "copyMessageBtn": "संदेश कॉपी करा",
     "downloadedMsg": "PDF डाउनलोड झाली",
     "copiedMsg": "संदेश क्लिपबोर्डवर कॉपी झाला",
-    "whatsappMessageTemplate": "नमस्कार, कृपया कृषीOS चा {{title}} अहवाल पहा: {{link}}",
+    "whatsappMessageTemplate": "नमस्कार, कृपया {{appName}} चा {{title}} अहवाल पहा: {{link}}",
     "emptyReportTitle": "या कालावधीत माहिती उपलब्ध नाही",
     "emptyCashflowHint": "साप्ताहिक रोख प्रवाह पाहण्यासाठी विक्री पावती, खर्च किंवा मजुरी नोंदवा.",
     "emptyLabourHint": "मजुरी विभागणी पाहण्यासाठी या पिकावरील हजेरी मंजूर करा.",

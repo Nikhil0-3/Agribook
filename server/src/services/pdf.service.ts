@@ -1,8 +1,7 @@
-import fs from 'fs';
-import path from 'path';
-import { fileURLToPath } from 'url';
 import PDFDocument from 'pdfkit';
+import { APP_NAME } from '../config/brand.js';
 import { resolveReportLabels, type ReportLang, type ReportLabels } from '../config/reportLabels.js';
+import { resolveBrandLogoPath, resolveServerAssetPath } from '../utils/brandAssets.js';
 import { AppError } from '../utils/errors.js';
 import type {
   CyclePnlReport,
@@ -18,6 +17,8 @@ const A4_HEIGHT = 841.89;
 const MARGIN_PT = 34;
 const CONTENT_WIDTH = A4_WIDTH - MARGIN_PT * 2;
 const PAGE_BOTTOM_LIMIT = A4_HEIGHT - 54;
+// 28mm wide brand mark = 28 * 72 / 25.4 ≈ 79.37 pt
+const HEADER_LOGO_WIDTH_PT = (28 * 72) / 25.4;
 
 const inrFormatter = new Intl.NumberFormat('en-IN', {
   minimumFractionDigits: 0,
@@ -25,18 +26,7 @@ const inrFormatter = new Intl.NumberFormat('en-IN', {
 });
 
 function resolveFontPath(filename: string): string {
-  const currentDir = path.dirname(fileURLToPath(import.meta.url));
-  const candidates = [
-    path.resolve(currentDir, '../assets/fonts', filename),
-    path.resolve(process.cwd(), 'src/assets/fonts', filename),
-    path.resolve(process.cwd(), 'server/src/assets/fonts', filename)
-  ];
-  for (const candidate of candidates) {
-    if (fs.existsSync(candidate)) {
-      return candidate;
-    }
-  }
-  throw new Error(`Missing required PDF font asset: ${filename}`);
+  return resolveServerAssetPath('fonts', filename);
 }
 
 export function formatPdfMoney(paise: number | null | undefined, lang: ReportLang): string {
@@ -103,8 +93,8 @@ function createDocContext() {
     margins: { top: MARGIN_PT, bottom: MARGIN_PT, left: MARGIN_PT, right: MARGIN_PT },
     bufferPages: true,
     info: {
-      Producer: 'KrishiOS 2.0',
-      Creator: 'KrishiOS 2.0'
+      Producer: `${APP_NAME} 2.0`,
+      Creator: `${APP_NAME} 2.0`
     }
   });
 
@@ -205,21 +195,53 @@ function drawDocumentHeader(
   }
 ): number {
   let y = MARGIN_PT;
-  doc.rect(MARGIN_PT, y, CONTENT_WIDTH, 48).fill('#1F5B3A');
-  drawMixedText(doc, params.farmName || 'KrishiOS Farm', MARGIN_PT + 12, y + 9, {
-    size: 13,
-    bold: true,
-    color: '#FFFFFF',
-    width: CONTENT_WIDTH - 24
+  const headerPaddingY = 8;
+  const logoSize = HEADER_LOGO_WIDTH_PT;
+  const headerHeight = Math.ceil(logoSize + headerPaddingY * 2);
+
+  doc.rect(MARGIN_PT, y, CONTENT_WIDTH, headerHeight).fill('#1F5B3A');
+
+  const logoX = MARGIN_PT + 10;
+  const logoY = y + headerPaddingY;
+  doc.roundedRect(logoX, logoY, logoSize, logoSize, 6).fill('#FAF8F3');
+  doc.image(resolveBrandLogoPath(), logoX + 5, logoY + 5, {
+    width: logoSize - 10,
+    height: logoSize - 10,
+    fit: [logoSize - 10, logoSize - 10],
+    align: 'center',
+    valign: 'center'
   });
+
+  const textX = logoX + logoSize + 14;
+  const textWidth = CONTENT_WIDTH - (textX - MARGIN_PT) - 12;
+  const blockTopY = y + (params.farmLocation ? 23 : 31);
+
+  const brandEyebrowHeight = drawMixedText(doc, APP_NAME.toUpperCase(), textX, blockTopY, {
+    size: 8,
+    bold: true,
+    color: '#BCE0CB',
+    width: textWidth
+  });
+  const farmNameHeight = drawMixedText(
+    doc,
+    params.farmName || `${APP_NAME} Farm`,
+    textX,
+    blockTopY + brandEyebrowHeight + 2,
+    {
+      size: 14,
+      bold: true,
+      color: '#FFFFFF',
+      width: textWidth
+    }
+  );
   if (params.farmLocation) {
-    drawMixedText(doc, params.farmLocation, MARGIN_PT + 12, y + 27, {
+    drawMixedText(doc, params.farmLocation, textX, blockTopY + brandEyebrowHeight + farmNameHeight + 4, {
       size: 8.5,
       color: '#DCEBE1',
-      width: CONTENT_WIDTH - 24
+      width: textWidth
     });
   }
-  y += 58;
+  y += headerHeight + 10;
 
   const titleHeight = drawMixedText(doc, params.title, MARGIN_PT, y, {
     size: 14,
@@ -449,7 +471,7 @@ export async function generateCyclePnlPdfBuffer(
   ].filter(Boolean);
 
   let y = drawDocumentHeader(doc, {
-    farmName: report.farm?.name ?? 'KrishiOS',
+    farmName: report.farm?.name ?? APP_NAME,
     farmLocation: farmLoc,
     title: labels.cyclePnlTitle,
     subtitle: subParts.join('  •  ')
@@ -563,7 +585,7 @@ export async function generatePartnerStatementPdfBuffer(
       : labels.allDatesLabel;
 
   let y = drawDocumentHeader(doc, {
-    farmName: report.farm?.name ?? 'KrishiOS',
+    farmName: report.farm?.name ?? APP_NAME,
     farmLocation: farmLoc,
     title: labels.partnerStatementTitle,
     subtitle: `${labels.partnerLabel}: ${report.partnership.partner_name}  •  ${labels.cropLabel}: ${report.cycle?.crop_name ?? '-'}  •  ${labels.periodLabel}: ${periodStr}`
@@ -652,7 +674,7 @@ export async function generateWorkerStatementPdfBuffer(
       : labels.allDatesLabel;
 
   let y = drawDocumentHeader(doc, {
-    farmName: report.farm?.name ?? 'KrishiOS',
+    farmName: report.farm?.name ?? APP_NAME,
     farmLocation: farmLoc,
     title: labels.workerStatementTitle,
     subtitle: `${labels.workerLabel}: ${report.worker.name} (${report.worker.phone})  •  ${labels.periodLabel}: ${periodStr}`
@@ -745,7 +767,7 @@ export async function generateReceivablesPdfBuffer(
 
   const farmLoc = [report.farm?.village, report.farm?.district].filter(Boolean).join(', ');
   const y = drawDocumentHeader(doc, {
-    farmName: report.farm?.name ?? 'KrishiOS',
+    farmName: report.farm?.name ?? APP_NAME,
     farmLocation: farmLoc,
     title: labels.receivablesTitle,
     subtitle: `${labels.totalOutstandingLabel}: ${formatPdfMoney(report.summary.total_outstanding_paise, lang)}`
@@ -818,7 +840,7 @@ function appendOrchardToDoc(
   ].filter(Boolean);
 
   let y = drawDocumentHeader(doc, {
-    farmName: report.farm?.name ?? 'KrishiOS',
+    farmName: report.farm?.name ?? APP_NAME,
     farmLocation: farmLoc,
     title: labels.orchardReportTitle,
     subtitle: subtitleParts.join(' · ')
@@ -932,7 +954,7 @@ function appendOrchardToDoc(
         : labels.allDatesLabel;
 
     let yy = drawDocumentHeader(doc, {
-      farmName: report.farm?.name ?? 'KrishiOS',
+      farmName: report.farm?.name ?? APP_NAME,
       farmLocation: farmLoc,
       title: `${cropDisplay} - ${labels.cropYearLabel} ${yr.crop_year}`,
       subtitle: `${labels.periodLabel}: ${dateSpan}`
@@ -1051,7 +1073,7 @@ export async function generateAllOrchardsPdfBuffer(
 
   if (payload.orchards.length === 0) {
     const y = drawDocumentHeader(doc, {
-      farmName: payload.farm?.name ?? 'KrishiOS',
+      farmName: payload.farm?.name ?? APP_NAME,
       farmLocation: farmLoc,
       title: labels.allOrchardsTitle,
       subtitle: ''

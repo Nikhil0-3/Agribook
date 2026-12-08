@@ -1,4 +1,6 @@
-# KrishiOS 2.0
+# AgriBook 2.0
+
+The product is **AgriBook** (the codebase was formerly named KrishiOS).
 
 Farm accounting for Indian farmers who work with partners and hire labour. Four role-scoped portals share one API: **Farmer (Owner)**, **Partner**, **Worker**, and **Super Admin**.
 

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { APP_NAME } from './brand.js';
 
 export type ReportLang = 'en' | 'mr';
 
@@ -96,7 +97,7 @@ export type ReportLabels = Record<ReportLabelKey, string>;
 
 export const DEFAULT_REPORT_LABELS: Record<ReportLang, ReportLabels> = {
   en: {
-    farmHeaderSubtitle: 'KrishiOS Farm Accounting Report',
+    farmHeaderSubtitle: `${APP_NAME} Farm Accounting Report`,
     cyclePnlTitle: 'Crop Cycle Profit & Loss Statement',
     partnerStatementTitle: 'Partner Settlement Statement',
     workerStatementTitle: 'Worker Wage & Payment Statement',
@@ -184,7 +185,7 @@ export const DEFAULT_REPORT_LABELS: Record<ReportLang, ReportLabels> = {
     plantingDateLabel: 'Planted'
   },
   mr: {
-    farmHeaderSubtitle: 'कृषीOS शेत हिशोब अहवाल',
+    farmHeaderSubtitle: `${APP_NAME} शेती हिशोब अहवाल`,
     cyclePnlTitle: 'पीक नफा-तोटा पत्रक (P&L)',
     partnerStatementTitle: 'भागीदार हिशोब पत्रक',
     workerStatementTitle: 'मजूर हजेरी व मजुरी पत्रक',

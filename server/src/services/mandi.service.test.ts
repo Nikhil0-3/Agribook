@@ -1,6 +1,10 @@
+import type http from 'node:http';
 import axios from 'axios';
+import jwt from 'jsonwebtoken';
 import mongoose from 'mongoose';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { env } from '../config/env.js';
+import { createApp } from '../index.js';
 import { assertTestDbName, getTestDbConfig } from '../test/dbGuard.js';
 import AuditLog from '../db/models/AuditLog.js';
 import Crop from '../db/models/Crop.js';
@@ -22,6 +26,7 @@ import {
   computeTransportPaise,
   getMarketCommodityDetail,
   getMarketTrend,
+  getRecentMarketPrices,
   listMarketMandis,
   listMarketSyncRuns,
   mapApmcRecord,
@@ -570,6 +575,235 @@ describe('mandi service mapper, upserts, trend, and config guard (real test DB)'
         MandiPrice.deleteMany({ commodity_key: oldKey }),
         MandiPriceMonthly.deleteMany({ commodity_key: oldKey })
       ]);
+    }
+  });
+
+  it('serves last 3 days from local DB with explicit gap rows and deltas (no API call)', async () => {
+    const recentCommodity = `RecentTomato-${tag}`;
+    const recentKey = recentCommodity.toLowerCase();
+    const m1 = `Lasalgaon-${tag}`;
+    const now = new Date();
+    const day0 = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+    const day2 = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - 2));
+
+    // Confirm unique index on (commodity_key, market, arrival_date)
+    const uniqueIdx = MandiPrice.schema
+      .indexes()
+      .find(
+        ([fields, opts]) =>
+          fields.commodity_key === 1 &&
+          fields.market === 1 &&
+          fields.arrival_date === 1 &&
+          opts?.unique === true
+      );
+    expect(uniqueIdx).toBeTruthy();
+
+    await MandiPrice.create([
+      {
+        commodity: recentCommodity,
+        commodity_key: recentKey,
+        market: m1,
+        district: 'Nashik',
+        state: 'Maharashtra',
+        arrival_date: day0,
+        min_paise: 150_000,
+        max_paise: 250_000,
+        modal_paise: 220_000,
+        fetched_at: new Date()
+      },
+      {
+        commodity: recentCommodity,
+        commodity_key: recentKey,
+        market: m1,
+        district: 'Nashik',
+        state: 'Maharashtra',
+        arrival_date: day2,
+        min_paise: 140_000,
+        max_paise: 220_000,
+        modal_paise: 200_000,
+        fetched_at: new Date()
+      }
+    ]);
+
+    const spy = vi.spyOn(axios, 'get');
+    const prevKey = process.env.APMC_API_KEY;
+    delete process.env.APMC_API_KEY; // Local DB endpoint works even without APMC key
+    try {
+      const res = await getRecentMarketPrices({
+        farmId,
+        commodity: recentCommodity,
+        market: m1,
+        days: 3
+      });
+
+      expect(spy).not.toHaveBeenCalled();
+      expect(res.entries).toHaveLength(3);
+      // Entry 0 (today): present, delta compares across the gap day against day-2
+      expect(res.entries[0]?.present).toBe(true);
+      expect(res.entries[0]?.modal_paise).toBe(220_000);
+      expect(res.entries[0]?.delta_paise).toBe(20_000);
+      expect(res.entries[0]?.delta_pct).toBe(10);
+      expect(res.entries[0]?.prev_arrival_date).toBe(day2.toISOString().slice(0, 10));
+
+      // Entry 1 (yesterday): gap day, never filled/interpolated
+      expect(res.entries[1]?.present).toBe(false);
+      expect(res.entries[1]?.modal_paise).toBeNull();
+      expect(res.entries[1]?.delta_paise).toBeNull();
+
+      // Entry 2 (2 days ago): present, no earlier day -> null delta
+      expect(res.entries[2]?.present).toBe(true);
+      expect(res.entries[2]?.modal_paise).toBe(200_000);
+      expect(res.entries[2]?.delta_paise).toBeNull();
+
+      process.env.APMC_API_KEY = 'test-key-present';
+      const detail = await getMarketCommodityDetail({
+        farmId,
+        key: recentCommodity,
+        radius_km: 'all'
+      });
+      expect(detail.recent_dates).toHaveLength(3);
+      expect(detail.mandis[0]?.recent_days).toHaveLength(3);
+      expect(detail.mandis[0]?.recent_days?.[1]?.present).toBe(false);
+    } finally {
+      spy.mockRestore();
+      process.env.APMC_API_KEY = prevKey;
+      await MandiPrice.deleteMany({ commodity_key: recentKey });
+    }
+  });
+
+  it('enforces live mode (bypasses 6h skip, keeps 60s cooldown), daily budget 429 with cached data, and partner 403', async () => {
+    const app = createApp();
+    const server: http.Server = await new Promise((resolve) => {
+      const s = app.listen(0, () => resolve(s));
+    });
+    const port = (server.address() as { port: number }).port;
+    const baseUrl = `http://127.0.0.1:${port}/api/v1`;
+
+    const ownerUser = await User.findOne({ farm_id: farmId, role: 'owner' }).lean();
+    const partnerUser = await User.create({
+      farm_id: farmId,
+      name: 'Mandi Partner',
+      phone: `91700${Date.now().toString().slice(-5)}`,
+      role: 'partner'
+    });
+    const ownerToken = jwt.sign(
+      {
+        id: ownerUser!._id.toString(),
+        phone: ownerUser!.phone,
+        farm_id: farmId,
+        role: 'owner'
+      },
+      env.JWT_SECRET,
+      { expiresIn: '1h' }
+    );
+    const partnerToken = jwt.sign(
+      {
+        id: partnerUser._id.toString(),
+        phone: partnerUser.phone,
+        farm_id: farmId,
+        role: 'partner'
+      },
+      env.JWT_SECRET,
+      { expiresIn: '1h' }
+    );
+
+    const prevKey = process.env.APMC_API_KEY;
+    const prevBudget = process.env.MARKET_DAILY_SYNC_BUDGET;
+    process.env.APMC_API_KEY = 'test-key-present';
+
+    const syncTagCommodity = `BudgetTomato-${tag}`;
+    const syncTagKey = syncTagCommodity.toLowerCase();
+    const mockGet = vi.spyOn(axios, 'get').mockResolvedValue({
+      data: {
+        total: 1,
+        records: [
+          {
+            state: 'Maharashtra',
+            district: 'Nashik',
+            market: `Nashik-${tag}`,
+            commodity: syncTagCommodity,
+            arrival_date: '08/12/2026',
+            min_price: '1600',
+            max_price: '2400',
+            modal_price: '2100'
+          }
+        ]
+      }
+    });
+
+    try {
+      await MarketSyncRun.deleteMany({ started_at: { $gte: new Date(Date.now() - 24 * 60 * 60 * 1000) } });
+      resetMandiSyncCooldown();
+
+      // Partner must get 403
+      const partnerRes = await fetch(`${baseUrl}/market/refresh`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${partnerToken}` },
+        body: JSON.stringify({ mode: 'live' })
+      });
+      expect(partnerRes.status).toBe(403);
+
+      // Budget = 1: first live refresh succeeds, second returns 429 with cached data
+      process.env.MARKET_DAILY_SYNC_BUDGET = '1';
+
+      // Even if a succeeded run existed within 6h, wait — budget is 1, so we start with 0 today
+      const firstLiveRes = await fetch(`${baseUrl}/market/refresh`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${ownerToken}` },
+        body: JSON.stringify({ mode: 'live' })
+      });
+      expect(firstLiveRes.status).toBe(200);
+      const firstJson = (await firstLiveRes.json()) as {
+        data: { rows_upserted: number; cooldown_active: boolean; budget_used: number; budget_limit: number };
+      };
+      expect(firstJson.data.cooldown_active).toBe(false);
+      expect(firstJson.data.rows_upserted).toBeGreaterThanOrEqual(1);
+      expect(firstJson.data.budget_used).toBe(1);
+      expect(firstJson.data.budget_limit).toBe(1);
+
+      const secondBudgetRes = await fetch(`${baseUrl}/market/refresh`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${ownerToken}` },
+        body: JSON.stringify({ mode: 'live' })
+      });
+      expect(secondBudgetRes.status).toBe(429);
+      const budgetJson = (await secondBudgetRes.json()) as {
+        error: { code: string; message: string };
+        data: { items: Array<{ commodity_key: string }> };
+      };
+      expect(budgetJson.error.code).toBe('SYNC_BUDGET_EXHAUSTED');
+      expect(budgetJson.error.message).toBe(
+        "Today's price refresh limit is used up. Showing saved prices."
+      );
+      expect(Array.isArray(budgetJson.data.items)).toBe(true);
+      expect(budgetJson.data.items.length).toBeGreaterThan(0);
+
+      // Now raise budget to allow live + cooldown check without extra API call
+      process.env.MARKET_DAILY_SYNC_BUDGET = '200';
+      const callsBeforeCooldown = mockGet.mock.calls.length;
+      const cooldownRes = await fetch(`${baseUrl}/market/refresh`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${ownerToken}` },
+        body: JSON.stringify({ mode: 'live' })
+      });
+      expect(cooldownRes.status).toBe(200);
+      const cooldownJson = (await cooldownRes.json()) as {
+        data: { cooldown_active: boolean; cooldown_remaining_seconds: number };
+      };
+      expect(cooldownJson.data.cooldown_active).toBe(true);
+      expect(cooldownJson.data.cooldown_remaining_seconds).toBeGreaterThan(0);
+      expect(mockGet.mock.calls.length).toBe(callsBeforeCooldown);
+    } finally {
+      mockGet.mockRestore();
+      process.env.APMC_API_KEY = prevKey;
+      process.env.MARKET_DAILY_SYNC_BUDGET = prevBudget;
+      resetMandiSyncCooldown();
+      await Promise.all([
+        MandiPrice.deleteMany({ commodity_key: syncTagKey }),
+        User.deleteMany({ _id: partnerUser._id }),
+        MarketSyncRun.deleteMany({ started_at: { $gte: new Date(Date.now() - 24 * 60 * 60 * 1000) } })
+      ]);
+      await new Promise<void>((resolve) => server.close(() => resolve()));
     }
   });
 });
