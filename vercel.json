@@ -6,7 +6,7 @@
   "rewrites": [
     {
       "source": "/api/(.*)",
-      "destination": "https://krishios-api.onrender.com/api/$1"
+      "destination": "https://agribook-api.onrender.com/api/$1"
     },
     {
       "source": "/(.*)",
