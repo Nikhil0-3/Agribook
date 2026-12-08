@@ -128,9 +128,15 @@ export function useCreateRequest() {
       void queryClient.invalidateQueries({ queryKey: ['requests'] });
       void queryClient.invalidateQueries({ queryKey: ['expenses'] });
       void queryClient.invalidateQueries({ queryKey: ['sales'] });
+      void queryClient.invalidateQueries({ queryKey: ['receivables'] });
       void queryClient.invalidateQueries({ queryKey: ['attendance'] });
       void queryClient.invalidateQueries({ queryKey: ['cycle'] });
+      void queryClient.invalidateQueries({ queryKey: ['cycles'] });
+      void queryClient.invalidateQueries({ queryKey: ['cycle-ledger'] });
+      void queryClient.invalidateQueries({ queryKey: ['partnership-ledger'] });
       void queryClient.invalidateQueries({ queryKey: ['partner-mine'] });
+      void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      void queryClient.invalidateQueries({ queryKey: ['reports'] });
       void refreshAuthContext();
     }
   });
@@ -150,11 +156,19 @@ export function useApproveRequest() {
       void queryClient.invalidateQueries({ queryKey: ['requests'] });
       void queryClient.invalidateQueries({ queryKey: ['expenses'] });
       void queryClient.invalidateQueries({ queryKey: ['sales'] });
+      void queryClient.invalidateQueries({ queryKey: ['receivables'] });
       void queryClient.invalidateQueries({ queryKey: ['attendance'] });
+      void queryClient.invalidateQueries({ queryKey: ['workers'] });
+      void queryClient.invalidateQueries({ queryKey: ['worker-ledger'] });
       void queryClient.invalidateQueries({ queryKey: ['cycle'] });
+      void queryClient.invalidateQueries({ queryKey: ['cycles'] });
+      void queryClient.invalidateQueries({ queryKey: ['plots'] });
       void queryClient.invalidateQueries({ queryKey: ['cycle-ledger'] });
       void queryClient.invalidateQueries({ queryKey: ['partnership-ledger'] });
+      void queryClient.invalidateQueries({ queryKey: ['partnership-fairness'] });
       void queryClient.invalidateQueries({ queryKey: ['partner-mine'] });
+      void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      void queryClient.invalidateQueries({ queryKey: ['reports'] });
       void refreshAuthContext();
     }
   });
@@ -173,6 +187,8 @@ export function useRejectRequest() {
     },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['requests'] });
+      void queryClient.invalidateQueries({ queryKey: ['partner-mine'] });
+      void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
       void refreshAuthContext();
     }
   });
@@ -190,6 +206,8 @@ export function useWithdrawRequest() {
     },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['requests'] });
+      void queryClient.invalidateQueries({ queryKey: ['partner-mine'] });
+      void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
       void refreshAuthContext();
     }
   });

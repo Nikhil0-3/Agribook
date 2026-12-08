@@ -194,7 +194,13 @@ export function useCreatePartnership(cycleId: string) {
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['cycle-partners', cycleId] });
       void queryClient.invalidateQueries({ queryKey: ['cycle', cycleId] });
+      void queryClient.invalidateQueries({ queryKey: ['cycles'] });
       void queryClient.invalidateQueries({ queryKey: ['farm-partners'] });
+      void queryClient.invalidateQueries({ queryKey: ['cycle-ledger', cycleId] });
+      void queryClient.invalidateQueries({ queryKey: ['partnership-ledger'] });
+      void queryClient.invalidateQueries({ queryKey: ['partner-mine'] });
+      void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      void queryClient.invalidateQueries({ queryKey: ['reports'] });
     }
   });
 }
@@ -213,6 +219,10 @@ export function useUpdatePartnership(partnershipId: string, cycleId: string) {
       void queryClient.invalidateQueries({ queryKey: ['partnership', partnershipId] });
       void queryClient.invalidateQueries({ queryKey: ['partnership-fairness', partnershipId] });
       void queryClient.invalidateQueries({ queryKey: ['cycle-partners', cycleId] });
+      void queryClient.invalidateQueries({ queryKey: ['partnership-ledger', partnershipId] });
+      void queryClient.invalidateQueries({ queryKey: ['cycle-ledger', cycleId] });
+      void queryClient.invalidateQueries({ queryKey: ['partner-mine'] });
+      void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
     }
   });
 }
@@ -245,6 +255,12 @@ export function useUpdatePartnershipRules(partnershipId: string, cycleId: string
       void queryClient.invalidateQueries({ queryKey: ['partnership-rules', partnershipId] });
       void queryClient.invalidateQueries({ queryKey: ['partnership-fairness', partnershipId] });
       void queryClient.invalidateQueries({ queryKey: ['cycle-partners', cycleId] });
+      void queryClient.invalidateQueries({ queryKey: ['partnership-ledger', partnershipId] });
+      void queryClient.invalidateQueries({ queryKey: ['cycle-ledger', cycleId] });
+      void queryClient.invalidateQueries({ queryKey: ['partner-mine'] });
+      void queryClient.invalidateQueries({ queryKey: ['expenses'] });
+      void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      void queryClient.invalidateQueries({ queryKey: ['reports'] });
     }
   });
 }
@@ -263,6 +279,12 @@ export function useClosePartnership(partnershipId: string, cycleId: string) {
       void queryClient.invalidateQueries({ queryKey: ['partnership', partnershipId] });
       void queryClient.invalidateQueries({ queryKey: ['cycle-partners', cycleId] });
       void queryClient.invalidateQueries({ queryKey: ['cycle', cycleId] });
+      void queryClient.invalidateQueries({ queryKey: ['cycles'] });
+      void queryClient.invalidateQueries({ queryKey: ['cycle-ledger', cycleId] });
+      void queryClient.invalidateQueries({ queryKey: ['partnership-ledger', partnershipId] });
+      void queryClient.invalidateQueries({ queryKey: ['partner-mine'] });
+      void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      void queryClient.invalidateQueries({ queryKey: ['reports'] });
     }
   });
 }

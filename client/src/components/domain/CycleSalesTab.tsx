@@ -102,7 +102,7 @@ export function CycleSalesTab({
           value={
             priceCompare
               ? formatINR(priceCompare.farm_realised_rate_per_quintal_paise)
-              : 'Rs 0'
+              : formatINR(0)
           }
           delta={
             priceCompare?.mandi_modal_rate_per_quintal_paise

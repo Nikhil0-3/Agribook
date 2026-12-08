@@ -19,6 +19,7 @@ export const MONEY_QUERY_KEY_PREFIXES = new Set<string>([
   'worker',
   'worker-payments',
   'worker-app-month',
+  'attendance',
   'cycle',
   'cycles',
   'plots',

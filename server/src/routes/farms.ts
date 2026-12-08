@@ -64,6 +64,8 @@ router.get(
     res.setHeader('Content-Type', 'application/zip');
     res.setHeader('Content-Disposition', `attachment; filename="${exported.filename}"`);
     res.setHeader('Content-Length', String(exported.buffer.length));
+    res.setHeader('X-Export-Counts', JSON.stringify(exported.counts));
+    res.setHeader('X-Export-Total', String(exported.total_records));
     res.send(exported.buffer);
   })
 );

@@ -64,13 +64,13 @@ const SuperAdminGuard = ({ children }) => {
 };
 
 const AppRoutes = () => {
-  const { loading, user } = useAuth();
+  const { loading, user, farm } = useAuth();
   const queryClient = useQueryClient();
 
   useEffect(() => {
-    if (!user) return;
+    if (!user || !farm?.id) return;
     return startSyncLifecycle(queryClient);
-  }, [user, queryClient]);
+  }, [user, farm?.id, queryClient]);
 
   if (loading) return <div style={{ padding: '2rem', height: '100vh' }}><LoadingSkeleton count={3} height="200px" /></div>;
 

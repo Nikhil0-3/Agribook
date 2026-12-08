@@ -168,6 +168,7 @@ export function useCreateExpense() {
     onSuccess: (_data, variables) => {
       void queryClient.invalidateQueries({ queryKey: ['expenses'] });
       void queryClient.invalidateQueries({ queryKey: ['cycle', variables.cycle_id] });
+      void queryClient.invalidateQueries({ queryKey: ['cycles'] });
       void queryClient.invalidateQueries({ queryKey: ['cycle-years', variables.cycle_id] });
       void queryClient.invalidateQueries({ queryKey: ['orchard-summary', variables.cycle_id] });
       void queryClient.invalidateQueries({ queryKey: ['cycle-ledger', variables.cycle_id] });
@@ -176,6 +177,8 @@ export function useCreateExpense() {
       void queryClient.invalidateQueries({ queryKey: ['plots'] });
       void queryClient.invalidateQueries({ queryKey: ['requests'] });
       void queryClient.invalidateQueries({ queryKey: ['partner-mine'] });
+      void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      void queryClient.invalidateQueries({ queryKey: ['reports'] });
       void refreshAuthContext();
     }
   });
@@ -195,6 +198,7 @@ export function useUpdateExpense() {
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['expenses'] });
       void queryClient.invalidateQueries({ queryKey: ['cycle'] });
+      void queryClient.invalidateQueries({ queryKey: ['cycles'] });
       void queryClient.invalidateQueries({ queryKey: ['cycle-years'] });
       void queryClient.invalidateQueries({ queryKey: ['orchard-summary'] });
       void queryClient.invalidateQueries({ queryKey: ['cycle-ledger'] });
@@ -203,6 +207,8 @@ export function useUpdateExpense() {
       void queryClient.invalidateQueries({ queryKey: ['plots'] });
       void queryClient.invalidateQueries({ queryKey: ['requests'] });
       void queryClient.invalidateQueries({ queryKey: ['partner-mine'] });
+      void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      void queryClient.invalidateQueries({ queryKey: ['reports'] });
       void refreshAuthContext();
     }
   });
@@ -222,6 +228,7 @@ export function useVoidExpense() {
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['expenses'] });
       void queryClient.invalidateQueries({ queryKey: ['cycle'] });
+      void queryClient.invalidateQueries({ queryKey: ['cycles'] });
       void queryClient.invalidateQueries({ queryKey: ['cycle-years'] });
       void queryClient.invalidateQueries({ queryKey: ['orchard-summary'] });
       void queryClient.invalidateQueries({ queryKey: ['cycle-ledger'] });
@@ -230,6 +237,8 @@ export function useVoidExpense() {
       void queryClient.invalidateQueries({ queryKey: ['plots'] });
       void queryClient.invalidateQueries({ queryKey: ['requests'] });
       void queryClient.invalidateQueries({ queryKey: ['partner-mine'] });
+      void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      void queryClient.invalidateQueries({ queryKey: ['reports'] });
       void refreshAuthContext();
     }
   });
@@ -279,6 +288,9 @@ export function useRecordManualLedger(partnershipId: string, cycleId: string) {
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['cycle-ledger', cycleId] });
       void queryClient.invalidateQueries({ queryKey: ['partnership-ledger', partnershipId] });
+      void queryClient.invalidateQueries({ queryKey: ['partner-mine'] });
+      void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      void queryClient.invalidateQueries({ queryKey: ['reports'] });
     }
   });
 }
@@ -304,6 +316,10 @@ export function useSettlePartnershipLedger(partnershipId: string, cycleId: strin
       void queryClient.invalidateQueries({ queryKey: ['cycle-partners', cycleId] });
       void queryClient.invalidateQueries({ queryKey: ['partnership', partnershipId] });
       void queryClient.invalidateQueries({ queryKey: ['cycle', cycleId] });
+      void queryClient.invalidateQueries({ queryKey: ['cycles'] });
+      void queryClient.invalidateQueries({ queryKey: ['partner-mine'] });
+      void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      void queryClient.invalidateQueries({ queryKey: ['reports'] });
     }
   });
 }

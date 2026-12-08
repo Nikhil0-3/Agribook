@@ -16,6 +16,8 @@ Four apps share one API: farmer (owner), partner, worker, super admin.
 9. Partnership is optional per cycle. A cycle without one hides every partner control and behaves as farmer-only.
 10. Every document carries farm_id. Scoping is applied once, in a query helper. No route filters by hand.
 11. A settled cycle is read-only. Corrections after that are reversals, never edits.
+12. Active Pre-Harvest Interval (PHI) spray windows block both harvesting (`POST /cycles/:id/harvest`) and recording sales (`POST /sales`, `POST /revenue`) until `safe_harvest_date`, returning HTTP `409 SPRAY_PHI_BLOCKED` with `fields.safe_harvest_date`.
+13. Owner marks saved from the Attendance sheet are immediately approved (`status: 'approved'`), creating the corresponding Labour expense and worker balance ledger entry in the same action; worker self-marks and partner submissions enter as `'draft'` until the owner clicks Approve.
 
 ## Stack
 

@@ -352,6 +352,8 @@ export function useCreateCycle() {
       void queryClient.invalidateQueries({ queryKey: ['plots'] });
       void queryClient.invalidateQueries({ queryKey: ['cycles'] });
       void queryClient.invalidateQueries({ queryKey: ['plot', created.plot_id] });
+      void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      void queryClient.invalidateQueries({ queryKey: ['reports'] });
     }
   });
 }
@@ -368,6 +370,11 @@ export function useCloseCycle(cycleId: string) {
       void queryClient.invalidateQueries({ queryKey: ['cycles'] });
       void queryClient.invalidateQueries({ queryKey: ['plots'] });
       void queryClient.invalidateQueries({ queryKey: ['plot', closed.plot_id] });
+      void queryClient.invalidateQueries({ queryKey: ['cycle-ledger', cycleId] });
+      void queryClient.invalidateQueries({ queryKey: ['partnership-ledger'] });
+      void queryClient.invalidateQueries({ queryKey: ['partner-mine'] });
+      void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      void queryClient.invalidateQueries({ queryKey: ['reports'] });
     }
   });
 }
@@ -384,6 +391,11 @@ export function useHarvestCycle(cycleId: string) {
       void queryClient.invalidateQueries({ queryKey: ['cycles'] });
       void queryClient.invalidateQueries({ queryKey: ['plots'] });
       void queryClient.invalidateQueries({ queryKey: ['plot', updated.plot_id] });
+      void queryClient.invalidateQueries({ queryKey: ['cycle-ledger', cycleId] });
+      void queryClient.invalidateQueries({ queryKey: ['partnership-ledger'] });
+      void queryClient.invalidateQueries({ queryKey: ['partner-mine'] });
+      void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      void queryClient.invalidateQueries({ queryKey: ['reports'] });
     }
   });
 }

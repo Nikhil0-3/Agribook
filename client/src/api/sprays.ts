@@ -65,6 +65,9 @@ export function useCreateSpray() {
     onSuccess: (_data, vars) => {
       void queryClient.invalidateQueries({ queryKey: ['sprays', vars.cycle_id] });
       void queryClient.invalidateQueries({ queryKey: ['cycle', vars.cycle_id] });
+      void queryClient.invalidateQueries({ queryKey: ['cycles'] });
+      void queryClient.invalidateQueries({ queryKey: ['sales'] });
+      void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
       void queryClient.invalidateQueries({ queryKey: ['weather'] });
     }
   });
@@ -83,6 +86,9 @@ export function useVoidSpray(cycleId: string) {
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['sprays', cycleId] });
       void queryClient.invalidateQueries({ queryKey: ['cycle', cycleId] });
+      void queryClient.invalidateQueries({ queryKey: ['cycles'] });
+      void queryClient.invalidateQueries({ queryKey: ['sales'] });
+      void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
       void queryClient.invalidateQueries({ queryKey: ['weather'] });
     }
   });

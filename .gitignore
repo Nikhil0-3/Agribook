@@ -19,3 +19,5 @@ uploads
 .DS_Store
 
 repomix-output*.xml
+
+/package-lock.json

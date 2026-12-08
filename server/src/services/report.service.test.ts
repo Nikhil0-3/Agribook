@@ -1,3 +1,4 @@
+import zlib from 'node:zlib';
 import express from 'express';
 import jwt from 'jsonwebtoken';
 import mongoose from 'mongoose';
@@ -463,5 +464,217 @@ describe('report aggregations, scoping, settled immutability, and Devanagari PDF
     } finally {
       await new Promise<void>((resolve, reject) => server.close((e) => (e ? reject(e) : resolve())));
     }
+  });
+
+  it('maintains exact figure parity across cyclePnl(), English PDF, Marathi print HTML, and partner ledger', async () => {
+    function extractPdfText(pdfBuffer: Buffer): string {
+      const pdfLatin1 = pdfBuffer.toString('latin1');
+
+      const inflateObjStream = (objId: string): string => {
+        const objRegex = new RegExp(`(?:^|\\r?\\n)${objId} 0 obj\\b([\\s\\S]*?)endobj`, 'm');
+        const m = objRegex.exec(pdfLatin1);
+        if (!m) return '';
+        const body = m[1]!;
+        const sIdx = body.indexOf('stream');
+        const eIdx = body.indexOf('endstream');
+        if (sIdx === -1 || eIdx === -1) return body;
+        let dataStart = sIdx + 6;
+        if (body[dataStart] === '\r' && body[dataStart + 1] === '\n') dataStart += 2;
+        else if (body[dataStart] === '\n') dataStart += 1;
+        let dataEnd = eIdx;
+        while (dataEnd > dataStart && (body[dataEnd - 1] === '\n' || body[dataEnd - 1] === '\r')) {
+          dataEnd -= 1;
+        }
+        const objStartOffset = m.index + (m[0]!.indexOf(body));
+        const raw = pdfBuffer.subarray(objStartOffset + dataStart, objStartOffset + dataEnd);
+        try {
+          return zlib.inflateSync(raw).toString('latin1');
+        } catch {
+          return raw.toString('latin1');
+        }
+      };
+
+      const parseCMap = (cmapText: string): Map<string, string> => {
+        const map = new Map<string, string>();
+        for (const sec of cmapText.matchAll(/beginbfchar([\s\S]*?)endbfchar/g)) {
+          for (const line of sec[1]!.matchAll(/<([0-9a-fA-F]+)>\s+<([0-9a-fA-F]+)>/g)) {
+            const cp = parseInt(line[2]!.slice(0, 4), 16);
+            if (!Number.isNaN(cp)) map.set(line[1]!.toUpperCase(), String.fromCodePoint(cp));
+          }
+        }
+        for (const sec of cmapText.matchAll(/beginbfrange([\s\S]*?)endbfrange/g)) {
+          for (const line of sec[1]!.matchAll(/<([0-9a-fA-F]+)>\s*<([0-9a-fA-F]+)>\s*\[([^\]]+)\]/g)) {
+            const start = parseInt(line[1]!, 16);
+            const hexLen = line[1]!.length;
+            let idx = 0;
+            for (const entry of line[3]!.matchAll(/<([^>]+)>/g)) {
+              const key = (start + idx).toString(16).toUpperCase().padStart(hexLen, '0');
+              const str = entry[1]!
+                .trim()
+                .split(/\s+/)
+                .map((h) => String.fromCodePoint(parseInt(h, 16)))
+                .join('');
+              map.set(key, str);
+              idx += 1;
+            }
+          }
+          for (const line of sec[1]!.matchAll(/^\s*<([0-9a-fA-F]+)>\s*<([0-9a-fA-F]+)>\s*<([0-9a-fA-F]+)>\s*$/gm)) {
+            const start = parseInt(line[1]!, 16);
+            const end = parseInt(line[2]!, 16);
+            let dst = parseInt(line[3]!, 16);
+            const hexLen = line[1]!.length;
+            for (let g = start; g <= end; g++, dst++) {
+              map.set(g.toString(16).toUpperCase().padStart(hexLen, '0'), String.fromCodePoint(dst));
+            }
+          }
+        }
+        return map;
+      };
+
+      const fontObjMap = new Map<string, Map<string, string>>();
+      for (const m of pdfLatin1.matchAll(/\/(F\d+)\s+(\d+)\s+0\s+R/g)) {
+        const fontName = m[1]!;
+        const fontObjId = m[2]!;
+        const fontObjRegex = new RegExp(`(?:^|\\r?\\n)${fontObjId} 0 obj\\b([\\s\\S]*?)endobj`, 'm');
+        const fontBody = fontObjRegex.exec(pdfLatin1)?.[1] ?? '';
+        const toUni = /\/ToUnicode\s+(\d+)\s+0\s+R/.exec(fontBody)?.[1];
+        if (toUni) {
+          fontObjMap.set(fontName, parseCMap(inflateObjStream(toUni)));
+        }
+      }
+
+      const decodeHex = (hexRaw: string, cmap?: Map<string, string>): string => {
+        if (!cmap || cmap.size === 0) return '';
+        const hex = hexRaw.toUpperCase();
+        let out = '';
+        for (let i = 0; i < hex.length; i += 4) {
+          out += cmap.get(hex.slice(i, i + 4)) ?? '';
+        }
+        return out;
+      };
+
+      const outLines: string[] = [];
+      for (const pageMatch of pdfLatin1.matchAll(/\/Contents\s+(\d+)\s+0\s+R/g)) {
+        const streamText = inflateObjStream(pageMatch[1]!);
+        for (const bt of streamText.matchAll(/\bBT\b([\s\S]*?)\bET\b/g)) {
+          let activeFont = 'F1';
+          let lineBuf = '';
+          for (const op of bt[1]!.matchAll(/\/(F\d+)\s+[\d.]+\s+Tf|\[([\s\S]*?)\]\s*TJ|<([0-9a-fA-F]+)>\s*Tj/g)) {
+            if (op[1]) {
+              activeFont = op[1];
+            } else if (op[2]) {
+              const cmap = fontObjMap.get(activeFont);
+              for (const sub of op[2].matchAll(/<([0-9a-fA-F]+)>/g)) {
+                lineBuf += decodeHex(sub[1]!, cmap);
+              }
+            } else if (op[3]) {
+              lineBuf += decodeHex(op[3], fontObjMap.get(activeFont));
+            }
+          }
+          if (lineBuf.trim()) outLines.push(lineBuf);
+        }
+      }
+      return outLines.join('\n');
+    }
+
+    // Create a seeded 8,000 kg @ Rs 25 Tomato cycle with 41,000 expenses and 100% partner-borne labour
+    const parityCycle = await CropCycle.create({
+      farm_id: farmId,
+      plot_id: plotId,
+      crop_id: new mongoose.Types.ObjectId(),
+      crop_name: 'Tomato Parity',
+      mode: 'batch',
+      season_label: 'rabi2026',
+      planting_date: new Date('2026-06-01T00:00:00.000Z'),
+      expected_harvest_date: new Date('2026-09-30T00:00:00.000Z'),
+      area: 40,
+      has_partnership: true
+    });
+    const parityCycleId = parityCycle._id.toString();
+    const partnerDoc = await User.findById(partnerId).lean();
+    const parityPartnership = await Partnership.create({
+      farm_id: farmId,
+      cycle_id: parityCycle._id,
+      partner_user_id: partnerId,
+      partner_name: partnerDoc?.name ?? 'Ramesh',
+      revenue_share_pct: 50,
+      start_date: new Date('2026-06-01T00:00:00.000Z'),
+      status: 'active'
+    });
+    const parityPartnershipId = parityPartnership._id.toString();
+
+    const cats = await ExpenseCategory.find({ farm_id: farmId }).lean();
+    const catByName = new Map(cats.map((c) => [c.name, c._id.toString()]));
+    const seedId = catByName.get('Seeds')!;
+    const fertId = catByName.get('Fertiliser')!;
+    const pestId = catByName.get('Pesticide')!;
+    const labId = catByName.get('Labour')!;
+    const transId = catByName.get('Transport')!;
+
+    await SplitRule.create([
+      { farm_id: farmId, partnership_id: parityPartnership._id, category_id: seedId, bearer: 'both', farmer_pct: 50, partner_pct: 50, effective_from: new Date('2026-06-01T00:00:00.000Z') },
+      { farm_id: farmId, partnership_id: parityPartnership._id, category_id: fertId, bearer: 'both', farmer_pct: 50, partner_pct: 50, effective_from: new Date('2026-06-01T00:00:00.000Z') },
+      { farm_id: farmId, partnership_id: parityPartnership._id, category_id: pestId, bearer: 'both', farmer_pct: 50, partner_pct: 50, effective_from: new Date('2026-06-01T00:00:00.000Z') },
+      { farm_id: farmId, partnership_id: parityPartnership._id, category_id: labId, bearer: 'partner', farmer_pct: 0, partner_pct: 100, effective_from: new Date('2026-06-01T00:00:00.000Z') },
+      { farm_id: farmId, partnership_id: parityPartnership._id, category_id: transId, bearer: 'both', farmer_pct: 50, partner_pct: 50, effective_from: new Date('2026-06-01T00:00:00.000Z') }
+    ]);
+
+    const actor = { farmId, userId: farmerId, role: 'owner' as const };
+    await createExpense({ cycle_id: parityCycleId, plot_id: plotId, category_id: seedId, amount_paise: 800_000, paid_by_user_id: farmerId, expense_date: '2026-06-01', description: 'Seeds' }, actor);
+    await createExpense({ cycle_id: parityCycleId, plot_id: plotId, category_id: fertId, amount_paise: 1_200_000, paid_by_user_id: partnerId, expense_date: '2026-06-05', description: 'Fertiliser' }, actor);
+    await createExpense({ cycle_id: parityCycleId, plot_id: plotId, category_id: pestId, amount_paise: 400_000, paid_by_user_id: farmerId, expense_date: '2026-06-10', description: 'Spray' }, actor);
+    await createExpense({ cycle_id: parityCycleId, plot_id: plotId, category_id: labId, amount_paise: 800_000, paid_by_user_id: farmerId, expense_date: '2026-06-30', description: 'Staking labour' }, actor);
+    await createExpense({ cycle_id: parityCycleId, plot_id: plotId, category_id: labId, amount_paise: 600_000, paid_by_user_id: partnerId, expense_date: '2026-07-15', description: 'Weeding labour' }, actor);
+    await createExpense({ cycle_id: parityCycleId, plot_id: plotId, category_id: transId, amount_paise: 300_000, paid_by_user_id: farmerId, expense_date: '2026-08-12', description: 'Transport' }, actor);
+    await createSaleWithLedger(
+      {
+        cycle_id: parityCycleId,
+        plot_id: plotId,
+        sale_date: '2026-08-18',
+        buyer_name: 'Pune Mandi Trader',
+        buyer_type: 'trader',
+        quantity: 8000,
+        unit: 'kg',
+        rate_paise: 2_500,
+        received_by_user_id: farmerId,
+        payment_status: 'unpaid'
+      },
+      actor
+    );
+
+    const ownerReq = makeReq({ farmId, userId: farmerId, role: 'owner' });
+    const pnl = await cyclePnl(ownerReq, parityCycleId);
+    const stmt = await partnerStatement(ownerReq, parityPartnershipId);
+
+    // Core accounting truth (cyclePnl === ledger)
+    expect(pnl.total_cost_paise).toBe(4_100_000);
+    expect(pnl.net_revenue_paise).toBe(20_000_000);
+    expect(pnl.gross_profit_paise).toBe(15_900_000);
+    expect(pnl.total_harvest_kg).toBe(8000);
+    expect(pnl.cost_per_kg_paise).toBe(513); // 4,100,000 / 8,000 = 512.5 -> 513 paise (Rs 5.13/kg)
+    expect(pnl.partner_split?.farmer_net_paise).toBe(8_650_000);
+    expect(pnl.partner_split?.partner_net_paise).toBe(7_250_000);
+    // Without cash advances: ledger balance = partner_net_paise (72,500) + partner_paid (18,000) = 90,500
+    expect(stmt.balance_paise).toBe(9_050_000);
+    expect(stmt.balance_paise - 1_800_000).toBe(pnl.partner_split?.partner_net_paise);
+
+    // English PDF consumes cyclePnl() and emits identical numbers
+    const enPdfBuf = await generateCyclePnlPdfBuffer(pnl, 'en');
+    const enPdfText = extractPdfText(enPdfBuf);
+    expect(enPdfText).toContain('Rs 41,000');
+    expect(enPdfText).toContain('Rs 2,00,000');
+    expect(enPdfText).toContain('Rs 1,59,000');
+    expect(enPdfText).toContain('Rs 5.13');
+    expect(enPdfText).toContain('Rs 86,500');
+    expect(enPdfText).toContain('Rs 72,500');
+
+    // Marathi print view consumes cyclePnl() and emits identical numbers
+    const mrHtml = renderCyclePnlPrintHtml(pnl, 'mr');
+    expect(mrHtml).toContain('रु. 41,000');
+    expect(mrHtml).toContain('रु. 2,00,000');
+    expect(mrHtml).toContain('रु. 1,59,000');
+    expect(mrHtml).toContain('रु. 5.13');
+    expect(mrHtml).toContain('रु. 86,500');
+    expect(mrHtml).toContain('रु. 72,500');
   });
 });

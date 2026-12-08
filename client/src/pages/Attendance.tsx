@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { CalendarCheck, CheckCircle2, ChevronLeft, ChevronRight, Save, Users } from 'lucide-react';
+import { useQueryClient } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useCyclePartnerships } from '../api/partnerships';
@@ -61,6 +62,7 @@ function shiftMonth(ym: string, delta: number): string {
 
 export default function Attendance() {
   const { t } = useTranslation();
+  const queryClient = useQueryClient();
   const [searchParams] = useSearchParams();
   const { season } = useSeasonFilter();
   const currentUser = useAuthStore((s) => s.user);
@@ -201,10 +203,12 @@ export default function Attendance() {
     const isPartnerEmployer = Boolean(activePartner && employerChoice === activePartner.partner_user_id);
     const employerType: 'farmer' | 'partner' = isPartnerEmployer ? 'partner' : 'farmer';
     const employerUserId = isPartnerEmployer ? activePartner?.partner_user_id : farmerUserId;
+    const isOwnerAutoApprove = canApprove && currentUser?.role === 'owner';
 
     try {
+      const savedRows: AttendanceItem[] = [];
       for (const [workDate, list] of byDate.entries()) {
-        await bulkMark.mutateAsync({
+        const created = await bulkMark.mutateAsync({
           cycle_id: cycleId,
           work_date: workDate,
           rows: list.map((item) => {
@@ -220,9 +224,26 @@ export default function Attendance() {
             };
           })
         });
+        savedRows.push(...created);
       }
+
+      if (isOwnerAutoApprove) {
+        const toApproveIds = savedRows
+          .filter((r) => r.status !== 'approved' && r.status !== 'void')
+          .map((r) => r.id);
+        if (toApproveIds.length > 0) {
+          await approveBatch.mutateAsync({
+            attendance_ids: toApproveIds,
+            paid_by_user_id: employerUserId
+          });
+        }
+      }
+
+      await queryClient.refetchQueries({ queryKey: ['attendance'] });
       setUnsaved({});
-      notify.success(t('attendancePage.savedMsg'));
+      notify.success(
+        isOwnerAutoApprove ? t('attendancePage.savedAndApprovedMsg') : t('attendancePage.savedMsg')
+      );
     } catch (err) {
       const msg =
         err && typeof err === 'object' && 'message' in err
@@ -263,10 +284,12 @@ export default function Attendance() {
               <Button
                 variant="primary"
                 leftIcon={<Save className="w-4 h-4" aria-hidden="true" />}
-                loading={bulkMark.isPending}
+                loading={bulkMark.isPending || approveBatch.isPending}
                 onClick={() => void handleSaveBatch()}
               >
-                {t('attendancePage.saveChanges', { count: unsavedEntries.length })}
+                {canApprove && currentUser?.role === 'owner'
+                  ? t('attendancePage.saveAndApproveChanges', { count: unsavedEntries.length })
+                  : t('attendancePage.saveChanges', { count: unsavedEntries.length })}
               </Button>
             ) : null}
 
@@ -355,6 +378,34 @@ export default function Attendance() {
               ) : null}
             </div>
           </Card>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-ink-600 px-1">
+            <div className="flex flex-wrap items-center gap-4">
+              <span className="inline-flex items-center gap-1.5">
+                <span className="inline-flex w-5 h-5 items-center justify-center rounded bg-brand-100 text-brand-800 font-bold">
+                  P
+                </span>
+                {t('attendancePage.approvedBadge')}
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="inline-flex w-5 h-5 items-center justify-center rounded bg-blue-50 text-blue-600 font-semibold">
+                  P
+                </span>
+                {t('attendancePage.draftBadge')}
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="inline-flex w-5 h-5 items-center justify-center rounded bg-amber-50 text-amber-600 font-bold ring-1 ring-inset ring-amber-600/40">
+                  P*
+                </span>
+                {t('attendancePage.unsavedBadge')}
+              </span>
+            </div>
+            {canApprove && pendingApprovalRows.length > 0 ? (
+              <span className="text-blue-700 font-medium">
+                {t('attendancePage.pendingApprovalHint', { count: pendingApprovalRows.length })}
+              </span>
+            ) : null}
+          </div>
 
           {!workers || workers.length === 0 ? (
             <EmptyState

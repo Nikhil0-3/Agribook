@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { CheckCircle2, MapPin, Plus, Save, Star, Trash2 } from 'lucide-react';
+import { CheckCircle2, Download, MapPin, Plus, Save, Star, Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { apiClient } from '../api/client';
+import { downloadCurrentFarmExport, type FarmExportResult } from '../api/farms';
 import {
   getPlaceSourceLabel,
   useCreatePlace,
@@ -28,8 +29,10 @@ import { useAuthStore } from '../stores/authStore';
 
 export default function Settings() {
   const { t } = useTranslation();
+  const currentUser = useAuthStore((s) => s.user);
   const farm = useAuthStore((s) => s.farm);
   const refreshAuthContext = useAuthStore((s) => s.refreshAuthContext);
+  const isOwner = currentUser?.role === 'owner';
 
   const [farmName, setFarmName] = useState(farm?.name ?? '');
   const [village, setVillage] = useState(String(farm?.village ?? ''));
@@ -55,6 +58,8 @@ export default function Settings() {
     )
   );
   const [savingFarm, setSavingFarm] = useState(false);
+  const [exportingFormat, setExportingFormat] = useState<'json' | 'csv' | null>(null);
+  const [lastExport, setLastExport] = useState<FarmExportResult | null>(null);
 
   const { data: places } = usePlaces();
   const createPlace = useCreatePlace();
@@ -163,6 +168,24 @@ export default function Settings() {
       accuracy_m: payload.accuracy_m,
       is_default: true
     });
+  };
+
+  const handleDownloadExport = async (format: 'json' | 'csv') => {
+    setExportingFormat(format);
+    try {
+      const result = await downloadCurrentFarmExport(format);
+      setLastExport(result);
+      notify.success(
+        t('settingsPage.exportDoneMsg', {
+          count: result.total_records,
+          filename: result.filename
+        })
+      );
+    } catch (err) {
+      notify.error(err instanceof Error ? err.message : t('plots.loadError'));
+    } finally {
+      setExportingFormat(null);
+    }
   };
 
   return (
@@ -318,6 +341,56 @@ export default function Settings() {
           ))}
         </div>
       </SectionCard>
+
+      {isOwner ? (
+        <SectionCard title={t('settingsPage.exportSectionTitle')}>
+          <div className="space-y-4">
+            <p className="text-sm text-ink-600">{t('settingsPage.exportHint')}</p>
+            <div className="flex flex-wrap gap-3">
+              <Button
+                type="button"
+                variant="primary"
+                loading={exportingFormat === 'json'}
+                disabled={exportingFormat !== null}
+                leftIcon={<Download className="w-4 h-4" aria-hidden="true" />}
+                onClick={() => void handleDownloadExport('json')}
+              >
+                {t('settingsPage.exportJsonBtn')}
+              </Button>
+              <Button
+                type="button"
+                variant="secondary"
+                loading={exportingFormat === 'csv'}
+                disabled={exportingFormat !== null}
+                leftIcon={<Download className="w-4 h-4" aria-hidden="true" />}
+                onClick={() => void handleDownloadExport('csv')}
+              >
+                {t('settingsPage.exportCsvBtn')}
+              </Button>
+            </div>
+
+            {lastExport ? (
+              <div className="rounded-card border border-sand-200 bg-sand-50 p-3.5 text-xs space-y-2">
+                <div className="font-semibold text-ink-900">
+                  {t('settingsPage.exportSummaryTitle', {
+                    count: lastExport.total_records,
+                    filename: lastExport.filename
+                  })}
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-ink-700 tabular-nums">
+                  <span>{t('settingsPage.exportCountCycles', { count: lastExport.counts.cycles })}</span>
+                  <span>{t('settingsPage.exportCountExpenses', { count: lastExport.counts.expenses })}</span>
+                  <span>{t('settingsPage.exportCountSales', { count: lastExport.counts.sales })}</span>
+                  <span>{t('settingsPage.exportCountAttendance', { count: lastExport.counts.attendance })}</span>
+                  <span>{t('settingsPage.exportCountPayments', { count: lastExport.counts.worker_payments })}</span>
+                  <span>{t('settingsPage.exportCountLedger', { count: lastExport.counts.ledger_entries })}</span>
+                  <span>{t('settingsPage.exportCountSprays', { count: lastExport.counts.sprays })}</span>
+                </div>
+              </div>
+            ) : null}
+          </div>
+        </SectionCard>
+      ) : null}
 
       <Modal
         open={addOpen}

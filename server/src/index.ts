@@ -67,7 +67,8 @@ export function createApp() {
         }
         callback(null, false);
       },
-      credentials: true
+      credentials: true,
+      exposedHeaders: ['Content-Disposition', 'X-Export-Counts', 'X-Export-Total']
     })
   );
   app.use(compression());

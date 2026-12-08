@@ -1,7 +1,13 @@
+import i18n from './i18n';
+
 const inrNumberFormatter = new Intl.NumberFormat('en-IN', {
   minimumFractionDigits: 0,
   maximumFractionDigits: 2
 });
+
+export function getCurrencyPrefix(): string {
+  return (i18n.resolvedLanguage ?? i18n.language ?? 'en').startsWith('mr') ? 'रु.' : 'Rs';
+}
 
 export function toPaise(rupees: number | string): number {
   if (typeof rupees === 'number') {
@@ -26,14 +32,15 @@ export function formatINR(paise: number, options?: { showPlus?: boolean }): stri
   const isNegative = safe < 0;
   const absRupees = Math.abs(safe) / 100;
   const grouped = inrNumberFormatter.format(absRupees);
+  const prefix = getCurrencyPrefix();
 
   if (isNegative) {
-    return `-Rs ${grouped}`;
+    return `-${prefix} ${grouped}`;
   }
   if (options?.showPlus && safe > 0) {
-    return `+Rs ${grouped}`;
+    return `+${prefix} ${grouped}`;
   }
-  return `Rs ${grouped}`;
+  return `${prefix} ${grouped}`;
 }
 
 export function formatIndianInput(paise: number | null): string {

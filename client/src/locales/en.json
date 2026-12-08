@@ -199,7 +199,8 @@
     "cropFallback": "Crop",
     "partnerRole": "Partner",
     "workerRole": "Worker",
-    "languageEnglish": "English"
+    "languageEnglish": "English",
+    "rupeePrefix": "Rs"
   },
   "seasons": {
     "all": "All Seasons",
@@ -600,7 +601,10 @@
     "savedMsg": "Attendance saved",
     "approvedMsg": "Attendance approved and posted as labour expense",
     "noCycleTitle": "Select an active crop cycle",
-    "noCycleHint": "Create a crop cycle first to start marking attendance."
+    "noCycleHint": "Create a crop cycle first to start marking attendance.",
+    "saveAndApproveChanges": "Save & Approve ({{count}})",
+    "savedAndApprovedMsg": "Attendance saved, approved, and labour expense posted",
+    "pendingApprovalHint": "{{count}} draft entry(ies) waiting for approval before wages post"
   },
   "workerStatement": {
     "title": "मजूर हजेरी व पगार पत्रक (Worker Statement)",
@@ -691,7 +695,8 @@
     "gradeSummaryTitle": "Sold by Grade",
     "avgRateLabel": "Avg Realised Rate (/qtl)",
     "mandiCompareLabel": "Mandi Modal Rate",
-    "breakEvenChartTitle": "Cumulative Sales vs Cumulative Cost (Break-even)"
+    "breakEvenChartTitle": "Cumulative Sales vs Cumulative Cost (Break-even)",
+    "phiSafeDateNote": "Safe harvest & sale date: {{date}}"
   },
   "partnerApp": {
     "nav": {
@@ -1085,7 +1090,20 @@
     "placesTitle": "Saved Weather Places",
     "placeDeletedMsg": "Place removed",
     "deletePlaceTitle": "Delete saved place?",
-    "deletePlaceBody": "Remove \"{{name}}\" from your saved weather locations?"
+    "deletePlaceBody": "Remove \"{{name}}\" from your saved weather locations?",
+    "exportSectionTitle": "Download my data",
+    "exportHint": "Export your farm cycles, expenses, sales, attendance, payments, partner ledgers, and sprays as a ZIP archive.",
+    "exportJsonBtn": "Download JSON ZIP",
+    "exportCsvBtn": "Download CSV ZIP",
+    "exportDoneMsg": "Exported {{count}} records to {{filename}}",
+    "exportSummaryTitle": "Latest export ({{filename}}): {{count}} total records",
+    "exportCountCycles": "Cycles: {{count}}",
+    "exportCountExpenses": "Expenses: {{count}}",
+    "exportCountSales": "Sales: {{count}}",
+    "exportCountAttendance": "Attendance: {{count}}",
+    "exportCountPayments": "Payments: {{count}}",
+    "exportCountLedger": "Ledger entries: {{count}}",
+    "exportCountSprays": "Sprays: {{count}}"
   },
   "reportsPdf": {
     "farmHeaderSubtitle": "{{appName}} Farm Accounting Report",

@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { Plus, Trash2 } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { AlertTriangle, Plus, Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useCyclePartnerships } from '../../api/partnerships';
 import { useCycles } from '../../api/plotsAndCycles';
@@ -12,7 +12,7 @@ import {
 import { cn } from '../../lib/cn';
 import { formatINR } from '../../lib/money';
 import { useSeasonFilter } from '../../lib/season';
-import { useAuthStore } from '../../stores/authStore';
+import { ApiClientError, useAuthStore } from '../../stores/authStore';
 import {
   Button,
   DateField,
@@ -69,6 +69,13 @@ export function SaleEntrySheet({
   const [deductions, setDeductions] = useState<SaleDeductionItem[]>([]);
   const [receivedByUserId, setReceivedByUserId] = useState('');
   const [clientUuid, setClientUuid] = useState(makeUuid);
+  const [submitError, setSubmitError] = useState<{
+    code: string;
+    message: string;
+    safeHarvestDate?: string;
+  } | null>(null);
+  const wasOpenRef = useRef(false);
+  const errorBannerRef = useRef<HTMLDivElement | null>(null);
 
   const selectedCycle = useMemo(
     () => cycles?.find((c) => c.id === cycleId) ?? null,
@@ -91,21 +98,42 @@ export function SaleEntrySheet({
   const farmerUserId = ownerId || currentUser?.id || '';
 
   useEffect(() => {
-    if (!open) return;
-    setCycleId(lockedCycleId || cycles?.find((c) => c.status !== 'settled')?.id || cycles?.[0]?.id || '');
-    setSaleDate(todayYmd());
-    setBuyerName('');
-    setBuyerType('trader');
-    setLotNo('');
-    setGrade('A');
-    setVehicleNo('');
-    setQuantity(0);
-    setUnit('kg');
-    setRatePaise(null);
-    setDeductions([]);
-    setReceivedByUserId(farmerUserId);
-    setClientUuid(makeUuid());
-  }, [open, lockedCycleId, cycles, farmerUserId]);
+    if (!open) {
+      wasOpenRef.current = false;
+      return;
+    }
+    if (!wasOpenRef.current) {
+      wasOpenRef.current = true;
+      setCycleId(
+        lockedCycleId || cycles?.find((c) => c.status !== 'settled')?.id || cycles?.[0]?.id || ''
+      );
+      setSaleDate(todayYmd());
+      setBuyerName('');
+      setBuyerType('trader');
+      setLotNo('');
+      setGrade('A');
+      setVehicleNo('');
+      setQuantity(0);
+      setUnit('kg');
+      setRatePaise(null);
+      setDeductions([]);
+      setReceivedByUserId(farmerUserId);
+      setClientUuid(makeUuid());
+      setSubmitError(null);
+    }
+    // Intentionally omit `cycles` and `farmerUserId`: background refetches while the sheet is
+    // open must not discard the user's unsaved form values.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, lockedCycleId]);
+
+  useEffect(() => {
+    if (!open || cycleId) return;
+    const fallbackCycleId =
+      lockedCycleId || cycles?.find((c) => c.status !== 'settled')?.id || cycles?.[0]?.id || '';
+    if (fallbackCycleId) {
+      setCycleId(fallbackCycleId);
+    }
+  }, [open, cycleId, lockedCycleId, cycles]);
 
   useEffect(() => {
     if (!hasPartnership && farmerUserId) {
@@ -130,6 +158,7 @@ export function SaleEntrySheet({
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    setSubmitError(null);
     if (!cycleId || quantity <= 0 || !ratePaise || ratePaise <= 0 || netPaise <= 0) {
       notify.error(t('salesPage.netSaleLabel'));
       return;
@@ -157,11 +186,25 @@ export function SaleEntrySheet({
       notify.success(t('salesPage.savedMsg'));
       onClose();
     } catch (err) {
-      const msg =
-        err && typeof err === 'object' && 'message' in err
-          ? String((err as { message: unknown }).message)
-          : t('plots.loadError');
-      notify.error(msg);
+      const normalized =
+        err instanceof ApiClientError
+          ? err
+          : new ApiClientError(
+              'REQUEST_FAILED',
+              err && typeof err === 'object' && 'message' in err
+                ? String((err as { message: unknown }).message)
+                : t('plots.loadError')
+            );
+      const safeHarvestDate = normalized.fields?.safe_harvest_date;
+      setSubmitError({
+        code: normalized.code,
+        message: normalized.message,
+        safeHarvestDate
+      });
+      notify.error(`${normalized.code}: ${normalized.message}`);
+      window.requestAnimationFrame(() => {
+        errorBannerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      });
     }
   };
 
@@ -188,11 +231,37 @@ export function SaleEntrySheet({
       }
     >
       <form onSubmit={(e) => void handleSave(e)} className="space-y-5">
+        {submitError ? (
+          <div
+            ref={errorBannerRef}
+            role="alert"
+            className="rounded-card border border-red-600/30 bg-red-50 px-3.5 py-3 text-sm text-red-700 flex items-start gap-2.5"
+          >
+            <AlertTriangle className="w-5 h-5 shrink-0 mt-0.5 text-red-600" aria-hidden="true" />
+            <div className="space-y-1 min-w-0">
+              <div className="font-semibold break-words">
+                <span className="font-mono text-xs mr-1.5 px-1.5 py-0.5 rounded bg-red-100 text-red-700">
+                  {submitError.code}
+                </span>
+                {submitError.message}
+              </div>
+              {submitError.safeHarvestDate ? (
+                <div className="text-xs font-semibold text-red-700">
+                  {t('salesPage.phiSafeDateNote', { date: submitError.safeHarvestDate })}
+                </div>
+              ) : null}
+            </div>
+          </div>
+        ) : null}
+
         {!lockedCycleId ? (
           <Select
             label={t('salesPage.cycleLabel')}
             value={cycleId}
-            onChange={(e) => setCycleId(e.target.value)}
+            onChange={(e) => {
+              setCycleId(e.target.value);
+              setSubmitError(null);
+            }}
             options={(cycles ?? [])
               .filter((c) => c.status !== 'settled')
               .map((c) => ({
@@ -206,7 +275,10 @@ export function SaleEntrySheet({
           <DateField
             label={t('salesPage.saleDate')}
             value={saleDate}
-            onChange={setSaleDate}
+            onChange={(val) => {
+              setSaleDate(val);
+              setSubmitError(null);
+            }}
           />
           <Select
             label={t('salesPage.grade')}

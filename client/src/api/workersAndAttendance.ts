@@ -210,6 +210,9 @@ export function useAttendanceList(params: {
 }) {
   return useQuery({
     queryKey: ['attendance', params],
+    enabled: Boolean(
+      params.cycle_id || params.worker_id || params.work_date || typeof params.crop_year === 'number'
+    ),
     queryFn: async () => {
       const res = await apiClient.get<ApiEnvelope<AttendanceItem[]>>('/attendance', {
         params: {
@@ -250,8 +253,8 @@ export function useBulkMarkAttendance() {
       );
       return res.data.data;
     },
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['attendance'] });
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ['attendance'] });
       void queryClient.invalidateQueries({ queryKey: ['workers'] });
     }
   });
@@ -270,13 +273,19 @@ export function useApproveAttendanceBatch() {
       >('/attendance/approve', payload);
       return res.data.data;
     },
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['attendance'] });
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ['attendance'] });
       void queryClient.invalidateQueries({ queryKey: ['workers'] });
       void queryClient.invalidateQueries({ queryKey: ['worker-ledger'] });
       void queryClient.invalidateQueries({ queryKey: ['expenses'] });
       void queryClient.invalidateQueries({ queryKey: ['cycle'] });
+      void queryClient.invalidateQueries({ queryKey: ['cycles'] });
       void queryClient.invalidateQueries({ queryKey: ['cycle-ledger'] });
+      void queryClient.invalidateQueries({ queryKey: ['partnership-ledger'] });
+      void queryClient.invalidateQueries({ queryKey: ['partnership-fairness'] });
+      void queryClient.invalidateQueries({ queryKey: ['partner-mine'] });
+      void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      void queryClient.invalidateQueries({ queryKey: ['reports'] });
       void queryClient.invalidateQueries({ queryKey: ['plots'] });
     }
   });
@@ -291,9 +300,12 @@ export function useVoidAttendance() {
       });
       return res.data;
     },
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['attendance'] });
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ['attendance'] });
       void queryClient.invalidateQueries({ queryKey: ['workers'] });
+      void queryClient.invalidateQueries({ queryKey: ['worker-ledger'] });
+      void queryClient.invalidateQueries({ queryKey: ['expenses'] });
+      void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
     }
   });
 }
@@ -338,6 +350,7 @@ export function useRecordWorkerPayment() {
       void queryClient.invalidateQueries({ queryKey: ['worker', vars.worker_id] });
       void queryClient.invalidateQueries({ queryKey: ['worker-ledger', vars.worker_id] });
       void queryClient.invalidateQueries({ queryKey: ['worker-payments'] });
+      void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
     }
   });
 }
@@ -355,6 +368,7 @@ export function useVoidWorkerPayment() {
       void queryClient.invalidateQueries({ queryKey: ['workers'] });
       void queryClient.invalidateQueries({ queryKey: ['worker-ledger'] });
       void queryClient.invalidateQueries({ queryKey: ['worker-payments'] });
+      void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
     }
   });
 }

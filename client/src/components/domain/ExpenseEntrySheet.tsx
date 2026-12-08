@@ -30,7 +30,7 @@ import { useCycles } from '../../api/plotsAndCycles';
 import { cn } from '../../lib/cn';
 import { compressImageFile } from '../../lib/imageCompress';
 import { uploadCompressedPhoto } from '../../api/uploads';
-import { formatINR, toPaise } from '../../lib/money';
+import { formatINR, getCurrencyPrefix, toPaise } from '../../lib/money';
 import { useSeasonFilter } from '../../lib/season';
 import { useAuthStore } from '../../stores/authStore';
 import {
@@ -74,14 +74,15 @@ function makeUuid(): string {
 }
 
 function formatGroupedRupeesInput(raw: string): string {
-  if (!raw) return 'Rs 0';
+  const prefix = getCurrencyPrefix();
+  if (!raw) return `${prefix} 0`;
   const [intPart, decPart] = raw.split('.');
   const cleanInt = intPart.replace(/^0+(?=\d)/, '') || '0';
   const formattedInt = new Intl.NumberFormat('en-IN').format(Number(cleanInt) || 0);
   if (decPart !== undefined) {
-    return `Rs ${formattedInt}.${decPart.slice(0, 2)}`;
+    return `${prefix} ${formattedInt}.${decPart.slice(0, 2)}`;
   }
-  return `Rs ${formattedInt}`;
+  return `${prefix} ${formattedInt}`;
 }
 
 export interface ExpenseEntrySheetProps {

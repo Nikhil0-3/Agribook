@@ -59,12 +59,19 @@ export interface ApiErrorShape {
 export class ApiClientError extends Error {
   public readonly code: string;
   public readonly fields: Record<string, string>;
+  public readonly status?: number;
 
-  constructor(code: string, message: string, fields: Record<string, string> = {}) {
+  constructor(
+    code: string,
+    message: string,
+    fields: Record<string, string> = {},
+    status?: number
+  ) {
     super(message);
     this.name = 'ApiClientError';
     this.code = code;
     this.fields = fields;
+    this.status = status;
   }
 }
 
@@ -73,6 +80,7 @@ export function extractNormalizedError(error: unknown): ApiClientError {
     return error;
   }
   if (axios.isAxiosError(error)) {
+    const status = error.response?.status;
     const data = error.response?.data as
       | { error?: { code?: string; message?: string; fields?: Record<string, string> } }
       | undefined;
@@ -80,15 +88,27 @@ export function extractNormalizedError(error: unknown): ApiClientError {
       return new ApiClientError(
         data.error.code ?? 'REQUEST_FAILED',
         data.error.message ?? error.message,
-        data.error.fields ?? {}
+        data.error.fields ?? {},
+        status
       );
     }
-    return new ApiClientError('NETWORK_ERROR', error.message || 'Network request failed', {});
+    return new ApiClientError(
+      'NETWORK_ERROR',
+      error.message || 'Network request failed',
+      {},
+      status
+    );
   }
   if (error instanceof Error) {
     return new ApiClientError('UNKNOWN_ERROR', error.message, {});
   }
   return new ApiClientError('UNKNOWN_ERROR', 'Unexpected error occurred', {});
+}
+
+let sessionResetHandler: (() => void) | null = null;
+
+export function registerSessionResetHandler(handler: () => void): void {
+  sessionResetHandler = handler;
 }
 
 const rawAuthHttp = axios.create({
@@ -200,6 +220,7 @@ function clearSession(set: (partial: Partial<AuthState>) => void): void {
   if (typeof window !== 'undefined') {
     window.sessionStorage.removeItem(IMPERSONATION_STORAGE_KEY);
   }
+  sessionResetHandler?.();
   set({
     user: null,
     farm: null,
@@ -356,6 +377,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     if (typeof window !== 'undefined') {
       window.sessionStorage.removeItem(IMPERSONATION_STORAGE_KEY);
     }
+    sessionResetHandler?.();
     set({
       impersonation: null,
       user: imp.superadminUser,

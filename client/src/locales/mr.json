@@ -199,7 +199,8 @@
     "cropFallback": "पीक",
     "partnerRole": "भागीदार",
     "workerRole": "मजूर",
-    "languageEnglish": "इंग्रजी"
+    "languageEnglish": "इंग्रजी",
+    "rupeePrefix": "रु."
   },
   "seasons": {
     "all": "सर्व हंगाम",
@@ -600,7 +601,10 @@
     "savedMsg": "हजेरी जतन झाली",
     "approvedMsg": "हजेरी मंजूर होऊन मजुरी खर्च नोंदवला",
     "noCycleTitle": "सक्रिय पीक हंगाम निवडा",
-    "noCycleHint": "हजेरी लावण्यासाठी आधी पीक हंगाम तयार करा."
+    "noCycleHint": "हजेरी लावण्यासाठी आधी पीक हंगाम तयार करा.",
+    "saveAndApproveChanges": "जतन आणि मंजूर करा ({{count}})",
+    "savedAndApprovedMsg": "हजेरी जतन व मंजूर झाली आणि मजुरी खर्च नोंदवला",
+    "pendingApprovalHint": "मजुरी व खर्च खात्यावर येण्यासाठी {{count}} नोंदी मंजुरीच्या प्रतीक्षेत आहेत"
   },
   "workerStatement": {
     "title": "मजूर हजेरी व पगार पत्रक",
@@ -691,7 +695,8 @@
     "gradeSummaryTitle": "प्रतीनुसार विक्री",
     "avgRateLabel": "सरासरी दर (/क्विंटल)",
     "mandiCompareLabel": "बाजार समिती मोडल दर",
-    "breakEvenChartTitle": "संचित विक्री विरुद्ध संचित खर्च (Break-even)"
+    "breakEvenChartTitle": "संचित विक्री विरुद्ध संचित खर्च (Break-even)",
+    "phiSafeDateNote": "सुरक्षित काढणी व विक्री दिनांक: {{date}}"
   },
   "partnerApp": {
     "nav": {
@@ -777,7 +782,7 @@
     "balanceLabel": "येणे बाकी",
     "willBePaidToYou": "{{amount}} तुम्हाला दिले जातील",
     "advanceTakenSentence": "घेतलेली उचल: {{amount}}",
-    "settledZeroSentence": "Rs 0 शिल्लक बाकी",
+    "settledZeroSentence": "रु. 0 शिल्लक बाकी",
     "dueContextCurrentOne": "{{amount}} येणे बाकी - {{month}} मध्ये {{count}} दिवस काम",
     "dueContextCurrentMany": "{{amount}} येणे बाकी - {{month}} मध्ये {{count}} दिवस काम",
     "dueContextEarlierOne": "{{amount}} येणे बाकी - मागील {{month}} मधील {{count}} दिवसांच्या कामाची शिल्लक",
@@ -788,7 +793,7 @@
     "advanceContextEarlier": "घेतलेली उचल: {{amount}} - मागील {{month}} मधील नोंदीनुसार",
     "settledContextCurrentOne": "हिशोब पूर्ण - {{month}} मध्ये {{count}} दिवस काम",
     "settledContextCurrentMany": "हिशोब पूर्ण - {{month}} मध्ये {{count}} दिवस काम",
-    "settledContextEarlier": "Rs 0 शिल्लक बाकी - शेवटचे काम {{month}} मध्ये",
+    "settledContextEarlier": "रु. 0 शिल्लक बाकी - शेवटचे काम {{month}} मध्ये",
     "daysWorkedThisMonth": "या महिन्याचे कामाचे दिवस",
     "daysWorkedInMonth": "{{month}} मधील कामाचे दिवस",
     "earnedThisMonth": "या महिन्याची मजुरी",
@@ -1085,7 +1090,20 @@
     "placesTitle": "जतन केलेली हवामान ठिकाणे",
     "placeDeletedMsg": "ठिकाण काढून टाकले",
     "deletePlaceTitle": "जतन केलेले ठिकाण काढायचे का?",
-    "deletePlaceBody": "\"{{name}}\" हे जतन केलेल्या हवामान ठिकाणांमधून काढायचे का?"
+    "deletePlaceBody": "\"{{name}}\" हे जतन केलेल्या हवामान ठिकाणांमधून काढायचे का?",
+    "exportSectionTitle": "माझा डेटा डाउनलोड करा",
+    "exportHint": "तुमच्या शेतातील पीक हंगाम, खर्च, विक्री, हजेरी, देयके, भागीदार खातेवही आणि फवारणी नोंदी ZIP स्वरूपात डाउनलोड करा.",
+    "exportJsonBtn": "JSON ZIP डाउनलोड करा",
+    "exportCsvBtn": "CSV ZIP डाउनलोड करा",
+    "exportDoneMsg": "{{count}} नोंदी {{filename}} मध्ये डाउनलोड झाल्या",
+    "exportSummaryTitle": "नवीनतम निर्यात ({{filename}}): एकूण {{count}} नोंदी",
+    "exportCountCycles": "हंगाम: {{count}}",
+    "exportCountExpenses": "खर्च: {{count}}",
+    "exportCountSales": "विक्री: {{count}}",
+    "exportCountAttendance": "हजेरी: {{count}}",
+    "exportCountPayments": "मजुरी देयके: {{count}}",
+    "exportCountLedger": "खातेवही नोंदी: {{count}}",
+    "exportCountSprays": "फवारण्या: {{count}}"
   },
   "reportsPdf": {
     "farmHeaderSubtitle": "{{appName}} शेती हिशोब अहवाल",

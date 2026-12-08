@@ -376,44 +376,46 @@ export default function CycleDetail() {
                   hint={t('cycleDetail.recentActivityEmpty')}
                 />
               ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-center">
-                  <LazyChart heightClass="h-56">
-                    <ResponsiveContainer width="100%" height="100%">
-                      <PieChart>
-                        <Pie
-                          data={cycle.cost_breakdown}
-                          dataKey="total_paise"
-                          nameKey={isMarathi ? 'local_name' : 'category_name'}
-                          innerRadius={52}
-                          outerRadius={82}
-                          paddingAngle={2}
-                        >
-                          {cycle.cost_breakdown.map((entry, idx) => (
-                            <Cell
-                              key={entry.category_id}
-                              fill={CHART_PALETTE[idx % CHART_PALETTE.length]}
-                            />
-                          ))}
-                        </Pie>
-                        <Tooltip
-                          formatter={(val: unknown) => formatINR(Number(val) || 0)}
-                        />
-                      </PieChart>
-                    </ResponsiveContainer>
-                  </LazyChart>
+                <div className="flex flex-col gap-5">
+                  <div className="w-full max-w-[260px] mx-auto">
+                    <LazyChart heightClass="h-52">
+                      <ResponsiveContainer width="100%" height="100%">
+                        <PieChart>
+                          <Pie
+                            data={cycle.cost_breakdown}
+                            dataKey="total_paise"
+                            nameKey={isMarathi ? 'local_name' : 'category_name'}
+                            innerRadius={52}
+                            outerRadius={82}
+                            paddingAngle={2}
+                          >
+                            {cycle.cost_breakdown.map((entry, idx) => (
+                              <Cell
+                                key={entry.category_id}
+                                fill={CHART_PALETTE[idx % CHART_PALETTE.length]}
+                              />
+                            ))}
+                          </Pie>
+                          <Tooltip
+                            formatter={(val: unknown) => formatINR(Number(val) || 0)}
+                          />
+                        </PieChart>
+                      </ResponsiveContainer>
+                    </LazyChart>
+                  </div>
 
-                  <div className="space-y-2.5">
+                  <div className="space-y-2.5 w-full">
                     {cycle.cost_breakdown.map((item, idx) => (
                       <div
                         key={item.category_id}
-                        className="flex items-center justify-between gap-2 text-sm"
+                        className="flex items-start justify-between gap-3 text-sm"
                       >
-                        <div className="flex items-center gap-2 min-w-0">
+                        <div className="flex items-start gap-2 min-w-0">
                           <span
-                            className="w-3 h-3 rounded-full shrink-0"
+                            className="w-3 h-3 rounded-full shrink-0 mt-1"
                             style={{ backgroundColor: CHART_PALETTE[idx % CHART_PALETTE.length] }}
                           />
-                          <span className="truncate text-ink-700">
+                          <span className="text-ink-700 leading-snug break-words">
                             {isMarathi && item.local_name ? item.local_name : item.category_name}
                           </span>
                         </div>

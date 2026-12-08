@@ -136,6 +136,7 @@ export function useSales(filters: {
 export function useCreateSale() {
   const queryClient = useQueryClient();
   return useMutation({
+    meta: { suppressGlobalErrorToast: true },
     mutationFn: async (payload: CreateSalePayload) => {
       const res = await apiClient.post<ApiEnvelope<SaleItem>>('/sales', payload);
       return res.data.data;
@@ -145,11 +146,15 @@ export function useCreateSale() {
       void queryClient.invalidateQueries({ queryKey: ['receivables'] });
       void queryClient.invalidateQueries({ queryKey: ['price-compare', vars.cycle_id] });
       void queryClient.invalidateQueries({ queryKey: ['cycle', vars.cycle_id] });
+      void queryClient.invalidateQueries({ queryKey: ['cycles'] });
       void queryClient.invalidateQueries({ queryKey: ['cycle-years', vars.cycle_id] });
       void queryClient.invalidateQueries({ queryKey: ['orchard-summary', vars.cycle_id] });
       void queryClient.invalidateQueries({ queryKey: ['cycle-ledger', vars.cycle_id] });
       void queryClient.invalidateQueries({ queryKey: ['partnership-ledger'] });
       void queryClient.invalidateQueries({ queryKey: ['partnership-fairness'] });
+      void queryClient.invalidateQueries({ queryKey: ['partner-mine'] });
+      void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      void queryClient.invalidateQueries({ queryKey: ['reports'] });
       void queryClient.invalidateQueries({ queryKey: ['plots'] });
     }
   });
@@ -169,11 +174,15 @@ export function useVoidSale() {
       void queryClient.invalidateQueries({ queryKey: ['receivables'] });
       void queryClient.invalidateQueries({ queryKey: ['price-compare'] });
       void queryClient.invalidateQueries({ queryKey: ['cycle'] });
+      void queryClient.invalidateQueries({ queryKey: ['cycles'] });
       void queryClient.invalidateQueries({ queryKey: ['cycle-years'] });
       void queryClient.invalidateQueries({ queryKey: ['orchard-summary'] });
       void queryClient.invalidateQueries({ queryKey: ['cycle-ledger'] });
       void queryClient.invalidateQueries({ queryKey: ['partnership-ledger'] });
       void queryClient.invalidateQueries({ queryKey: ['partnership-fairness'] });
+      void queryClient.invalidateQueries({ queryKey: ['partner-mine'] });
+      void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      void queryClient.invalidateQueries({ queryKey: ['reports'] });
       void queryClient.invalidateQueries({ queryKey: ['plots'] });
     }
   });
@@ -200,6 +209,11 @@ export function useRecordSaleReceipt() {
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['sales'] });
       void queryClient.invalidateQueries({ queryKey: ['receivables'] });
+      void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      void queryClient.invalidateQueries({ queryKey: ['reports'] });
+      void queryClient.invalidateQueries({ queryKey: ['cycle'] });
+      void queryClient.invalidateQueries({ queryKey: ['cycle-ledger'] });
+      void queryClient.invalidateQueries({ queryKey: ['partnership-ledger'] });
     }
   });
 }

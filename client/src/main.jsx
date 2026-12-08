@@ -7,11 +7,13 @@ import { registerSW } from 'virtual:pwa-register';
 import { toast } from 'sonner';
 import i18n from './lib/i18n';
 import { applyMoneyQueryDefaults, shouldDehydrateMoneyAwareQuery } from './lib/queryCachePolicy';
+import { registerSessionResetHandler } from './stores/authStore';
 import App from './App.jsx';
 import './globals.css';
 import './index.css';
 
 const TWENTY_FOUR_HOURS_MS = 24 * 60 * 60 * 1000;
+const QUERY_CACHE_KEY = 'krishios_query_cache_v1';
 
 function extractSafeErrorMessage(error) {
   if (error && typeof error === 'object' && 'message' in error && typeof error.message === 'string') {
@@ -25,7 +27,10 @@ function extractSafeErrorMessage(error) {
 
 export const queryClient = new QueryClient({
   mutationCache: new MutationCache({
-    onError: (error) => {
+    onError: (error, _variables, _context, mutation) => {
+      if (mutation?.meta?.suppressGlobalErrorToast) {
+        return;
+      }
       const msg = extractSafeErrorMessage(error);
       toast.error(msg, { id: `mut-err-${msg}` });
     }
@@ -34,10 +39,20 @@ export const queryClient = new QueryClient({
     queries: {
       staleTime: 30_000,
       gcTime: TWENTY_FOUR_HOURS_MS,
-      retry: 1,
+      retry: (failureCount, error) => {
+        const status =
+          error && typeof error === 'object' && 'status' in error && typeof error.status === 'number'
+            ? error.status
+            : undefined;
+        if (typeof status === 'number' && status < 500) {
+          return false;
+        }
+        return failureCount < 1;
+      },
       networkMode: 'offlineFirst'
     },
     mutations: {
+      retry: false,
       networkMode: 'always'
     }
   }
@@ -45,9 +60,17 @@ export const queryClient = new QueryClient({
 
 applyMoneyQueryDefaults(queryClient);
 
+registerSessionResetHandler(() => {
+  void queryClient.cancelQueries();
+  queryClient.clear();
+  if (typeof window !== 'undefined') {
+    window.localStorage.removeItem(QUERY_CACHE_KEY);
+  }
+});
+
 const persister = createSyncStoragePersister({
   storage: typeof window !== 'undefined' ? window.localStorage : undefined,
-  key: 'krishios_query_cache_v1'
+  key: QUERY_CACHE_KEY
 });
 
 registerSW({ immediate: true });
