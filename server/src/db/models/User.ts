@@ -26,6 +26,10 @@ const userSchema = new Schema(
     joining_date: { type: Date, default: null },
     is_active: { type: Boolean, default: true },
     must_change_pin: { type: Boolean, default: false },
+    push_reminders_enabled: { type: Boolean, default: true },
+    push_consecutive_ignored: { type: Number, default: 0, min: 0 },
+    push_last_reminder_date: { type: String, default: '' },
+    push_last_interaction_at: { type: Date, default: null },
     last_login_at: { type: Date, default: null },
     created_by: { type: Schema.Types.ObjectId, ref: 'User', default: null }
   },

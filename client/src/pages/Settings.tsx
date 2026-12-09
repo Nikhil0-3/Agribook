@@ -13,6 +13,7 @@ import {
   useSetDefaultPlace
 } from '../api/weather';
 import { PinFieldMap, type PinFieldSavePayload } from '../components/domain/PinFieldMap';
+import { DeviceSecuritySection } from '../components/domain/DeviceSecuritySection';
 import {
   LastResetMeta,
   ResetCredentialsModal,
@@ -349,6 +350,8 @@ export default function Settings() {
           ))}
         </div>
       </SectionCard>
+
+      <DeviceSecuritySection showPush />
 
       {isOwner && currentUser ? (
         <SectionCard

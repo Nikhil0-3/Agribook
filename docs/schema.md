@@ -54,6 +54,10 @@ Generated from Mongoose models in `server/src/db/models/`. Every collection uses
 | `joining_date` | Date | default: null |
 | `is_active` | Boolean | default: true |
 | `must_change_pin` | Boolean | default: false |
+| `push_reminders_enabled` | Boolean | default: true |
+| `push_consecutive_ignored` | Number | default: 0; stops daily reminders at >= 3 |
+| `push_last_reminder_date` | String | IST YYYY-MM-DD of last daily reminder push; default: "" |
+| `push_last_interaction_at` | Date | default: null |
 | `last_login_at` | Date | default: null |
 | `created_by` | ObjectId | ref: User; default: null |
 | `_id` | ObjectId | - |
@@ -698,7 +702,7 @@ Generated from Mongoose models in `server/src/db/models/`. Every collection uses
 
 | Field | Type | Constraints / Default |
 | --- | --- | --- |
-| `job` | String | required; enum: [mandi-sync, expire-requests, overdue-receivables, monthly-summary] |
+| `job` | String | required; enum: [mandi-sync, mandi-retention, expire-requests, overdue-receivables, monthly-summary, daily-expense-reminder] |
 | `status` | String | required; enum: [queued, running, succeeded, failed]; default: "queued" |
 | `accepted_at` | Date | required |
 | `started_at` | Date | default: null |
@@ -748,3 +752,63 @@ Generated from Mongoose models in `server/src/db/models/`. Every collection uses
 - `{"farm_id":1,"client_uuid":1}` ({"unique":true,"partialFilterExpression":{"client_uuid":{"$type":"string"}},"background":true})
 - `{"farm_id":1,"cycle_id":1,"status":1,"safe_harvest_date":-1}` ({"background":true})
 - `{"farm_id":1,"applied_on":-1}` ({"background":true})
+
+## 27. `webauthn_credentials`
+
+**Purpose:** Per-device WebAuthn (passkey / biometric) public key credentials tied to a user for passwordless session unlock without storing any PIN on the device.
+
+| Field | Type | Constraints / Default |
+| --- | --- | --- |
+| `user_id` | ObjectId | required; ref: User; indexed |
+| `farm_id` | ObjectId | ref: Farm; default: null |
+| `credential_id` | String | required; unique (base64url) |
+| `public_key` | String | required (base64url-encoded COSE public key) |
+| `counter` | Number | required; default: 0; min: 0 |
+| `transports` | [String] | default: [] |
+| `device_label` | String | default: "" |
+| `user_agent` | String | default: "" |
+| `last_used_at` | Date | default: null |
+| `_id` | ObjectId | - |
+| `created_at` | Date | - |
+| `updated_at` | Date | - |
+
+**Indexes:**
+- `{"user_id":1}` ({"background":true})
+- `{"credential_id":1}` ({"unique":true,"background":true})
+
+## 28. `webauthn_challenges`
+
+**Purpose:** Ephemeral short-lived WebAuthn registration and authentication challenges (auto-expired via TTL).
+
+| Field | Type | Constraints / Default |
+| --- | --- | --- |
+| `user_id` | ObjectId | required; ref: User; indexed |
+| `challenge` | String | required; unique |
+| `type` | String | required; enum: [registration, authentication] |
+| `expires_at` | Date | required; TTL index (`expireAfterSeconds: 0`) |
+| `_id` | ObjectId | - |
+| `created_at` | Date | - |
+| `updated_at` | Date | - |
+
+**Indexes:**
+- `{"challenge":1}` ({"unique":true,"background":true})
+- `{"expires_at":1}` ({"expireAfterSeconds":0,"background":true})
+
+## 29. `push_subscriptions`
+
+**Purpose:** Browser Web Push subscriptions stored per user and device using self-hosted VAPID keys.
+
+| Field | Type | Constraints / Default |
+| --- | --- | --- |
+| `user_id` | ObjectId | required; ref: User; indexed |
+| `farm_id` | ObjectId | ref: Farm; default: null; indexed |
+| `endpoint` | String | required; unique |
+| `keys` | Embedded | `{ p256dh: String (required), auth: String (required) }` |
+| `user_agent` | String | default: "" |
+| `_id` | ObjectId | - |
+| `created_at` | Date | - |
+| `updated_at` | Date | - |
+
+**Indexes:**
+- `{"user_id":1,"created_at":-1}` ({"background":true})
+- `{"endpoint":1}` ({"unique":true,"background":true})

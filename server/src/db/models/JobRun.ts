@@ -4,7 +4,14 @@ const jobRunSchema = new Schema(
   {
     job: {
       type: String,
-      enum: ['mandi-sync', 'expire-requests', 'overdue-receivables', 'monthly-summary'],
+      enum: [
+        'mandi-sync',
+        'mandi-retention',
+        'expire-requests',
+        'overdue-receivables',
+        'monthly-summary',
+        'daily-expense-reminder'
+      ],
       required: true
     },
     status: {

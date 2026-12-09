@@ -20,10 +20,11 @@ export default defineConfig({
       registerType: 'autoUpdate',
       injectRegister: 'auto',
       workbox: {
-        cacheId: 'agribook-v4',
+        cacheId: 'agribook-v5',
         cleanupOutdatedCaches: true,
         skipWaiting: true,
         clientsClaim: true,
+        importScripts: ['/push-sw.js'],
         globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
         globIgnores: ['**/brand/logo-source.png'],
         maximumFileSizeToCacheInBytes: 3 * 1024 * 1024,

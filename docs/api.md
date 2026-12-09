@@ -23,8 +23,14 @@ All money fields use integer paise (`*_paise`). Dates accept `YYYY-MM-DD` (store
 | --- | --- | --- | --- |
 | `POST` | `/api/v1/auth/otp/request` | Public (rate limited) | Generate a 6-digit OTP (valid 10m, max 3/hr); returns `{ sent, expires_in_seconds, code? }` (`code` only when `NODE_ENV !== 'production'`). |
 | `POST` | `/api/v1/auth/otp/verify` | Public (rate limited) | Verify `{ phone, code, farmSlug? }`; returns `{ token, refresh_token, needs_pin, user, farm, capabilities }`. |
-| `POST` | `/api/v1/auth/login` | Public (5 wrong attempts / 15m per IP+phone) | Authenticate with `{ phone, pin, farmSlug? }` (or `{ phone, password }` for `superadmin` only); returns 15m access token + rotated 30d refresh token. |
+| `POST` | `/api/v1/auth/login` | Public (5 wrong attempts / 15m per IP+phone) | Authenticate with `{ phone, pin, farmSlug?, remember_me? }` (or `{ phone, password, remember_me? }` for `superadmin` only); returns 15m access token + rotated refresh token (`30d` for owner/partner/worker/manager, `7d` for superadmin, or `12h` when `remember_me: false`). |
 | `POST` | `/api/v1/auth/refresh` | Public | Rotate `{ refresh_token }` and return a fresh session (`token`, `refresh_token`, `user`, `farm`, `capabilities`). |
+| `GET` | `/api/v1/auth/webauthn/credentials` | Authenticated | List caller's registered WebAuthn biometric credentials for device unlock. |
+| `POST` | `/api/v1/auth/webauthn/register/options` | Authenticated | Generate WebAuthn platform-authenticator registration options (`challenge` valid 5m). |
+| `POST` | `/api/v1/auth/webauthn/register/verify` | Authenticated | Verify and save WebAuthn credential (`{ response, device_label? }`) tied to user and device (no PIN stored). |
+| `DELETE` | `/api/v1/auth/webauthn/credentials/:id` | Authenticated | Remove caller's device WebAuthn credential ("Forget this device"). |
+| `POST` | `/api/v1/auth/webauthn/login/options` | Public (rate limited) | Verify valid `{ refresh_token, credential_id? }` and return WebAuthn authentication options. |
+| `POST` | `/api/v1/auth/webauthn/login/verify` | Public (rate limited) | Verify WebAuthn assertion for an active `{ refresh_token, response }`, rotate session tokens, and return a fresh session without requiring PIN entry. |
 | `POST` | `/api/v1/auth/logout` | Authenticated | Clear stored refresh token hash for the current user. |
 | `POST` | `/api/v1/auth/set-pin` | Authenticated | Set 4-digit PIN after OTP onboarding (`{ pin }`). |
 | `GET` | `/api/v1/auth/me` | Authenticated | Return `{ user, farm, capabilities }`. |
@@ -407,13 +413,21 @@ All `/api/v1/market/*` mandi endpoints return `503 MARKET_NOT_CONFIGURED` when `
   - Lists in-app notifications (`{ items, unread_count }`) including WhatsApp delivery status (`whatsapp_provider`, `whatsapp_template`, `whatsapp_status`, `whatsapp_message_id`, `whatsapp_attempts`) dispatched asynchronously with 2 retries (`settlement_ready`, `wage_paid`, `monthly_summary`) via Gupshup or MSG91 when `WHATSAPP_PROVIDER` and `WHATSAPP_API_KEY` are configured (or skipped cleanly when absent).
 - `POST /api/v1/notifications/:id/read` & `POST /api/v1/notifications/read-all` (`authenticated`)
   - Marks a single notification or all unread notifications as read and returns the updated `unread_count`.
+- `GET /api/v1/notifications/push/status` (`authenticated`)
+  - Returns VAPID public key availability, reminder toggle (`push_reminders_enabled`), `consecutive_ignored_count`, `paused_for_inactivity`, and the caller's saved push subscriptions (`endpoint`, `keys`, `user_agent`, `created_at`).
+- `POST /api/v1/notifications/push/subscribe` & `POST /api/v1/notifications/push/unsubscribe` (`authenticated`)
+  - Save or remove a browser Web Push subscription for the caller (`{ endpoint, keys: { p256dh, auth } }`).
+- `PATCH /api/v1/notifications/push/preferences` & `POST /api/v1/notifications/push/interaction` (`authenticated`)
+  - Toggle daily expense reminder pushes (`{ enabled }`) or record a user interaction (resetting the 3-day inactivity pause counter).
+- `POST /api/v1/notifications/push/test` (`authenticated`)
+  - Sends an immediate Web Push test notification to the caller's subscribed device(s) in their configured language.
 
 ## Uploads, Jobs & Health Probes
 
 - `POST /api/v1/uploads` (`authenticated`)
   - Uploads a bill, receipt, or crop photo (`multipart/form-data` `file` or JSON `{ data_url, kind }`) to the configured `UPLOAD_DRIVER` (`local` or `s3`-compatible R2/B2/S3) and returns `{ url, key, driver, content_type, size_bytes }`. Always stores and returns a reachable `http(s)://` public URL (never a local filesystem path).
 - `POST /api/v1/jobs/run/:job` (`x-job-secret: <JOB_SECRET>` or `Authorization: Bearer <JOB_SECRET>`)
-  - Enqueues a background maintenance job (`mandi-sync`, `mandi-retention`, `expire-requests`, `overdue-receivables`, `monthly-summary`) with an atomic MongoDB lock and returns `202` `{ run_id, job, accepted_at }` immediately. Concurrent runs of the same job return `409 JOB_ALREADY_RUNNING` with the active `run_id`; locks older than 30 minutes automatically expire (`status: "failed"`, `error: "stale lock expired"`).
+  - Enqueues a background maintenance job (`mandi-sync`, `mandi-retention`, `expire-requests`, `overdue-receivables`, `monthly-summary`, `daily-expense-reminder`) with an atomic MongoDB lock and returns `202` `{ run_id, job, accepted_at }` immediately. Concurrent runs of the same job return `409 JOB_ALREADY_RUNNING` with the active `run_id`; locks older than 30 minutes automatically expire (`status: "failed"`, `error: "stale lock expired"`).
 - `GET /api/v1/jobs/runs/:id` & `GET /api/v1/jobs/runs?limit=20` (`x-job-secret` or `Authorization: Bearer`)
   - Returns job run status (`queued | running | succeeded | failed`), timestamps (`accepted_at`, `started_at`, `finished_at`, `duration_ms`), and `summary` or `error`.
 - `npm run storage:check`

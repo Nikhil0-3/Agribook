@@ -72,7 +72,11 @@ const envSchema = z.object({
   RATE_LIMIT_LOGIN: z.preprocess(
     (val) => (val === '' ? undefined : val),
     z.coerce.number().int().positive().optional()
-  )
+  ),
+  VAPID_PUBLIC_KEY: z.string().trim().optional().default(''),
+  VAPID_PRIVATE_KEY: z.string().trim().optional().default(''),
+  VAPID_SUBJECT: z.string().trim().optional().default(`mailto:${APP_SUPPORT_EMAIL}`),
+  WEBAUTHN_RP_ID: z.string().trim().optional().default('')
 });
 
 function parseEnv() {

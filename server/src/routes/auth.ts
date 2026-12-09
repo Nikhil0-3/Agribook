@@ -1,3 +1,4 @@
+import type { AuthenticationResponseJSON, RegistrationResponseJSON } from '@simplewebauthn/server';
 import { Router } from 'express';
 import bcrypt from 'bcryptjs';
 import { z } from 'zod';
@@ -17,6 +18,14 @@ import {
   setInitialPin,
   verifyOtp
 } from '../services/auth.service.js';
+import {
+  createWebAuthnAuthenticationOptions,
+  createWebAuthnRegistrationOptions,
+  listUserWebAuthnCredentials,
+  removeUserWebAuthnCredential,
+  verifyWebAuthnAuthentication,
+  verifyWebAuthnRegistration
+} from '../services/webauthn.service.js';
 import { deactivateRecord } from '../services/voidService.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { AppError } from '../utils/errors.js';
@@ -41,7 +50,8 @@ const loginSchema = z
     phone: z.string().trim().min(4, 'Phone number is required'),
     pin: z.string().trim().regex(/^\d{4}$/, '4-digit PIN is required').optional(),
     password: z.string().min(1).optional(),
-    farmSlug: z.string().trim().optional()
+    farmSlug: z.string().trim().optional(),
+    remember_me: z.boolean().optional().default(true)
   })
   .refine((data) => Boolean(data.pin || data.password), {
     message: '4-digit PIN is required',
@@ -107,11 +117,128 @@ router.post(
   asyncHandler(async (req, res) => {
     const body = loginSchema.parse(req.body);
     if (body.password && !body.pin) {
-      const session = await loginWithPassword(body.phone, body.password, body.farmSlug);
+      const session = await loginWithPassword(
+        body.phone,
+        body.password,
+        body.farmSlug,
+        body.remember_me
+      );
       ok(res, session);
       return;
     }
-    const session = await loginWithPin(body.phone, body.pin ?? '', body.farmSlug);
+    const session = await loginWithPin(body.phone, body.pin ?? '', body.farmSlug, body.remember_me);
+    ok(res, session);
+  })
+);
+
+const webAuthnRegisterVerifySchema = z.object({
+  response: z.record(z.unknown()),
+  device_label: z.string().trim().max(120).optional().default('')
+});
+
+const webAuthnLoginOptionsSchema = z.object({
+  refresh_token: z.string().min(1, 'Refresh token is required'),
+  credential_id: z.string().trim().optional()
+});
+
+const webAuthnLoginVerifySchema = z.object({
+  refresh_token: z.string().min(1, 'Refresh token is required'),
+  response: z.record(z.unknown())
+});
+
+router.get(
+  '/webauthn/credentials',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    const scope = getScope(req);
+    const credentials = await listUserWebAuthnCredentials(scope.userId);
+    ok(res, credentials);
+  })
+);
+
+router.post(
+  '/webauthn/register/options',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    const scope = getScope(req);
+    const options = await createWebAuthnRegistrationOptions(scope.userId, {
+      origin: req.get('origin') ?? undefined,
+      host: req.get('host') ?? undefined,
+      ip: req.ip,
+      userAgent: req.get('user-agent') ?? ''
+    });
+    ok(res, options);
+  })
+);
+
+router.post(
+  '/webauthn/register/verify',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    const scope = getScope(req);
+    const body = webAuthnRegisterVerifySchema.parse(req.body);
+    const saved = await verifyWebAuthnRegistration(
+      scope.userId,
+      body.response as unknown as RegistrationResponseJSON,
+      body.device_label,
+      {
+        origin: req.get('origin') ?? undefined,
+        host: req.get('host') ?? undefined,
+        ip: req.ip,
+        userAgent: req.get('user-agent') ?? ''
+      }
+    );
+    ok(res, saved, undefined, 201);
+  })
+);
+
+router.delete(
+  '/webauthn/credentials/:id',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    const scope = getScope(req);
+    const result = await removeUserWebAuthnCredential(scope.userId, String(req.params.id ?? ''), {
+      ip: req.ip,
+      userAgent: req.get('user-agent') ?? ''
+    });
+    ok(res, result);
+  })
+);
+
+router.post(
+  '/webauthn/login/options',
+  loginLimiter,
+  asyncHandler(async (req, res) => {
+    const body = webAuthnLoginOptionsSchema.parse(req.body);
+    const options = await createWebAuthnAuthenticationOptions(
+      body.refresh_token,
+      body.credential_id,
+      {
+        origin: req.get('origin') ?? undefined,
+        host: req.get('host') ?? undefined,
+        ip: req.ip,
+        userAgent: req.get('user-agent') ?? ''
+      }
+    );
+    ok(res, options);
+  })
+);
+
+router.post(
+  '/webauthn/login/verify',
+  loginLimiter,
+  asyncHandler(async (req, res) => {
+    const body = webAuthnLoginVerifySchema.parse(req.body);
+    const session = await verifyWebAuthnAuthentication(
+      body.refresh_token,
+      body.response as unknown as AuthenticationResponseJSON,
+      {
+        origin: req.get('origin') ?? undefined,
+        host: req.get('host') ?? undefined,
+        ip: req.ip,
+        userAgent: req.get('user-agent') ?? ''
+      }
+    );
     ok(res, session);
   })
 );

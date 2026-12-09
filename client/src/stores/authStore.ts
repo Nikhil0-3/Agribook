@@ -2,10 +2,13 @@ import axios from 'axios';
 import i18n from 'i18next';
 import { create } from 'zustand';
 import { ROLE_PERMISSIONS, type Capability, type UserRole } from '../lib/permissions';
+import { getStoredBiometricDevice } from '../lib/webauthn';
 
 const REFRESH_STORAGE_KEY = 'krishios_refresh_token';
 const LANG_STORAGE_KEY = 'krishios_lang';
 const IMPERSONATION_STORAGE_KEY = 'krishios_impersonation';
+const STAY_SIGNED_IN_KEY = 'agribook_stay_signed_in';
+const TAB_UNLOCKED_KEY = 'agribook_tab_unlocked';
 
 export interface ImpersonationSessionInfo {
   superadminToken: string;
@@ -126,16 +129,32 @@ const rawAuthHttp = axios.create({
   headers: { 'Content-Type': 'application/json' }
 });
 
-function readStoredRefreshToken(): string | null {
-  if (typeof window === 'undefined') return null;
-  return window.localStorage.getItem(REFRESH_STORAGE_KEY);
+function readStaySignedInPreference(): boolean {
+  if (typeof window === 'undefined') return true;
+  return window.localStorage.getItem(STAY_SIGNED_IN_KEY) !== 'false';
 }
 
-function writeStoredRefreshToken(token: string | null): void {
+function readStoredRefreshToken(): string | null {
+  if (typeof window === 'undefined') return null;
+  return (
+    window.localStorage.getItem(REFRESH_STORAGE_KEY) ??
+    window.sessionStorage.getItem(REFRESH_STORAGE_KEY)
+  );
+}
+
+function writeStoredRefreshToken(token: string | null, staySignedIn = readStaySignedInPreference()): void {
   if (typeof window === 'undefined') return;
-  if (token) {
+  if (!token) {
+    window.localStorage.removeItem(REFRESH_STORAGE_KEY);
+    window.sessionStorage.removeItem(REFRESH_STORAGE_KEY);
+    return;
+  }
+  window.localStorage.setItem(STAY_SIGNED_IN_KEY, staySignedIn ? 'true' : 'false');
+  if (staySignedIn) {
     window.localStorage.setItem(REFRESH_STORAGE_KEY, token);
+    window.sessionStorage.removeItem(REFRESH_STORAGE_KEY);
   } else {
+    window.sessionStorage.setItem(REFRESH_STORAGE_KEY, token);
     window.localStorage.removeItem(REFRESH_STORAGE_KEY);
   }
 }
@@ -158,8 +177,10 @@ export interface AuthState {
   isPartner: boolean;
   isWorker: boolean;
   isSuperAdmin: boolean;
-  login: (phone: string, pin: string, farmSlug?: string) => Promise<SessionPayload>;
-  loginWithPassword: (phone: string, password: string) => Promise<SessionPayload>;
+  login: (phone: string, pin: string, farmSlug?: string, staySignedIn?: boolean) => Promise<SessionPayload>;
+  loginWithPassword: (phone: string, password: string, staySignedIn?: boolean) => Promise<SessionPayload>;
+  applyBiometricSession: (session: SessionPayload) => void;
+  clearBiometricLockToken: () => void;
   requestOtp: (
     phone: string,
     farmSlug?: string
@@ -198,9 +219,13 @@ function syncUserLanguage(user: AuthUser): void {
 
 function applySession(
   set: (partial: Partial<AuthState>) => void,
-  session: SessionPayload
+  session: SessionPayload,
+  staySignedIn = readStaySignedInPreference()
 ): void {
-  writeStoredRefreshToken(session.refresh_token);
+  writeStoredRefreshToken(session.refresh_token, staySignedIn);
+  if (typeof window !== 'undefined') {
+    window.sessionStorage.setItem(TAB_UNLOCKED_KEY, '1');
+  }
   syncUserLanguage(session.user);
   const capabilities =
     session.capabilities?.length > 0
@@ -229,6 +254,7 @@ function clearSession(set: (partial: Partial<AuthState>) => void): void {
   writeStoredRefreshToken(null);
   if (typeof window !== 'undefined') {
     window.sessionStorage.removeItem(IMPERSONATION_STORAGE_KEY);
+    window.sessionStorage.removeItem(TAB_UNLOCKED_KEY);
   }
   sessionResetHandler?.();
   set({
@@ -267,31 +293,42 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   isWorker: false,
   isSuperAdmin: false,
 
-  login: async (phone: string, pin: string, farmSlug?: string) => {
+  login: async (phone: string, pin: string, farmSlug?: string, staySignedIn = true) => {
     try {
       const res = await rawAuthHttp.post<{ data: SessionPayload }>('/auth/login', {
         phone: phone.trim(),
         pin: pin.trim(),
+        remember_me: staySignedIn,
         ...(farmSlug ? { farmSlug: farmSlug.trim() } : {})
       });
-      applySession(set, res.data.data);
+      applySession(set, res.data.data, staySignedIn);
       return res.data.data;
     } catch (err) {
       throw extractNormalizedError(err);
     }
   },
 
-  loginWithPassword: async (phone: string, password: string) => {
+  loginWithPassword: async (phone: string, password: string, staySignedIn = true) => {
     try {
       const res = await rawAuthHttp.post<{ data: SessionPayload }>('/auth/login', {
         phone: phone.trim(),
-        password
+        password,
+        remember_me: staySignedIn
       });
-      applySession(set, res.data.data);
+      applySession(set, res.data.data, staySignedIn);
       return res.data.data;
     } catch (err) {
       throw extractNormalizedError(err);
     }
+  },
+
+  applyBiometricSession: (session: SessionPayload) => {
+    applySession(set, session, readStaySignedInPreference());
+  },
+
+  clearBiometricLockToken: () => {
+    writeStoredRefreshToken(null);
+    set({ refreshToken: null });
   },
 
   requestOtp: async (phone: string, farmSlug?: string) => {
@@ -475,6 +512,13 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     const stored = readStoredRefreshToken();
     if (!stored) {
       set({ loading: false });
+      return;
+    }
+    const biometric = getStoredBiometricDevice();
+    const tabUnlocked =
+      typeof window !== 'undefined' && window.sessionStorage.getItem(TAB_UNLOCKED_KEY) === '1';
+    if (biometric && !tabUnlocked) {
+      set({ refreshToken: stored, loading: false });
       return;
     }
     await get().refreshSession();

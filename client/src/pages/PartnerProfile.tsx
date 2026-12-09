@@ -5,6 +5,7 @@ import {
   LastResetMeta,
   ResetCredentialsModal
 } from '../components/domain/ResetCredentialsModal';
+import { DeviceSecuritySection } from '../components/domain/DeviceSecuritySection';
 import { PageHeader } from '../components/layout/PageHeader';
 import { Avatar, Badge, Button, Card, LanguageToggle } from '../components/ui';
 import { useAuthStore } from '../stores/authStore';
@@ -84,6 +85,8 @@ export default function PartnerProfile() {
           </Button>
         </div>
       </Card>
+
+      <DeviceSecuritySection showPush />
 
       <ResetCredentialsModal
         open={resetOpen}

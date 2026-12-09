@@ -9,6 +9,7 @@ import { OfflinePill } from './components/domain/OfflinePill';
 import { LoadingSkeleton } from './components/common/LoadingSkeleton';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { startSyncLifecycle } from './lib/syncEngine';
+import { reportPushInteraction, subscribeBrowserAndSync } from './lib/webPush';
 import { useUiStore } from './stores/uiStore';
 
 const Login = lazy(() => import('./pages/Login'));
@@ -99,6 +100,29 @@ const AppRoutes = () => {
     if (!user || !farm?.id) return;
     return startSyncLifecycle(queryClient);
   }, [user, farm?.id, queryClient]);
+
+  useEffect(() => {
+    if (!user?.id || user.role === 'superadmin') return;
+    void subscribeBrowserAndSync(user.id).catch(() => undefined);
+
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('push_interacted') === '1') {
+        void reportPushInteraction();
+      }
+    }
+
+    if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+      const onSwMessage = (event) => {
+        if (event?.data?.type === 'AGRIBOOK_PUSH_INTERACTION') {
+          void reportPushInteraction();
+        }
+      };
+      navigator.serviceWorker.addEventListener('message', onSwMessage);
+      return () => navigator.serviceWorker.removeEventListener('message', onSwMessage);
+    }
+    return undefined;
+  }, [user?.id, user?.role]);
 
   if (loading) return <div style={{ padding: '2rem', height: '100vh' }}><LoadingSkeleton count={3} height="200px" /></div>;
 

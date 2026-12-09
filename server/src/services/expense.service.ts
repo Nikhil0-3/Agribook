@@ -19,6 +19,7 @@ import {
 } from './ledger.service.js';
 import { splitAmount, type EffectiveSplitRule, type SplitBearer } from './split.service.js';
 import { normalizeStoredPhotoUrl } from './storage.service.js';
+import { recordPushInteraction } from './push.service.js';
 
 export interface ServiceActor {
   farmId: string;
@@ -361,6 +362,7 @@ export async function createExpense(rawInput: unknown, actor: ServiceActor) {
         ip: actor.ip,
         userAgent: actor.userAgent
       });
+      await recordPushInteraction(actor.userId).catch(() => undefined);
     }
 
     return result;

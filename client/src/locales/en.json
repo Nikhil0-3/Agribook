@@ -27,7 +27,8 @@
     "otpIncomplete": "Please enter the 6-digit code",
     "superadminLink": "Superadmin password login",
     "passwordLabel": "Password",
-    "passwordPlaceholder": "Enter password"
+    "passwordPlaceholder": "Enter password",
+    "staySignedIn": "Stay signed in on this device"
   },
   "nav": {
     "dashboard": "Dashboard",
@@ -1538,5 +1539,42 @@
     "phoneLookupHint": "Search any user across all farms to check their farm, role, and reset PIN or password.",
     "mustChangePinTitle": "Change your PIN to continue",
     "mustChangePinSubtitle": "Your PIN was reset by an administrator. Choose a new 4-digit PIN you will remember."
+  },
+  "biometric": {
+    "offerTitle": "Unlock faster next time",
+    "offerSubtitle": "Use your phone fingerprint or screen lock so you rarely need to type your PIN. Your PIN is never stored on this device.",
+    "enableBtn": "Unlock with fingerprint",
+    "enablingBtn": "Setting up...",
+    "skipBtn": "Skip for now",
+    "enabledToast": "Fingerprint unlock enabled for this device",
+    "unlockTitle": "Welcome back, {{name}}",
+    "unlockSubtitle": "Use your device fingerprint or screen lock to unlock your session.",
+    "unlockBtn": "Unlock",
+    "unlockingBtn": "Unlocking...",
+    "sectionTitle": "Fingerprint & Device Security",
+    "sectionSubtitle": "Sign in quickly with your device lock without saving your PIN on this phone.",
+    "activeOnDevice": "Fingerprint unlock is active on this device.",
+    "notEnabledHint": "Not enabled yet. Register your fingerprint or device screen lock to skip the PIN pad.",
+    "unsupportedHint": "This browser or device does not support biometric passkey unlock.",
+    "registeredCount": "{{count}} registered device(s) on this account",
+    "forgetBtn": "Forget this device",
+    "forgetTitle": "Forget this device?",
+    "forgetConsequence": "Removes biometric unlock for this device. You can re-enable it anytime after signing in with your PIN.",
+    "forgotToast": "Biometric credential removed from this device"
+  },
+  "pushReminders": {
+    "sectionTitle": "Daily Expense Reminders",
+    "sectionSubtitle": "Free browser notification at 7:00 PM IST if no expenses were recorded today (max once per day).",
+    "toggleLabel": "Daily 7:00 PM expense reminder",
+    "toggleHint": "Automatically pauses if ignored for 3 consecutive days.",
+    "pausedNotice": "Paused after 3 days without activity. Turn the reminder back on or log an expense to resume.",
+    "permissionDefaultHint": "Allow notifications in your browser to receive daily 7:00 PM reminders.",
+    "permissionDeniedHint": "Browser notifications are blocked for this site. Enable them in browser site settings.",
+    "enableBrowserBtn": "Enable reminders",
+    "enabledToast": "Daily reminder notifications enabled",
+    "testBtn": "Send test notification",
+    "testSentToast": "Test notification sent ({{count}} device)",
+    "prefsSavedToast": "Reminder preference updated",
+    "badgeOff": "Off"
   }
 }

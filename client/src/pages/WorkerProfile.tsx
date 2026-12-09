@@ -6,6 +6,7 @@ import {
   LastResetMeta,
   ResetCredentialsModal
 } from '../components/domain/ResetCredentialsModal';
+import { DeviceSecuritySection } from '../components/domain/DeviceSecuritySection';
 import { Avatar, Button, Card, Input, notify } from '../components/ui';
 import { setAppLanguage } from '../lib/i18n';
 import { formatINR } from '../lib/money';
@@ -156,6 +157,8 @@ export default function WorkerProfile() {
           ) : null}
         </div>
       </Card>
+
+      <DeviceSecuritySection showPush={false} />
 
       <Button
         variant="danger"

@@ -81,7 +81,17 @@ async function resolveFarmScopeClaims(userId: string, role: UserRole, farmId: st
   return { partnershipIds, workerId };
 }
 
-async function issueSessionForUser(userId: string): Promise<SessionResponse> {
+export function getRefreshTokenExpiresIn(role: UserRole, rememberMe = true): '12h' | '7d' | '30d' {
+  if (!rememberMe) {
+    return '12h';
+  }
+  return role === 'superadmin' ? '7d' : '30d';
+}
+
+export async function issueSessionForUser(
+  userId: string,
+  options: { rememberMe?: boolean } = {}
+): Promise<SessionResponse> {
   const user = await User.findOne({ _id: userId, is_active: true });
   if (!user) {
     throw new AppError(401, 'UNAUTHENTICATED', 'User account not found or inactive');
@@ -114,11 +124,14 @@ async function issueSessionForUser(userId: string): Promise<SessionResponse> {
     worker_id: workerId
   };
 
+  const rememberMe = options.rememberMe !== false;
+  const refreshExpiresIn = getRefreshTokenExpiresIn(role, rememberMe);
+
   const token = jwt.sign(payload, env.JWT_SECRET, { expiresIn: '15m' });
   const refreshToken = jwt.sign(
-    { id: payload.id, type: 'refresh', jti: crypto.randomUUID() },
+    { id: payload.id, type: 'refresh', jti: crypto.randomUUID(), remember_me: rememberMe },
     env.JWT_REFRESH_SECRET,
-    { expiresIn: '30d' }
+    { expiresIn: refreshExpiresIn }
   );
 
   user.refresh_token_hash = await bcrypt.hash(digestRefreshToken(refreshToken), 10);
@@ -186,7 +199,8 @@ async function findActiveUserByPhone(phone: string, farmSlug?: string) {
 export async function loginWithPin(
   phone: string,
   pin: string,
-  farmSlug?: string
+  farmSlug?: string,
+  rememberMe = true
 ): Promise<SessionResponse> {
   const user = await findActiveUserByPhone(phone, farmSlug);
   if (!user || !user.pin_hash) {
@@ -198,13 +212,14 @@ export async function loginWithPin(
     throw new AppError(401, 'INVALID_CREDENTIALS', 'Invalid phone or PIN');
   }
 
-  return issueSessionForUser(user._id.toString());
+  return issueSessionForUser(user._id.toString(), { rememberMe });
 }
 
 export async function loginWithPassword(
   phone: string,
   password: string,
-  farmSlug?: string
+  farmSlug?: string,
+  rememberMe = true
 ): Promise<SessionResponse> {
   const cleanPhone = phone.trim();
   let user = await User.findOne({ phone: cleanPhone, role: 'superadmin', is_active: true });
@@ -234,7 +249,7 @@ export async function loginWithPassword(
     throw new AppError(401, 'INVALID_CREDENTIALS', 'Invalid credentials');
   }
 
-  return issueSessionForUser(user._id.toString());
+  return issueSessionForUser(user._id.toString(), { rememberMe });
 }
 
 export async function requestOtp(
@@ -295,7 +310,10 @@ export async function verifyOtp(
   return issueSessionForUser(user._id.toString());
 }
 
-export async function refreshAuthSession(refreshToken: string): Promise<SessionResponse> {
+export async function verifyRefreshTokenForUser(refreshToken: string): Promise<{
+  userId: string;
+  rememberMe: boolean;
+}> {
   let decoded: unknown;
   try {
     decoded = jwt.verify(refreshToken, env.JWT_REFRESH_SECRET);
@@ -313,6 +331,7 @@ export async function refreshAuthSession(refreshToken: string): Promise<SessionR
   }
 
   const userId = String((decoded as Record<string, unknown>).id);
+  const rememberMe = (decoded as Record<string, unknown>).remember_me !== false;
   const user = await User.findOne({ _id: userId, is_active: true });
   if (!user || !user.refresh_token_hash) {
     throw new AppError(401, 'UNAUTHENTICATED', 'Refresh session revoked or inactive');
@@ -325,7 +344,12 @@ export async function refreshAuthSession(refreshToken: string): Promise<SessionR
     throw new AppError(401, 'UNAUTHENTICATED', 'Refresh token reuse detected');
   }
 
-  return issueSessionForUser(user._id.toString());
+  return { userId: user._id.toString(), rememberMe };
+}
+
+export async function refreshAuthSession(refreshToken: string): Promise<SessionResponse> {
+  const { userId, rememberMe } = await verifyRefreshTokenForUser(refreshToken);
+  return issueSessionForUser(userId, { rememberMe });
 }
 
 export async function logoutUser(userId: string): Promise<void> {

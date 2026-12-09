@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { z } from 'zod';
 import { getScope } from '../db/scope.js';
 import { authenticate } from '../middleware/auth.js';
 import {
@@ -6,12 +7,107 @@ import {
   markAllNotificationsRead,
   markNotificationRead
 } from '../services/notification.service.js';
+import {
+  getPushStatus,
+  recordPushInteraction,
+  sendTestPushNotification,
+  setPushRemindersPreference,
+  subscribePushDevice,
+  unsubscribePushDevice
+} from '../services/push.service.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { buildMeta, parsePagination } from '../utils/pagination.js';
 import { ok } from '../utils/respond.js';
 
 const router = Router();
 router.use(authenticate);
+
+const subscribePushSchema = z.object({
+  endpoint: z.string().trim().url('Valid push endpoint URL is required'),
+  keys: z.object({
+    p256dh: z.string().trim().min(1, 'p256dh key is required'),
+    auth: z.string().trim().min(1, 'auth key is required')
+  })
+});
+
+const pushPrefsSchema = z.object({
+  enabled: z.boolean()
+});
+
+const unsubscribeSchema = z.object({
+  endpoint: z.string().trim().optional()
+});
+
+router.get(
+  '/push/status',
+  asyncHandler(async (req, res) => {
+    const scope = getScope(req);
+    const status = await getPushStatus(scope.userId);
+    ok(res, status);
+  })
+);
+
+router.post(
+  '/push/subscribe',
+  asyncHandler(async (req, res) => {
+    const scope = getScope(req);
+    const body = subscribePushSchema.parse(req.body);
+    const saved = await subscribePushDevice(scope.userId, scope.farmId, body, {
+      role: scope.role,
+      ip: req.ip,
+      userAgent: req.get('user-agent') ?? ''
+    });
+    ok(res, saved, undefined, 201);
+  })
+);
+
+router.post(
+  '/push/unsubscribe',
+  asyncHandler(async (req, res) => {
+    const scope = getScope(req);
+    const body = unsubscribeSchema.parse(req.body ?? {});
+    const result = await unsubscribePushDevice(scope.userId, body.endpoint, {
+      farmId: scope.farmId,
+      role: scope.role,
+      ip: req.ip,
+      userAgent: req.get('user-agent') ?? ''
+    });
+    ok(res, result);
+  })
+);
+
+router.patch(
+  '/push/preferences',
+  asyncHandler(async (req, res) => {
+    const scope = getScope(req);
+    const body = pushPrefsSchema.parse(req.body);
+    const result = await setPushRemindersPreference(scope.userId, body.enabled, {
+      farmId: scope.farmId,
+      role: scope.role,
+      ip: req.ip,
+      userAgent: req.get('user-agent') ?? ''
+    });
+    ok(res, result);
+  })
+);
+
+router.post(
+  '/push/interaction',
+  asyncHandler(async (req, res) => {
+    const scope = getScope(req);
+    await recordPushInteraction(scope.userId);
+    ok(res, { recorded: true });
+  })
+);
+
+router.post(
+  '/push/test',
+  asyncHandler(async (req, res) => {
+    const scope = getScope(req);
+    const result = await sendTestPushNotification(scope.userId);
+    ok(res, result);
+  })
+);
 
 router.get(
   '/',

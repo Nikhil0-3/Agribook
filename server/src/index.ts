@@ -46,6 +46,10 @@ import {
 } from './jobs/overdueReceivables.job.js';
 import { startMandiRetentionJob, stopMandiRetentionJob } from './jobs/mandiRetention.job.js';
 import { startSyncMandiJob, stopSyncMandiJob } from './jobs/syncMandi.job.js';
+import {
+  startDailyExpenseReminderJob,
+  stopDailyExpenseReminderJob
+} from './jobs/dailyExpenseReminder.job.js';
 
 export function createApp() {
   const app = express();
@@ -142,6 +146,7 @@ async function start(): Promise<void> {
     startSyncMandiJob();
     startMandiRetentionJob();
     startOverdueReceivablesJob();
+    startDailyExpenseReminderJob();
   }
 }
 
@@ -151,6 +156,7 @@ async function shutdown(signal: string): Promise<void> {
   stopSyncMandiJob();
   stopMandiRetentionJob();
   stopOverdueReceivablesJob();
+  stopDailyExpenseReminderJob();
 
   if (server) {
     await new Promise<void>((resolve, reject) => {

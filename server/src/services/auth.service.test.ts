@@ -1,6 +1,8 @@
 import type http from 'node:http';
 import bcrypt from 'bcryptjs';
+import jwt from 'jsonwebtoken';
 import mongoose from 'mongoose';
+import { getRefreshTokenExpiresIn } from './auth.service.js';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { assertTestDbName, getTestDbConfig } from '../test/dbGuard.js';
 import AuditLog from '../db/models/AuditLog.js';
@@ -519,5 +521,48 @@ describe('auth service & login rate-limiting integration', () => {
     expect(blocked.status).toBe(429);
     expect(blocked.body.error?.code).toBe('RATE_LIMITED');
     expect(String(blocked.body.error?.message ?? '')).toMatch(/minute/i);
+  });
+
+  it('issues 30d refresh tokens for owner/partner/worker, 7d for superadmin, and 12h when remember_me is false', async () => {
+    expect(getRefreshTokenExpiresIn('owner', true)).toBe('30d');
+    expect(getRefreshTokenExpiresIn('partner', true)).toBe('30d');
+    expect(getRefreshTokenExpiresIn('worker', true)).toBe('30d');
+    expect(getRefreshTokenExpiresIn('superadmin', true)).toBe('7d');
+    expect(getRefreshTokenExpiresIn('owner', false)).toBe('12h');
+
+    const [ownerRes, workerRes, saRes, shortRes] = await Promise.all([
+      postJson(baseUrl, '/auth/login', { phone: ownerPhone, pin: '1234', farmSlug: farmASlug }),
+      postJson(baseUrl, '/auth/login', { phone: workerPhone, pin: '2468', farmSlug: farmASlug }),
+      postJson(baseUrl, '/auth/login', { phone: superadminPhone, password: 'AdminPass123' }),
+      postJson(baseUrl, '/auth/login', {
+        phone: ownerPhone,
+        pin: '1234',
+        farmSlug: farmASlug,
+        remember_me: false
+      })
+    ]);
+
+    const ttlDays = (token: string) => {
+      const dec = jwt.decode(token) as { exp?: number; iat?: number };
+      return Math.round(((dec.exp ?? 0) - (dec.iat ?? 0)) / 86400);
+    };
+    const ttlHours = (token: string) => {
+      const dec = jwt.decode(token) as { exp?: number; iat?: number };
+      return Math.round(((dec.exp ?? 0) - (dec.iat ?? 0)) / 3600);
+    };
+
+    expect(ttlDays(String(ownerRes.body.data?.refresh_token ?? ''))).toBe(30);
+    expect(ttlDays(String(workerRes.body.data?.refresh_token ?? ''))).toBe(30);
+    expect(ttlDays(String(saRes.body.data?.refresh_token ?? ''))).toBe(7);
+
+    const shortRefresh = String(shortRes.body.data?.refresh_token ?? '');
+    expect(ttlHours(shortRefresh)).toBe(12);
+
+    // Rotating a short session preserves the 12h short lifetime
+    const rotatedShort = await postJson(baseUrl, '/auth/refresh', {
+      refresh_token: shortRefresh
+    });
+    expect(rotatedShort.status).toBe(200);
+    expect(ttlHours(String(rotatedShort.body.data?.refresh_token ?? ''))).toBe(12);
   });
 });

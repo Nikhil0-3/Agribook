@@ -1,12 +1,19 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link, Navigate, useNavigate } from 'react-router-dom';
-import { Delete, KeyRound, Phone, ShieldCheck } from 'lucide-react';
+import { Delete, Fingerprint, KeyRound, Phone, ShieldCheck } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { Checkbox, notify } from '../components/ui';
 import { LanguageToggle } from '../components/ui/LanguageToggle';
 import { getFirstAccessibleRoute } from '../lib/permissions';
-import { ApiClientError, useAuthStore } from '../stores/authStore';
+import {
+  getStoredBiometricDevice,
+  isBiometricUnlockSupported,
+  registerBiometricCredential,
+  unlockWithBiometricCredential
+} from '../lib/webauthn';
+import { ApiClientError, useAuthStore, type SessionPayload } from '../stores/authStore';
 
-type LoginMode = 'pin' | 'otp' | 'setPin' | 'password';
+type LoginMode = 'pin' | 'otp' | 'setPin' | 'password' | 'offerBiometric' | 'biometricUnlock';
 
 const KEYPAD_DIGITS = ['1', '2', '3', '4', '5', '6', '7', '8', '9'] as const;
 
@@ -15,10 +22,14 @@ export default function Login() {
   const navigate = useNavigate();
 
   const user = useAuthStore((s) => s.user);
+  const accessToken = useAuthStore((s) => s.accessToken);
+  const refreshToken = useAuthStore((s) => s.refreshToken);
   const capabilities = useAuthStore((s) => s.capabilities);
   const needsPin = useAuthStore((s) => s.needsPin);
   const login = useAuthStore((s) => s.login);
   const loginWithPassword = useAuthStore((s) => s.loginWithPassword);
+  const applyBiometricSession = useAuthStore((s) => s.applyBiometricSession);
+  const clearBiometricLockToken = useAuthStore((s) => s.clearBiometricLockToken);
   const requestOtp = useAuthStore((s) => s.requestOtp);
   const loginWithOtp = useAuthStore((s) => s.loginWithOtp);
   const setInitialPin = useAuthStore((s) => s.setInitialPin);
@@ -26,18 +37,39 @@ export default function Login() {
   const [mode, setMode] = useState<LoginMode>('pin');
   const [phone, setPhone] = useState('');
   const [pin, setPin] = useState('');
+  const [staySignedIn, setStaySignedIn] = useState(true);
   const [otpCode, setOtpCode] = useState('');
   const [otpSent, setOtpSent] = useState(false);
   const [devCode, setDevCode] = useState<string | null>(null);
   const [password, setPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [holdRedirect, setHoldRedirect] = useState(false);
+  const [biometricBusy, setBiometricBusy] = useState(false);
+  const [postLoginSession, setPostLoginSession] = useState<SessionPayload | null>(null);
+  const [biometricDevice, setBiometricDevice] = useState(() => getStoredBiometricDevice());
 
   const [phoneError, setPhoneError] = useState('');
   const [pinError, setPinError] = useState('');
   const [otpError, setOtpError] = useState('');
   const [passwordError, setPasswordError] = useState('');
 
-  if (user && !needsPin && mode !== 'setPin') {
+  useEffect(() => {
+    let active = true;
+    const bio = getStoredBiometricDevice();
+    setBiometricDevice(bio);
+    if (!user && bio && refreshToken) {
+      void isBiometricUnlockSupported().then((supported) => {
+        if (!active || !supported) return;
+        setPhone((prev) => prev || bio.phone);
+        setMode((current) => (current === 'pin' ? 'biometricUnlock' : current));
+      });
+    }
+    return () => {
+      active = false;
+    };
+  }, [user, refreshToken]);
+
+  if (user && !needsPin && !holdRedirect && mode !== 'setPin' && mode !== 'offerBiometric') {
     return <Navigate to={getFirstAccessibleRoute(capabilities, user.role)} replace />;
   }
 
@@ -96,15 +128,29 @@ export default function Login() {
     }
 
     setSubmitting(true);
+    setHoldRedirect(true);
     try {
-      const session = await login(phone, pin);
+      const session = await login(phone, pin, undefined, staySignedIn);
       if (session.needs_pin || session.user.must_change_pin) {
         setPin('');
         setMode('setPin');
+        setHoldRedirect(false);
       } else {
-        navigate(getFirstAccessibleRoute(session.capabilities, session.user.role), { replace: true });
+        const bioSupported = await isBiometricUnlockSupported();
+        const existing = getStoredBiometricDevice();
+        if (bioSupported && (!existing || existing.userId !== session.user.id)) {
+          setPostLoginSession(session);
+          setMode('offerBiometric');
+          setHoldRedirect(false);
+        } else {
+          setHoldRedirect(false);
+          navigate(getFirstAccessibleRoute(session.capabilities, session.user.role), {
+            replace: true
+          });
+        }
       }
     } catch (err) {
+      setHoldRedirect(false);
       applyApiErrors(err, 'pin');
       setPin('');
     } finally {
@@ -193,13 +239,68 @@ export default function Login() {
 
     setSubmitting(true);
     try {
-      const session = await loginWithPassword(phone, password);
+      const session = await loginWithPassword(phone, password, staySignedIn);
       navigate(getFirstAccessibleRoute(session.capabilities, session.user.role), { replace: true });
     } catch (err) {
       applyApiErrors(err, 'password');
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const handleBiometricUnlock = async () => {
+    if (!refreshToken) {
+      setMode('pin');
+      return;
+    }
+    setBiometricBusy(true);
+    try {
+      const session = await unlockWithBiometricCredential({
+        refreshToken,
+        credentialId: biometricDevice?.credentialId
+      });
+      applyBiometricSession(session);
+      navigate(getFirstAccessibleRoute(session.capabilities, session.user.role), { replace: true });
+    } catch {
+      // Cancelled prompt, unsupported hardware, or revoked session silently falls back to the PIN pad
+      clearBiometricLockToken();
+      setMode('pin');
+    } finally {
+      setBiometricBusy(false);
+    }
+  };
+
+  const handleRegisterBiometric = async () => {
+    const activeToken = postLoginSession?.token ?? accessToken;
+    const activeUser = postLoginSession?.user ?? user;
+    const activeCaps = postLoginSession?.capabilities ?? capabilities;
+    if (!activeToken || !activeUser) {
+      navigate('/', { replace: true });
+      return;
+    }
+
+    setBiometricBusy(true);
+    try {
+      const saved = await registerBiometricCredential({
+        accessToken: activeToken,
+        userId: activeUser.id,
+        phone: activeUser.phone,
+        userName: activeUser.name
+      });
+      setBiometricDevice(saved);
+      notify.success(t('biometric.enabledToast'));
+    } catch {
+      // Cancelled prompt still completes sign-in cleanly without showing a scary error
+    } finally {
+      setBiometricBusy(false);
+      navigate(getFirstAccessibleRoute(activeCaps, activeUser.role), { replace: true });
+    }
+  };
+
+  const handleSkipBiometric = () => {
+    const activeUser = postLoginSession?.user ?? user;
+    const activeCaps = postLoginSession?.capabilities ?? capabilities;
+    navigate(getFirstAccessibleRoute(activeCaps, activeUser?.role), { replace: true });
   };
 
   return (
@@ -248,7 +349,7 @@ export default function Login() {
             )}
           </div>
 
-          {mode !== 'setPin' && (
+          {mode !== 'setPin' && mode !== 'offerBiometric' && mode !== 'biometricUnlock' && (
             <div className="mb-4">
               <label htmlFor="login-phone" className="block text-sm font-semibold text-ink-800 mb-1.5">
                 {t('auth.phoneLabel')}
@@ -363,6 +464,16 @@ export default function Login() {
                   <Delete className="w-5 h-5" aria-hidden="true" />
                 </button>
               </div>
+
+              {mode === 'pin' && (
+                <div className="my-3">
+                  <Checkbox
+                    label={t('auth.staySignedIn')}
+                    checked={staySignedIn}
+                    onChange={(checked) => setStaySignedIn(checked)}
+                  />
+                </div>
+              )}
 
               <button
                 type="submit"
@@ -501,6 +612,14 @@ export default function Login() {
                 )}
               </div>
 
+              <div className="my-2">
+                <Checkbox
+                  label={t('auth.staySignedIn')}
+                  checked={staySignedIn}
+                  onChange={(checked) => setStaySignedIn(checked)}
+                />
+              </div>
+
               <button
                 type="submit"
                 disabled={submitting}
@@ -520,6 +639,70 @@ export default function Login() {
                 {t('auth.usePinInstead')}
               </button>
             </form>
+          )}
+
+          {mode === 'biometricUnlock' && (
+            <div className="space-y-4 text-center">
+              <div className="mx-auto w-14 h-14 rounded-full bg-brand-50 text-brand-700 flex items-center justify-center">
+                <Fingerprint className="w-7 h-7" aria-hidden="true" />
+              </div>
+              <div className="space-y-1">
+                <h2 className="text-lg font-bold text-ink-900">
+                  {t('biometric.unlockTitle', {
+                    name: biometricDevice?.userName || t('app.title')
+                  })}
+                </h2>
+                <p className="text-sm text-ink-500">{t('biometric.unlockSubtitle')}</p>
+              </div>
+              <button
+                type="button"
+                disabled={biometricBusy}
+                onClick={() => void handleBiometricUnlock()}
+                className="w-full min-h-[48px] rounded-[14px] bg-brand-700 hover:bg-brand-800 active:bg-brand-900 text-surface font-semibold text-base shadow-cta disabled:opacity-60 transition-colors cursor-pointer inline-flex items-center justify-center gap-2"
+              >
+                <Fingerprint className="w-5 h-5" aria-hidden="true" />
+                {biometricBusy ? t('biometric.unlockingBtn') : t('biometric.unlockBtn')}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  clearErrors();
+                  setMode('pin');
+                }}
+                className="w-full min-h-[44px] text-sm text-brand-700 hover:underline font-semibold"
+              >
+                {t('auth.usePinInstead')}
+              </button>
+            </div>
+          )}
+
+          {mode === 'offerBiometric' && (
+            <div className="space-y-4 text-center">
+              <div className="mx-auto w-14 h-14 rounded-full bg-brand-50 text-brand-700 flex items-center justify-center">
+                <Fingerprint className="w-7 h-7" aria-hidden="true" />
+              </div>
+              <div className="space-y-1">
+                <h2 className="text-lg font-bold text-ink-900">{t('biometric.offerTitle')}</h2>
+                <p className="text-sm text-ink-500">{t('biometric.offerSubtitle')}</p>
+              </div>
+              <button
+                type="button"
+                disabled={biometricBusy}
+                onClick={() => void handleRegisterBiometric()}
+                className="w-full min-h-[48px] rounded-[14px] bg-brand-700 hover:bg-brand-800 active:bg-brand-900 text-surface font-semibold text-base shadow-cta disabled:opacity-60 transition-colors cursor-pointer inline-flex items-center justify-center gap-2"
+              >
+                <Fingerprint className="w-5 h-5" aria-hidden="true" />
+                {biometricBusy ? t('biometric.enablingBtn') : t('biometric.enableBtn')}
+              </button>
+              <button
+                type="button"
+                disabled={biometricBusy}
+                onClick={handleSkipBiometric}
+                className="w-full min-h-[44px] text-sm text-ink-600 hover:text-ink-900 font-semibold"
+              >
+                {t('biometric.skipBtn')}
+              </button>
+            </div>
           )}
         </div>
       </div>
