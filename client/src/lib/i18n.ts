@@ -10,13 +10,22 @@ const LANG_STORAGE_KEY = 'krishios_lang';
 
 const savedLang =
   typeof window !== 'undefined' ? window.localStorage.getItem(LANG_STORAGE_KEY) : null;
+const initialLang = savedLang === 'mr' || savedLang === 'en' ? savedLang : 'mr';
+
+function syncDocumentLang(lang: string): void {
+  if (typeof document !== 'undefined') {
+    document.documentElement.lang = lang === 'mr' ? 'mr-IN' : 'en';
+  }
+}
+
+syncDocumentLang(initialLang);
 
 void i18n.use(initReactI18next).init({
   resources: {
     en: { translation: en },
     mr: { translation: mr }
   },
-  lng: savedLang === 'mr' || savedLang === 'en' ? savedLang : 'en',
+  lng: initialLang,
   fallbackLng: 'en',
   interpolation: {
     escapeValue: false,
@@ -26,8 +35,11 @@ void i18n.use(initReactI18next).init({
   }
 });
 
+i18n.on('languageChanged', syncDocumentLang);
+
 export async function setAppLanguage(lang: 'en' | 'mr'): Promise<void> {
   await i18n.changeLanguage(lang);
+  syncDocumentLang(lang);
   if (typeof window !== 'undefined') {
     window.localStorage.setItem(LANG_STORAGE_KEY, lang);
   }

@@ -1,5 +1,6 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowRight,
   CheckCircle2,
   Circle,
@@ -9,7 +10,9 @@ import {
   Plus,
   ReceiptIndianRupee,
   Scale,
+  ShieldAlert,
   Sprout,
+  Store,
   TrendingUp,
   Users,
   Wallet
@@ -30,6 +33,8 @@ import { Link, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useAuthMeSummary, useDashboard } from '../api/dashboard';
 import { useCycleSeasons, useCycles } from '../api/plotsAndCycles';
+import { ExpenseEntrySheet } from '../components/domain/ExpenseEntrySheet';
+import { SaleEntrySheet } from '../components/domain/SaleEntrySheet';
 import { WeatherDashboardCard } from '../components/domain/WeatherDashboardCard';
 import { PageHeader } from '../components/layout/PageHeader';
 import {
@@ -77,7 +82,12 @@ export default function Dashboard() {
   const isMarathi = i18n.language === 'mr';
   const currentUser = useAuthStore((s) => s.user);
   const canWriteCycle = useCapability('cycle.write');
+  const canWriteExpense = useCapability('expense.write');
+  const canWriteSale = useCapability('sale.write');
   const { season, setSeason, withSeason } = useSeasonFilter();
+
+  const [expenseSheetOpen, setExpenseSheetOpen] = useState(false);
+  const [saleSheetOpen, setSaleSheetOpen] = useState(false);
 
   const {
     data: dashboard,
@@ -139,22 +149,17 @@ export default function Dashboard() {
 
   if (dashLoading || meLoading) {
     return (
-      <div className="space-y-6">
-        <div className="h-12 w-64 rounded bg-sand-200 animate-pulse" />
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="space-y-4">
+        <div className="h-10 w-56 rounded bg-sand-200 animate-pulse" />
+        <div className="h-12 rounded-card bg-sand-100 animate-pulse" />
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
           {[1, 2, 3, 4].map((idx) => (
-            <Card key={idx} className="h-28 animate-pulse bg-sand-100" />
+            <Card key={idx} className="h-16 animate-pulse bg-sand-100" />
           ))}
         </div>
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-          {[1, 2, 3, 4].map((idx) => (
-            <Card key={idx} className="h-24 animate-pulse bg-sand-100" />
-          ))}
-        </div>
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          <Card className="h-72 animate-pulse bg-sand-100" />
-          <Card className="h-72 animate-pulse bg-sand-100" />
-        </div>
+        <Card className="h-28 animate-pulse bg-sand-100" />
+        <Card className="h-28 animate-pulse bg-sand-100" />
+        <Card className="h-28 animate-pulse bg-sand-100" />
       </div>
     );
   }
@@ -181,7 +186,7 @@ export default function Dashboard() {
     );
   }
 
-  const { summary, onboarding } = dashboard;
+  const { summary, onboarding, obligations, featured_cycle: featuredCycle, attention } = dashboard;
   const showFirstRun = currentUser?.role === 'owner' && !onboarding.completed;
   const onboardingSteps = [
     {
@@ -206,7 +211,185 @@ export default function Dashboard() {
       to: withSeason('/expenses')
     }
   ];
-  const pendingCount = authMe.pending_requests_count;
+
+  const pendingCount = Math.max(authMe.pending_requests_count, attention.pending_requests_count);
+  const draftAttendanceCount = attention.draft_attendance_count;
+  const phiBlocks = attention.phi_blocks;
+  const noPricesSynced = attention.market_status.no_prices_synced_today;
+
+  // Answer 1: What do I owe, or what is owed to me?
+  let oweFigurePaise = 0;
+  let oweHeadlineSentence = t('dashboardPage.allSettledSentence');
+  let oweToneClass = 'text-brand-800';
+  let oweTargetRoute = withSeason('/reports');
+
+  if (obligations.has_partnership) {
+    const partnerBal = obligations.partner_balance_paise;
+    const partnerName = obligations.primary_partner_name ?? t('dashboardPage.partnerFallback');
+    if (obligations.primary_cycle_id) {
+      oweTargetRoute = withSeason(`/cycles/${obligations.primary_cycle_id}`);
+    }
+    if (partnerBal > 0) {
+      oweFigurePaise = partnerBal;
+      oweHeadlineSentence = t('dashboardPage.youOwePartnerSentence', {
+        partner: partnerName,
+        amount: formatINR(partnerBal)
+      });
+      oweToneClass = 'text-amber-600';
+    } else if (partnerBal < 0) {
+      oweFigurePaise = Math.abs(partnerBal);
+      oweHeadlineSentence = t('dashboardPage.partnerOwesYouSentence', {
+        partner: partnerName,
+        amount: formatINR(oweFigurePaise)
+      });
+      oweToneClass = 'text-brand-800';
+    } else if (obligations.receivables_paise > 0) {
+      oweFigurePaise = obligations.receivables_paise;
+      oweHeadlineSentence = t('dashboardPage.buyersOweYouSentence', {
+        amount: formatINR(oweFigurePaise)
+      });
+      oweTargetRoute = '/receivables';
+      oweToneClass = 'text-brand-800';
+    } else if (obligations.workers_due_paise > 0) {
+      oweFigurePaise = obligations.workers_due_paise;
+      oweHeadlineSentence = t('dashboardPage.youOweWorkersSentence', {
+        amount: formatINR(oweFigurePaise)
+      });
+      oweTargetRoute = '/payments';
+      oweToneClass = 'text-amber-600';
+    } else {
+      oweFigurePaise = 0;
+      oweHeadlineSentence = t('dashboardPage.partnerSettledSentence', { partner: partnerName });
+      oweToneClass = 'text-brand-800';
+    }
+  } else {
+    // Farmer-only farm (no partnerships - hide partner controls per Domain Rule 9)
+    const netFarmerBalance = obligations.receivables_paise - obligations.workers_due_paise;
+    if (obligations.receivables_paise > 0 && obligations.workers_due_paise === 0) {
+      oweFigurePaise = obligations.receivables_paise;
+      oweHeadlineSentence = t('dashboardPage.buyersOweYouSentence', {
+        amount: formatINR(oweFigurePaise)
+      });
+      oweTargetRoute = '/receivables';
+      oweToneClass = 'text-brand-800';
+    } else if (obligations.workers_due_paise > 0 && obligations.receivables_paise === 0) {
+      oweFigurePaise = obligations.workers_due_paise;
+      oweHeadlineSentence = t('dashboardPage.youOweWorkersSentence', {
+        amount: formatINR(oweFigurePaise)
+      });
+      oweTargetRoute = '/payments';
+      oweToneClass = 'text-amber-600';
+    } else if (obligations.receivables_paise > 0 || obligations.workers_due_paise > 0) {
+      oweFigurePaise = Math.abs(netFarmerBalance);
+      oweHeadlineSentence =
+        netFarmerBalance >= 0
+          ? t('dashboardPage.netOwedToYouSentence', { amount: formatINR(oweFigurePaise) })
+          : t('dashboardPage.netYouOweSentence', { amount: formatINR(oweFigurePaise) });
+      oweTargetRoute = netFarmerBalance >= 0 ? '/receivables' : '/payments';
+      oweToneClass = netFarmerBalance >= 0 ? 'text-brand-800' : 'text-amber-600';
+    } else {
+      oweFigurePaise = 0;
+      oweHeadlineSentence = t('dashboardPage.allSettledSentence');
+      oweToneClass = 'text-brand-800';
+    }
+  }
+
+  // Answer 3: Attention items list
+  const attentionItems: Array<{
+    key: string;
+    tone: 'warning' | 'danger' | 'info';
+    label: string;
+    detail: string;
+    to: string;
+  }> = [];
+
+  if (pendingCount > 0) {
+    attentionItems.push({
+      key: 'pending-requests',
+      tone: 'warning',
+      label: t('dashboardPage.pendingCardTitle', { count: pendingCount }),
+      detail: t('dashboardPage.reviewRequestsBtn'),
+      to: withSeason('/requests')
+    });
+  }
+
+  if (draftAttendanceCount > 0) {
+    attentionItems.push({
+      key: 'draft-attendance',
+      tone: 'warning',
+      label: t('dashboardPage.draftAttendanceTitle', { count: draftAttendanceCount }),
+      detail: t('dashboardPage.reviewAttendanceBtn'),
+      to: withSeason('/attendance')
+    });
+  }
+
+  for (const phi of phiBlocks) {
+    attentionItems.push({
+      key: `phi-${phi.cycle_id}`,
+      tone: 'danger',
+      label: t('dashboardPage.phiBlockedItemTitle', {
+        crop: phi.crop_name,
+        date: phi.safe_harvest_date
+      }),
+      detail: t('dashboardPage.phiBlockedItemHint', {
+        chemical: phi.chemical_name,
+        days: phi.days_remaining
+      }),
+      to: withSeason(`/cycles/${phi.cycle_id}`)
+    });
+  }
+
+  if (noPricesSynced) {
+    attentionItems.push({
+      key: 'market-sync',
+      tone: 'info',
+      label: attention.market_status.latest_arrival_date
+        ? t('dashboardPage.noFreshPricesTodayTitle')
+        : t('dashboardPage.noPricesSyncedYetTitle'),
+      detail: t('dashboardPage.checkPricesAction'),
+      to: '/market'
+    });
+  }
+
+  const quickActions = [
+    {
+      key: 'expense',
+      label: t('dashboardPage.quickAddExpense'),
+      icon: ReceiptIndianRupee,
+      onClick: () => {
+        if (canWriteExpense) {
+          setExpenseSheetOpen(true);
+        } else {
+          navigate(withSeason('/expenses'));
+        }
+      }
+    },
+    {
+      key: 'sale',
+      label: t('dashboardPage.quickRecordSale'),
+      icon: Coins,
+      onClick: () => {
+        if (canWriteSale) {
+          setSaleSheetOpen(true);
+        } else {
+          navigate('/sales');
+        }
+      }
+    },
+    {
+      key: 'attendance',
+      label: t('dashboardPage.quickMarkAttendance'),
+      icon: Users,
+      onClick: () => navigate(withSeason('/attendance'))
+    },
+    {
+      key: 'prices',
+      label: t('dashboardPage.quickCheckPrices'),
+      icon: Store,
+      onClick: () => navigate('/market')
+    }
+  ] as const;
+
   const netTone =
     summary.net_profit_paise > 0
       ? ('success' as const)
@@ -215,12 +398,11 @@ export default function Dashboard() {
         : ('neutral' as const);
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 sm:space-y-5">
       <PageHeader
         title={t('dashboardPage.title')}
-        subtitle={t('dashboardPage.subtitle')}
         action={
-          <div className="flex flex-wrap items-end gap-3">
+          <div className="flex flex-wrap items-center gap-2">
             <UpdatingBadge
               isFetching={dashFetching}
               isPaused={dashPaused}
@@ -228,7 +410,7 @@ export default function Dashboard() {
               isError={dashError}
               dataUpdatedAt={dashUpdatedAt}
             />
-            <div className="min-w-[180px]">
+            <div className="min-w-[140px]">
               <Select
                 label={t('dashboardPage.seasonFilterLabel')}
                 value={season}
@@ -239,6 +421,7 @@ export default function Dashboard() {
             {canWriteCycle ? (
               <Button
                 variant="primary"
+                size="sm"
                 leftIcon={<Plus className="w-4 h-4" aria-hidden="true" />}
                 onClick={() => navigate(withSeason('/cycles/new'))}
               >
@@ -249,7 +432,218 @@ export default function Dashboard() {
         }
       />
 
-      <WeatherDashboardCard />
+      {/* Compact single-line weather strip for the default place */}
+      <WeatherDashboardCard compact />
+
+      {/* Quick Actions row (4 large >=44px cards, visible without scrolling at 360px) */}
+      <section aria-label={t('dashboardPage.quickActionsTitle')} data-testid="quick-actions-row">
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          {quickActions.map((act) => {
+            const Icon = act.icon;
+            return (
+              <button
+                key={act.key}
+                type="button"
+                onClick={act.onClick}
+                className="rounded-card border border-sand-200 bg-surface shadow-soft hover:border-brand-600/50 hover:bg-brand-50/30 active:bg-brand-50/60 px-3.5 py-3 min-h-[58px] flex items-center gap-3 text-left transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600"
+              >
+                <div className="w-10 h-10 rounded-full bg-brand-50 text-brand-700 flex items-center justify-center shrink-0">
+                  <Icon className="w-[18px] h-[18px]" aria-hidden="true" />
+                </div>
+                <span className="text-sm font-semibold text-ink-900 leading-snug break-words">
+                  {act.label}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* First-screen Three Core Questions (in strict order) */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+        {/* 1. What do I owe, or what is owed to me? */}
+        <Link
+          to={oweTargetRoute}
+          data-testid="home-q1-obligations"
+          className="block rounded-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600"
+        >
+          <Card variant="elevated" interactive className="h-full p-5 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold uppercase tracking-wide text-ink-500">
+                {t('dashboardPage.q1Title')}
+              </span>
+              <span className="w-8 h-8 rounded-full bg-brand-50 text-brand-700 flex items-center justify-center shrink-0">
+                <Wallet className="w-4 h-4" aria-hidden="true" />
+              </span>
+            </div>
+
+            <div className={`text-[28px] sm:text-[32px] leading-tight font-bold tracking-[-0.015em] tabular-nums ${oweToneClass}`}>
+              {formatINR(oweFigurePaise)}
+            </div>
+
+            <p className="text-sm font-medium text-ink-800 break-words">{oweHeadlineSentence}</p>
+
+            {obligations.receivables_paise > 0 || obligations.workers_due_paise > 0 ? (
+              <div className="flex flex-wrap gap-2 pt-1 text-xs text-ink-700">
+                {obligations.receivables_paise > 0 ? (
+                  <span className="rounded-chip bg-brand-50 border border-brand-100 px-2.5 py-0.5 font-semibold text-brand-800 tabular-nums">
+                    {t('dashboardPage.receivablesBadge', {
+                      amount: formatINR(obligations.receivables_paise)
+                    })}
+                  </span>
+                ) : null}
+                {obligations.workers_due_paise > 0 ? (
+                  <span className="rounded-chip bg-amber-50 border border-amber-600/20 px-2.5 py-0.5 font-semibold text-amber-600 tabular-nums">
+                    {t('dashboardPage.workersDueBadge', {
+                      amount: formatINR(obligations.workers_due_paise)
+                    })}
+                  </span>
+                ) : null}
+              </div>
+            ) : null}
+          </Card>
+        </Link>
+
+        {/* 2. Did I make money on this crop? */}
+        <Link
+          to={
+            featuredCycle
+              ? withSeason(`/cycles/${featuredCycle.id}`)
+              : summary.total_plots === 0
+                ? '/plots'
+                : withSeason('/cycles/new')
+          }
+          data-testid="home-q2-crop-profit"
+          className="block rounded-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600"
+        >
+          <Card variant="elevated" interactive className="h-full p-5 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold uppercase tracking-wide text-ink-500">
+                {t('dashboardPage.q2Title')}
+              </span>
+              <span className="w-8 h-8 rounded-full bg-brand-50 text-brand-700 flex items-center justify-center shrink-0">
+                <Sprout className="w-4 h-4" aria-hidden="true" />
+              </span>
+            </div>
+
+            {featuredCycle ? (
+              <>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="font-bold text-base text-ink-900 break-words">
+                    {featuredCycle.crop_name}
+                    {featuredCycle.plot_name ? (
+                      <span className="font-normal text-sm text-ink-500">
+                        {' '}
+                        • {featuredCycle.plot_name}
+                      </span>
+                    ) : null}
+                  </div>
+                  <Badge
+                    tone={
+                      featuredCycle.status === 'active'
+                        ? 'success'
+                        : featuredCycle.status === 'harvested'
+                          ? 'warning'
+                          : 'neutral'
+                    }
+                  >
+                    {t(
+                      `cycles.status${featuredCycle.status.charAt(0).toUpperCase()}${featuredCycle.status.slice(1)}`
+                    )}
+                  </Badge>
+                </div>
+
+                <div
+                  className={`text-[28px] sm:text-[32px] leading-tight font-bold tracking-[-0.015em] tabular-nums ${
+                    featuredCycle.profit_paise >= 0 ? 'text-brand-800' : 'text-red-600'
+                  }`}
+                >
+                  {formatINR(featuredCycle.profit_paise)}
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-ink-700">
+                  <span className="font-semibold tabular-nums">
+                    {featuredCycle.cost_per_kg_paise !== null
+                      ? t('dashboardPage.costPerKgSummary', {
+                          rate: formatINR(featuredCycle.cost_per_kg_paise),
+                          kg: featuredCycle.harvest_kg.toLocaleString('en-IN')
+                        })
+                      : t('dashboardPage.spentWithoutHarvest', {
+                          spent: formatINR(featuredCycle.expense_paise)
+                        })}
+                  </span>
+                </div>
+              </>
+            ) : (
+              <div className="space-y-1.5 pt-1">
+                <div className="text-base font-bold text-ink-900">
+                  {t('dashboardPage.emptyFarmTitle')}
+                </div>
+                <p className="text-xs text-ink-600">{t('dashboardPage.emptyFarmHint')}</p>
+              </div>
+            )}
+          </Card>
+        </Link>
+
+        {/* 3. What needs my attention today? */}
+        <Card
+          data-testid="home-q3-attention"
+          variant="elevated"
+          className="h-full p-5 space-y-3"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold uppercase tracking-wide text-ink-500">
+              {t('dashboardPage.q3Title')}
+            </span>
+            {attentionItems.length > 0 ? (
+              <span className="w-8 h-8 rounded-full bg-amber-50 text-amber-600 flex items-center justify-center shrink-0">
+                <AlertTriangle className="w-4 h-4" aria-hidden="true" />
+              </span>
+            ) : (
+              <span className="w-8 h-8 rounded-full bg-brand-50 text-brand-700 flex items-center justify-center shrink-0">
+                <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
+              </span>
+            )}
+          </div>
+
+          {attentionItems.length === 0 ? (
+            <div className="rounded-xl bg-brand-50/70 border border-brand-100 p-3 flex items-center gap-2.5 text-sm font-medium text-brand-800">
+              <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span>{t('dashboardPage.allCaughtUp')}</span>
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {attentionItems.map((item) => (
+                <Link
+                  key={item.key}
+                  to={item.to}
+                  className={`block rounded-xl border px-3 py-2.5 min-h-[44px] transition-colors ${
+                    item.tone === 'danger'
+                      ? 'border-red-600/30 bg-red-50/70 hover:border-red-600'
+                      : item.tone === 'warning'
+                        ? 'border-amber-600/30 bg-amber-50/70 hover:border-amber-600'
+                        : 'border-blue-600/30 bg-blue-50/70 hover:border-blue-600'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-ink-900 break-words">{item.label}</div>
+                      <div className="text-[11px] text-ink-700 break-words">{item.detail}</div>
+                    </div>
+                    {item.tone === 'danger' ? (
+                      <ShieldAlert className="w-4 h-4 text-red-600 shrink-0" aria-hidden="true" />
+                    ) : item.tone === 'warning' ? (
+                      <Clock className="w-4 h-4 text-amber-600 shrink-0" aria-hidden="true" />
+                    ) : (
+                      <ArrowRight className="w-4 h-4 text-blue-600 shrink-0" aria-hidden="true" />
+                    )}
+                  </div>
+                </Link>
+              ))}
+            </div>
+          )}
+        </Card>
+      </div>
 
       {showFirstRun ? (
         <SectionCard
@@ -297,8 +691,8 @@ export default function Dashboard() {
         </SectionCard>
       ) : null}
 
-      {/* Header Row: Financial KPIs */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      {/* Farm Financial Totals & Operational Counts */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         <StatCard
           label={t('dashboardPage.kpiExpenses')}
           value={formatINR(summary.total_expenses_paise)}
@@ -319,7 +713,11 @@ export default function Dashboard() {
         />
         <StatCard
           label={t('dashboardPage.kpiCostPerKg')}
-          value={summary.cost_per_kg_paise !== null ? formatINR(summary.cost_per_kg_paise) : '—'}
+          value={
+            summary.cost_per_kg_paise !== null
+              ? formatINR(summary.cost_per_kg_paise)
+              : formatINR(0)
+          }
           delta={
             summary.total_harvest_kg > 0
               ? t('dashboardPage.harvestVolume', {
@@ -332,8 +730,7 @@ export default function Dashboard() {
         />
       </div>
 
-      {/* Second Row: Farm Operational Counts */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         <StatCard
           label={t('dashboardPage.kpiPlots')}
           value={String(summary.total_plots)}
@@ -359,44 +756,6 @@ export default function Dashboard() {
           tone={pendingCount > 0 ? 'warning' : 'neutral'}
         />
       </div>
-
-      {/* Pending Approvals Card (reading pending_requests_count from /auth/me) */}
-      <Link
-        to={withSeason('/requests')}
-        className="block rounded-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600"
-      >
-        <Card
-          className={
-            pendingCount > 0
-              ? 'p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-amber-600/30 bg-amber-50/70 hover:border-amber-600 transition-colors'
-              : 'p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 hover:border-brand-500 transition-colors'
-          }
-        >
-          <div className="flex items-center gap-3 min-w-0">
-            <div
-              className={
-                pendingCount > 0
-                  ? 'w-10 h-10 rounded-chip bg-amber-50 border border-amber-600/20 text-amber-600 flex items-center justify-center shrink-0'
-                  : 'w-10 h-10 rounded-chip bg-sand-100 text-ink-500 flex items-center justify-center shrink-0'
-              }
-            >
-              <Clock className="w-5 h-5" aria-hidden="true" />
-            </div>
-            <div className="min-w-0">
-              <div className="text-sm font-semibold text-ink-900">
-                {pendingCount > 0
-                  ? t('dashboardPage.pendingCardTitle', { count: pendingCount })
-                  : t('dashboardPage.pendingCardEmpty')}
-              </div>
-              <div className="text-caption text-ink-500">{t('dashboardPage.pendingCardHint')}</div>
-            </div>
-          </div>
-          <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-brand-700 shrink-0 min-h-[44px]">
-            <span>{t('dashboardPage.reviewRequestsBtn')}</span>
-            <ArrowRight className="w-4 h-4" aria-hidden="true" />
-          </span>
-        </Card>
-      </Link>
 
       {/* Two Lazy-Rendered Charts */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -434,24 +793,32 @@ export default function Dashboard() {
                 </LazyChart>
               </div>
 
-              <div className="space-y-2.5 w-full">
-                {categorySeries.map((item, idx) => (
-                  <div
-                    key={item.category_id ?? `legend-${idx}`}
-                    className="flex items-start justify-between gap-3 text-sm"
-                  >
-                    <div className="flex items-start gap-2 min-w-0">
-                      <span
-                        className="w-3 h-3 rounded-full shrink-0 mt-1"
-                        style={{ backgroundColor: CHART_PALETTE[idx % CHART_PALETTE.length] }}
-                      />
-                      <span className="text-ink-700 leading-snug break-words">{item.label}</span>
+              <div className="divide-y divide-sand-200 w-full">
+                {categorySeries.map((item, idx) => {
+                  const totalCatPaise = categorySeries.reduce((sum, c) => sum + c.total_paise, 0);
+                  const pct =
+                    totalCatPaise > 0 ? Math.round((item.total_paise / totalCatPaise) * 100) : 0;
+                  return (
+                    <div
+                      key={item.category_id ?? `legend-${idx}`}
+                      className="flex items-center justify-between gap-3 py-2 first:pt-0 last:pb-0 text-sm"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <span
+                          className="w-3 h-3 rounded-full shrink-0"
+                          style={{ backgroundColor: CHART_PALETTE[idx % CHART_PALETTE.length] }}
+                        />
+                        <span className="text-ink-700 leading-snug break-words">{item.label}</span>
+                      </div>
+                      <div className="flex items-center gap-2.5 shrink-0 tabular-nums">
+                        <span className="text-xs font-medium text-ink-500">{pct}%</span>
+                        <span className="font-semibold text-ink-900">
+                          {formatINR(item.total_paise)}
+                        </span>
+                      </div>
                     </div>
-                    <span className="font-semibold tabular-nums text-ink-900 shrink-0">
-                      {formatINR(item.total_paise)}
-                    </span>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
           )}
@@ -552,15 +919,16 @@ export default function Dashboard() {
               return (
                 <Card
                   key={cycle.id}
+                  interactive
                   onClick={() => navigate(withSeason(`/cycles/${cycle.id}`))}
-                  className="space-y-3 hover:border-brand-500 transition-colors"
+                  className="space-y-3"
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <h3 className="text-base font-semibold text-ink-900 truncate">
+                      <h3 className="text-base font-semibold text-ink-900 break-words line-clamp-2">
                         {cycle.crop_name}
                       </h3>
-                      <p className="text-caption text-ink-500 truncate">
+                      <p className="text-caption text-ink-500 break-words">
                         {[cycle.plot_name, cycle.season_label].filter(Boolean).join(' • ')}
                       </p>
                     </div>
@@ -605,6 +973,22 @@ export default function Dashboard() {
           </div>
         )}
       </SectionCard>
+
+      {canWriteExpense && expenseSheetOpen ? (
+        <ExpenseEntrySheet
+          open={expenseSheetOpen}
+          onClose={() => setExpenseSheetOpen(false)}
+          lockedCycleId={featuredCycle?.id}
+        />
+      ) : null}
+
+      {canWriteSale && saleSheetOpen ? (
+        <SaleEntrySheet
+          open={saleSheetOpen}
+          onClose={() => setSaleSheetOpen(false)}
+          lockedCycleId={featuredCycle?.id}
+        />
+      ) : null}
     </div>
   );
 }

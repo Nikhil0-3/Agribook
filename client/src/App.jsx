@@ -11,6 +11,7 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { startSyncLifecycle } from './lib/syncEngine';
 
 const Login = lazy(() => import('./pages/Login'));
+const LandingPage = lazy(() => import('./pages/LandingPage'));
 const DesignSystem = lazy(() => import('./pages/DesignSystem'));
 const Dashboard = lazy(() => import('./pages/Dashboard.tsx'));
 const Plots = lazy(() => import('./pages/Plots'));
@@ -63,6 +64,27 @@ const SuperAdminGuard = ({ children }) => {
   return children;
 };
 
+const RootEntry = () => {
+  const { user, loading } = useAuth();
+  if (loading) {
+    return (
+      <div style={{ padding: '2rem', height: '100vh' }}>
+        <LoadingSkeleton count={3} height="200px" />
+      </div>
+    );
+  }
+  if (!user) {
+    return <LandingPage />;
+  }
+  return (
+    <RoleShell>
+      <CapabilityGuard capability="report.read">
+        <Dashboard />
+      </CapabilityGuard>
+    </RoleShell>
+  );
+};
+
 const AppRoutes = () => {
   const { loading, user, farm } = useAuth();
   const queryClient = useQueryClient();
@@ -82,15 +104,8 @@ const AppRoutes = () => {
         <Routes>
       {import.meta.env.DEV ? <Route path="/design" element={<DesignSystem />} /> : null}
       <Route path="/login" element={<Login />} />
-      <Route path="/" element={<ProtectedRoute><RoleShell /></ProtectedRoute>}>
-        <Route
-          index
-          element={
-            <CapabilityGuard capability="report.read">
-              <Dashboard />
-            </CapabilityGuard>
-          }
-        />
+      <Route path="/" element={<RootEntry />} />
+      <Route element={<ProtectedRoute><RoleShell /></ProtectedRoute>}>
         <Route
           path="plots"
           element={

@@ -35,7 +35,9 @@ export function AdminShell({ children }: AdminShellProps) {
             className="w-6 h-6 shrink-0 object-contain"
           />
           <div className="min-w-0">
-            <div className="font-bold text-brand-800 truncate">{t('app.title')}</div>
+            <div className="font-bold tracking-[-0.01em] text-brand-800 truncate">
+              {t('app.title')}
+            </div>
             <div className="text-[11px] text-ink-500 truncate">{t('adminApp.consoleLabel')}</div>
           </div>
         </div>
@@ -50,10 +52,10 @@ export function AdminShell({ children }: AdminShellProps) {
                 end={item.end}
                 className={({ isActive }) =>
                   cn(
-                    'min-h-[40px] px-3 rounded flex items-center gap-2.5 text-sm font-medium transition-colors',
+                    'min-h-[42px] px-3 rounded-[12px] border flex items-center gap-2.5 text-sm font-medium transition-colors',
                     isActive
-                      ? 'bg-brand-50 text-brand-800 font-semibold'
-                      : 'text-ink-700 hover:bg-sand-100 hover:text-ink-900'
+                      ? 'bg-brand-50 text-brand-800 border-brand-100 font-semibold'
+                      : 'text-ink-700 border-transparent hover:bg-sand-100 hover:text-ink-900'
                   )
                 }
               >

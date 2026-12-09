@@ -39,10 +39,10 @@ export function SegmentedControl({
             aria-pressed={active}
             onClick={() => onChange(opt.value)}
             className={cn(
-              'min-h-[36px] px-3 rounded text-sm font-medium transition-colors cursor-pointer',
+              'min-h-[38px] px-3.5 rounded-[9px] text-sm font-medium transition-colors cursor-pointer',
               'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600',
               active
-                ? 'bg-surface text-ink-900 shadow-soft font-semibold'
+                ? 'bg-surface text-brand-800 shadow-soft font-semibold'
                 : 'text-ink-500 hover:text-ink-900'
             )}
           >

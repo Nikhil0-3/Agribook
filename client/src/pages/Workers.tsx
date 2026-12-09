@@ -143,8 +143,9 @@ export default function Workers() {
             return (
               <Card
                 key={worker.id}
+                interactive
                 onClick={() => navigate(withSeason(`/workers/${worker.id}`))}
-                className="flex flex-col justify-between gap-4 hover:border-brand-500 transition-colors"
+                className="flex flex-col justify-between gap-4"
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0 space-y-1">
@@ -158,7 +159,7 @@ export default function Workers() {
                           {worker.village}
                         </span>
                       ) : null}
-                      <span className="inline-flex items-center gap-1">
+                      <span className="inline-flex items-center gap-1 tabular-nums">
                         <Phone className="w-3 h-3" aria-hidden="true" />
                         {worker.phone}
                       </span>
@@ -167,10 +168,18 @@ export default function Workers() {
                   <Badge tone="neutral">{getRateSummary(worker)}</Badge>
                 </div>
 
-                <div className="rounded-lg bg-sand-50 border border-sand-200 p-3 flex items-center justify-between gap-3">
+                <div
+                  className={`rounded-[12px] border p-3 flex items-center justify-between gap-3 ${
+                    isDue
+                      ? 'bg-brand-50/50 border-brand-100'
+                      : isAdvance
+                        ? 'bg-amber-50/50 border-amber-600/20'
+                        : 'bg-sand-50 border-sand-200'
+                  }`}
+                >
                   <div className="text-caption text-ink-500">
                     <div>{t('workersPage.lastPaid')}</div>
-                    <div className="font-medium text-ink-700">
+                    <div className="font-medium text-ink-700 tabular-nums">
                       {worker.last_paid_date
                         ? new Date(worker.last_paid_date).toLocaleDateString('en-IN')
                         : t('workersPage.neverPaid')}
@@ -208,7 +217,7 @@ export default function Workers() {
         <div className="sm:hidden sticky bottom-20 z-10 flex justify-end pointer-events-none">
           <Button
             variant="primary"
-            className="pointer-events-auto min-h-[44px] shadow-soft"
+            className="pointer-events-auto min-h-[46px]"
             leftIcon={<Plus className="w-4 h-4" aria-hidden="true" />}
             onClick={() => {
               setForm(INITIAL_FORM);

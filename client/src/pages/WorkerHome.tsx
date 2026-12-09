@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { CalendarCheck, CheckCircle2, Clock } from 'lucide-react';
+import { CalendarCheck, CheckCircle2, Clock, IndianRupee } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import {
   currentMonthKey,
@@ -296,30 +296,39 @@ export default function WorkerHome() {
 
   return (
     <div className="space-y-5 text-[16px]">
-      {/* Hero Balance Card — 32px balance, amber for negative (advance), never red/error */}
+      {/* Hero Balance Card — 32px+ balance, amber for negative (advance), never red/error */}
       <Card
-        className={`p-6 space-y-2 ${
-          isAdvance
-            ? 'bg-amber-50 border-amber-600/30'
-            : 'bg-brand-50/80 border-brand-100'
+        variant={isAdvance ? 'default' : 'brand'}
+        className={`p-6 space-y-2.5 shadow-card ${
+          isAdvance ? 'bg-amber-50 border-amber-600/30' : ''
         }`}
       >
-        <div
-          className={`text-[15px] font-semibold ${
-            isAdvance ? 'text-amber-600' : 'text-brand-800'
-          }`}
-        >
-          {t('workerApp.balanceLabel')}
+        <div className="flex items-center justify-between gap-2">
+          <div
+            className={`text-[14px] font-semibold uppercase tracking-wide ${
+              isAdvance ? 'text-amber-600' : 'text-brand-800'
+            }`}
+          >
+            {t('workerApp.balanceLabel')}
+          </div>
+          <span
+            aria-hidden="true"
+            className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 ${
+              isAdvance ? 'bg-surface text-amber-600' : 'bg-surface text-brand-700'
+            }`}
+          >
+            <IndianRupee className="w-4 h-4" />
+          </span>
         </div>
         <div
-          className={`text-[32px] leading-tight font-bold tabular-nums ${
+          className={`text-[34px] sm:text-[38px] leading-tight tracking-[-0.02em] font-bold tabular-nums ${
             isAdvance ? 'text-amber-600' : 'text-ink-900'
           }`}
         >
           {formatINR(Math.abs(balancePaise))}
         </div>
         <p
-          className={`text-[18px] font-semibold ${
+          className={`text-[17px] font-semibold ${
             isAdvance ? 'text-amber-600' : 'text-brand-800'
           }`}
         >
@@ -329,8 +338,8 @@ export default function WorkerHome() {
 
       {/* Days Worked + Earned (shows earlier active month when current month has none) */}
       <div className="grid grid-cols-2 gap-3">
-        <Card className="p-4 space-y-1">
-          <div className="text-[14px] text-ink-500">
+        <Card className="p-4 space-y-1.5">
+          <div className="text-[13px] font-semibold text-ink-500">
             {showEarlierSummaryCards
               ? t('workerApp.daysWorkedInMonth', { month: earlierMonthName })
               : t('workerApp.daysWorkedThisMonth')}
@@ -345,13 +354,13 @@ export default function WorkerHome() {
           ) : null}
         </Card>
 
-        <Card className="p-4 space-y-1">
-          <div className="text-[14px] text-ink-500">
+        <Card className="p-4 space-y-1.5">
+          <div className="text-[13px] font-semibold text-ink-500">
             {showEarlierSummaryCards
               ? t('workerApp.earnedInMonth', { month: earlierMonthName })
               : t('workerApp.earnedThisMonth')}
           </div>
-          <div className="text-[28px] leading-tight font-bold text-ink-900 tabular-nums">
+          <div className="text-[28px] leading-tight font-bold text-brand-800 tabular-nums">
             {formatINR(
               showEarlierSummaryCards && earlierStats
                 ? earlierStats.earnedPaise

@@ -44,10 +44,13 @@ export function Sheet({ open, onClose, title, children, footer, className }: She
         onClick={(e) => e.stopPropagation()}
         className={cn(
           'w-full max-h-[88vh] md:max-h-full md:w-[440px] bg-surface border-t md:border-t-0 md:border-l border-sand-200',
-          'rounded-t-card md:rounded-none shadow-soft flex flex-col overflow-hidden',
+          'rounded-t-[20px] md:rounded-none shadow-card flex flex-col overflow-hidden',
           className
         )}
       >
+        <div aria-hidden="true" className="md:hidden pt-2.5 pb-1 flex justify-center">
+          <div className="w-10 h-1 rounded-chip bg-sand-200" />
+        </div>
         <div className="px-4 py-3 md:px-5 md:py-4 border-b border-sand-200 flex items-center justify-between gap-3">
           <h3 className="text-display-sm text-ink-900">{title}</h3>
           <IconButton

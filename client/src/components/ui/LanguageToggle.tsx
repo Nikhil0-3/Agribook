@@ -19,7 +19,7 @@ export function LanguageToggle({ className }: LanguageToggleProps) {
       aria-label={t('ui.toggleLanguageLabel')}
       onClick={() => void setAppLanguage(nextLang)}
       className={cn(
-        'inline-flex items-center gap-1.5 min-h-[44px] px-3 rounded border border-sand-200 bg-surface text-sm font-medium text-ink-900 hover:bg-sand-100 transition-colors cursor-pointer',
+        'inline-flex items-center gap-1.5 min-h-[44px] px-2.5 sm:px-3.5 rounded-chip border border-sand-200 bg-sand-100 text-xs sm:text-sm font-medium text-ink-900 hover:bg-sand-200/70 transition-colors cursor-pointer shrink-0',
         'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 focus-visible:ring-offset-2 focus-visible:ring-offset-sand-50',
         className
       )}

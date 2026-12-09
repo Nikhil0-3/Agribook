@@ -161,8 +161,9 @@ export default function Plots() {
               <Card
                 key={plot.id}
                 padding="md"
+                interactive
                 onClick={() => navigate(withSeason(`/plots/${plot.id}`))}
-                className="flex flex-col justify-between gap-4 hover:border-brand-500 transition-colors"
+                className="flex flex-col justify-between gap-4"
               >
                 <div className="space-y-2">
                   <div className="flex items-start justify-between gap-2">
@@ -170,7 +171,7 @@ export default function Plots() {
                       <h2 className="text-base font-semibold text-ink-900 line-clamp-2 break-words leading-snug">
                         {plot.name}
                       </h2>
-                      <p className="text-caption text-ink-500 break-words">
+                      <p className="text-caption text-ink-500 break-words mt-0.5">
                         {[plot.village, plot.survey_no ? `#${plot.survey_no}` : '']
                           .filter(Boolean)
                           .join(' • ') || t(`plots.ownership${plot.ownership.charAt(0).toUpperCase()}${plot.ownership.slice(1)}`)}
@@ -183,9 +184,9 @@ export default function Plots() {
                 </div>
 
                 {active && netDisplay ? (
-                  <div className="rounded-lg bg-sand-50 border border-sand-200 p-3 flex items-center justify-between gap-3">
+                  <div className="rounded-[12px] bg-brand-50/50 border border-brand-100 p-3 flex items-center justify-between gap-3">
                     <div className="min-w-0 space-y-0.5">
-                      <div className="flex items-center gap-1.5 text-caption text-ink-500">
+                      <div className="flex items-center gap-1.5 text-caption text-brand-800 font-medium">
                         <Sprout className="w-3.5 h-3.5 text-brand-700 shrink-0" aria-hidden="true" />
                         <span>{t('plots.activeCycle')}</span>
                       </div>
@@ -205,7 +206,7 @@ export default function Plots() {
                     </div>
                   </div>
                 ) : (
-                  <div className="rounded-lg border border-dashed border-sand-200 p-3 flex items-center justify-between text-caption text-ink-500">
+                  <div className="rounded-[12px] border border-dashed border-sand-200 bg-sand-50/50 p-3 flex items-center justify-between text-caption text-ink-500">
                     <span>{t('plots.noActiveCycle')}</span>
                     <ArrowRight className="w-4 h-4 shrink-0" aria-hidden="true" />
                   </div>
@@ -220,7 +221,7 @@ export default function Plots() {
         <div className="sm:hidden sticky bottom-20 z-10 flex justify-end pointer-events-none">
           <Button
             variant="primary"
-            className="pointer-events-auto min-h-[44px] shadow-soft"
+            className="pointer-events-auto min-h-[46px]"
             leftIcon={<Plus className="w-4 h-4" aria-hidden="true" />}
             onClick={handleOpenCreate}
           >

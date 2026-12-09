@@ -13,19 +13,19 @@ export function EmptyState({ icon, title, hint, action, className }: EmptyStateP
   return (
     <div
       className={cn(
-        'flex flex-col items-center justify-center text-center py-8 px-4 space-y-3',
+        'flex flex-col items-center justify-center text-center py-10 px-4 space-y-3',
         className
       )}
     >
       <div
         aria-hidden="true"
-        className="w-12 h-12 rounded-card bg-sand-100 text-ink-500 flex items-center justify-center"
+        className="w-12 h-12 rounded-full bg-brand-50 text-brand-700 flex items-center justify-center"
       >
         {icon}
       </div>
       <div className="space-y-1 max-w-sm">
         <h3 className="text-base font-semibold text-ink-900">{title}</h3>
-        <p className="text-sm text-ink-500">{hint}</p>
+        <p className="text-sm text-ink-500 leading-relaxed">{hint}</p>
       </div>
       {action ? <div className="pt-1">{action}</div> : null}
     </div>

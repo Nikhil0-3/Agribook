@@ -42,20 +42,20 @@ export function Table<T>({
               padding="md"
               interactive={Boolean(onRowClick)}
               onClick={onRowClick ? () => onRowClick(row) : undefined}
-              className="space-y-2"
+              className="space-y-2 shadow-none"
             >
               {columns.map((col, idx) => (
                 <div
                   key={col.key}
                   className={cn(
                     'flex items-start justify-between gap-3 text-sm',
-                    idx === 0 && 'pb-1.5 border-b border-sand-200 font-semibold'
+                    idx === 0 && 'pb-2 border-b border-sand-200 font-semibold text-ink-900'
                   )}
                 >
                   <span className="text-xs font-medium text-ink-500 shrink-0">
                     {col.header}
                   </span>
-                  <div className="min-w-0 text-right text-ink-900 break-words">
+                  <div className="min-w-0 text-right text-ink-900 tabular-nums break-words">
                     {col.render(row)}
                   </div>
                 </div>
@@ -72,7 +72,7 @@ export function Table<T>({
           className
         )}
       >
-        <div className="overflow-x-auto max-h-[420px]">
+        <div className="overflow-x-auto max-h-[440px]">
           <table className="w-full border-collapse text-left">
             <thead className="sticky top-0 z-10 bg-sand-100 border-b border-sand-200">
               <tr>
@@ -81,7 +81,7 @@ export function Table<T>({
                     key={col.key}
                     scope="col"
                     className={cn(
-                      'px-4 py-3 text-caption font-semibold uppercase tracking-wide text-ink-700 whitespace-nowrap',
+                      'px-3.5 py-3 text-caption font-semibold uppercase tracking-wide text-ink-600 whitespace-nowrap',
                       col.align === 'right' && 'text-right'
                     )}
                   >
@@ -97,14 +97,14 @@ export function Table<T>({
                   onClick={onRowClick ? () => onRowClick(row) : undefined}
                   className={cn(
                     'bg-surface transition-colors',
-                    onRowClick && 'hover:bg-sand-50 cursor-pointer'
+                    onRowClick && 'hover:bg-brand-50/30 cursor-pointer'
                   )}
                 >
                   {columns.map((col) => (
                     <td
                       key={col.key}
                       className={cn(
-                        'px-4 py-3 text-sm text-ink-900',
+                        'px-3.5 py-3 text-sm text-ink-900',
                         col.align === 'right' && 'text-right tabular-nums font-medium'
                       )}
                     >

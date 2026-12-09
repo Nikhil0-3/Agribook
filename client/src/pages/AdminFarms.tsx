@@ -249,7 +249,7 @@ export default function AdminFarms() {
         header: t('adminApp.cols.actions'),
         align: 'right',
         render: (row) => (
-          <div className="flex items-center justify-end gap-1">
+          <div className="flex items-center justify-end gap-1 flex-wrap min-w-[160px]">
             <Button
               variant="ghost"
               size="sm"
@@ -286,11 +286,13 @@ export default function AdminFarms() {
   );
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-bold text-ink-900">{t('adminApp.farmsTitle')}</h1>
-          <p className="text-xs text-ink-500">{t('adminApp.farmsSubtitle')}</p>
+          <h1 className="text-display-md tracking-[-0.015em] text-ink-900">
+            {t('adminApp.farmsTitle')}
+          </h1>
+          <p className="text-sm text-ink-500 mt-0.5">{t('adminApp.farmsSubtitle')}</p>
         </div>
 
         <Button
@@ -304,7 +306,7 @@ export default function AdminFarms() {
       </div>
 
       {/* Filters Bar */}
-      <Card className="p-3 grid grid-cols-1 md:grid-cols-4 gap-3 items-end">
+      <Card variant="sand" className="p-3.5 grid grid-cols-1 md:grid-cols-4 gap-3 items-end">
         <div className="md:col-span-2">
           <Input
             label={t('adminApp.searchLabel')}

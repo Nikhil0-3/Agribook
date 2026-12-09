@@ -22,17 +22,17 @@ export const Input = React.forwardRef<HTMLInputElement, InputProps>(function Inp
   return (
     <div className={cn('space-y-1.5', containerClassName)}>
       {label ? (
-        <label htmlFor={inputId} className="block text-sm font-medium text-ink-900">
+        <label htmlFor={inputId} className="block text-sm font-semibold text-ink-800">
           {label}
         </label>
       ) : null}
 
       <div
         className={cn(
-          'flex items-center min-h-[44px] rounded border bg-surface transition-colors overflow-hidden',
+          'flex items-center min-h-[44px] rounded-[12px] border bg-surface transition-colors overflow-hidden',
           error
             ? 'border-red-600 focus-within:ring-2 focus-within:ring-red-600/20'
-            : 'border-sand-200 focus-within:border-brand-600 focus-within:ring-2 focus-within:ring-brand-600/20',
+            : 'border-sand-200 hover:border-ink-300 focus-within:border-brand-600 focus-within:ring-2 focus-within:ring-brand-600/20',
           disabled && 'bg-sand-100 opacity-60'
         )}
       >

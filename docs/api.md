@@ -115,7 +115,7 @@ All money fields use integer paise (`*_paise`). Dates accept `YYYY-MM-DD` (store
 
 | Method | Path | Capability / Auth | Description |
 | --- | --- | --- | --- |
-| `GET` | `/api/v1/dashboard?season=` | `report.read` | Aggregated farm summary (`onboarding: { plots_count, cycles_count, expenses_count, has_plot, has_cycle, has_expense, completed }`, `total_expenses_paise`, `total_revenue_paise`, `net_profit_paise`, `total_harvest_kg`, `cost_per_kg_paise`, `expense_by_category`, `monthly_spend`, recent items), optionally filtered by `season`. |
+| `GET` | `/api/v1/dashboard?season=` | `report.read` | Aggregated farm summary (`onboarding`, `obligations` partner/worker/receivable balances, `featured_cycle` profit & `cost_per_kg_paise`, `attention` pending approvals / active PHI blocks / market sync status, `summary`, `expense_by_category`, `monthly_spend`, recent items), optionally filtered by `season`. |
 | `GET` | `/api/v1/market/dashboard` | Authenticated | Fetch APMC mandi price list (`mandis`, `commodities`). |
 
 ## Plots, Crop Cycles & Farm Settings

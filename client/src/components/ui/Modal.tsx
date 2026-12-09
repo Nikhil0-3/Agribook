@@ -55,7 +55,7 @@ export function Modal({
       <div
         onClick={(e) => e.stopPropagation()}
         className={cn(
-          'w-full rounded-card border border-sand-200 bg-surface shadow-soft overflow-hidden',
+          'w-full rounded-card border border-sand-200 bg-surface shadow-card overflow-hidden',
           SIZE_MAP[size],
           className
         )}

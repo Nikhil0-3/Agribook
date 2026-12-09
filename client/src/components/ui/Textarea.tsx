@@ -20,7 +20,7 @@ export const Textarea = React.forwardRef<HTMLTextAreaElement, TextareaProps>(fun
   return (
     <div className={cn('space-y-1.5', containerClassName)}>
       {label ? (
-        <label htmlFor={inputId} className="block text-sm font-medium text-ink-900">
+        <label htmlFor={inputId} className="block text-sm font-semibold text-ink-800">
           {label}
         </label>
       ) : null}
@@ -33,11 +33,11 @@ export const Textarea = React.forwardRef<HTMLTextAreaElement, TextareaProps>(fun
         aria-invalid={Boolean(error)}
         aria-describedby={errorId ?? hintId}
         className={cn(
-          'w-full rounded border bg-surface p-3 text-base md:text-sm text-ink-900 placeholder:text-ink-300 transition-colors',
+          'w-full rounded-[12px] border bg-surface p-3 text-base md:text-sm text-ink-900 placeholder:text-ink-300 transition-colors',
           'focus:outline-none disabled:bg-sand-100 disabled:opacity-60 disabled:cursor-not-allowed',
           error
             ? 'border-red-600 focus:ring-2 focus:ring-red-600/20'
-            : 'border-sand-200 focus:border-brand-600 focus:ring-2 focus:ring-brand-600/20',
+            : 'border-sand-200 hover:border-ink-300 focus:border-brand-600 focus:ring-2 focus:ring-brand-600/20',
           className
         )}
         {...rest}

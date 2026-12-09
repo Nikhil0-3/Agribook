@@ -59,11 +59,14 @@ export default function PartnerHome() {
       ) : (
         <>
           {/* Hero Total Balance */}
-          <Card className="bg-brand-50/70 border-brand-100 p-5 md:p-6 space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-              <div className="space-y-1">
+          <Card variant="elevated" className="p-5 md:p-6 space-y-5">
+            <div className="rounded-card bg-brand-50 border border-brand-100 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+              <div className="space-y-1.5">
                 <div className="flex items-center gap-2 flex-wrap">
-                  <div className="text-caption font-medium text-brand-800 uppercase tracking-wide">
+                  <span className="w-8 h-8 rounded-full bg-surface text-brand-700 flex items-center justify-center shrink-0">
+                    <Wallet className="w-4 h-4" aria-hidden="true" />
+                  </span>
+                  <div className="text-caption font-semibold text-brand-800 uppercase tracking-wide">
                     {t('partnerApp.totalBalanceLabel')}
                   </div>
                   <UpdatingBadge
@@ -74,7 +77,7 @@ export default function PartnerHome() {
                     dataUpdatedAt={dataUpdatedAt}
                   />
                 </div>
-                <div className="text-display-lg font-bold text-ink-900 tabular-nums">
+                <div className="text-[32px] sm:text-[36px] leading-tight tracking-[-0.02em] font-bold text-ink-900 tabular-nums">
                   {formatINR(Math.abs(totalBalance))}
                 </div>
                 <p
@@ -91,7 +94,7 @@ export default function PartnerHome() {
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <Button
-                  variant="secondary"
+                  variant="primary"
                   onClick={() => navigate('/partner/statement')}
                   rightIcon={<ArrowRight className="w-4 h-4" aria-hidden="true" />}
                 >
@@ -100,7 +103,7 @@ export default function PartnerHome() {
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-3 pt-2 border-t border-brand-100">
+            <div className="grid grid-cols-2 gap-3">
               <StatCard
                 label={t('ledger.credits')}
                 value={formatINR(overview?.total_credit_paise ?? 0)}
@@ -110,16 +113,16 @@ export default function PartnerHome() {
               <StatCard
                 label={t('ledger.debits')}
                 value={formatINR(overview?.total_debit_paise ?? 0)}
-                tone="warning"
+                tone="clay"
                 icon={<Wallet className="w-4 h-4" aria-hidden="true" />}
               />
             </div>
           </Card>
 
           {/* Pending Requests Strip */}
-          <Card className="p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-amber-600/20 bg-amber-50/60">
+          <Card className="p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-clay/20 bg-clay-50/70">
             <div className="flex items-center gap-3 min-w-0">
-              <div className="w-10 h-10 rounded-chip bg-amber-50 border border-amber-600/20 text-amber-600 flex items-center justify-center shrink-0">
+              <div className="w-10 h-10 rounded-full bg-clay-100 text-clay flex items-center justify-center shrink-0">
                 <Clock className="w-5 h-5" aria-hidden="true" />
               </div>
               <div className="min-w-0">
@@ -128,7 +131,7 @@ export default function PartnerHome() {
                     ? t('partnerApp.pendingStripTitle', { count: pendingCount })
                     : t('partnerApp.pendingStripEmpty')}
                 </div>
-                <div className="text-caption text-ink-500">
+                <div className="text-caption text-ink-600">
                   {t('partnerApp.pendingStripHint')}
                 </div>
               </div>
@@ -178,7 +181,7 @@ export default function PartnerHome() {
                     <Link
                       key={item.id}
                       to={`/partner/cycles/${item.cycle_id}`}
-                      className="block rounded-card border border-sand-200 bg-surface p-4 hover:border-brand-500 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600"
+                      className="block rounded-card border border-sand-200 bg-surface shadow-soft p-4 hover:border-brand-600/50 hover:bg-brand-50/20 active:bg-brand-50/40 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600"
                     >
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">

@@ -128,8 +128,8 @@ export function AppShell({
       {isDesktop ? (
         <aside
           className={cn(
-            'hidden lg:flex lg:flex-col lg:sticky lg:top-0 lg:h-screen shrink-0 border-r border-sand-200 bg-surface transition-all print:hidden',
-            collapsed ? 'lg:w-[76px]' : 'lg:w-[240px]'
+            'hidden lg:flex lg:flex-col lg:sticky lg:top-0 lg:h-screen shrink-0 border-r border-sand-200 bg-surface print:hidden',
+            collapsed ? 'lg:w-[76px]' : 'lg:w-[244px]'
           )}
         >
         <div className="h-16 px-4 border-b border-sand-200 flex items-center justify-between gap-2">
@@ -138,10 +138,12 @@ export function AppShell({
               <img
                 src="/brand/logo-mark.png"
                 alt={t('app.title')}
-                className="w-6 h-6 shrink-0 object-contain"
+                className="w-7 h-7 shrink-0 object-contain"
               />
               <div className="min-w-0">
-                <div className="text-lg font-bold text-brand-800 truncate">{brandTitle}</div>
+                <div className="text-base font-bold tracking-[-0.01em] text-brand-800 truncate">
+                  {brandTitle}
+                </div>
                 <div className="text-caption text-ink-500 truncate">{brandSubtitle}</div>
               </div>
             </div>
@@ -149,7 +151,7 @@ export function AppShell({
             <img
               src="/brand/logo-mark.png"
               alt={t('app.title')}
-              className="w-6 h-6 mx-auto shrink-0 object-contain"
+              className="w-7 h-7 mx-auto shrink-0 object-contain"
             />
           )}
           <IconButton
@@ -175,11 +177,11 @@ export function AppShell({
               end={item.to === '/' || item.to === '/partner'}
               className={({ isActive }) =>
                 cn(
-                  'min-h-[44px] px-3 rounded flex items-center gap-3 text-sm font-medium transition-colors',
+                  'min-h-[44px] px-3 rounded-[12px] flex items-center gap-3 text-sm font-medium border transition-colors',
                   'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600',
                   isActive
-                    ? 'bg-brand-50 text-brand-800 font-semibold'
-                    : 'text-ink-700 hover:bg-sand-100 hover:text-ink-900',
+                    ? 'bg-brand-50 text-brand-800 border-brand-100 font-semibold'
+                    : 'text-ink-700 border-transparent hover:bg-sand-100 hover:text-ink-900',
                   collapsed && 'justify-center px-2'
                 )
               }
@@ -187,7 +189,7 @@ export function AppShell({
               {ICON_MAP[item.icon]}
               {!collapsed ? <span className="truncate flex-1">{t(item.labelKey)}</span> : null}
               {!collapsed && item.showPendingBadge && pendingRequestsCount > 0 ? (
-                <span className="min-w-[20px] h-5 px-1.5 rounded-chip bg-amber-600 text-surface text-[11px] font-semibold flex items-center justify-center tabular-nums">
+                <span className="min-w-[20px] h-5 px-1.5 rounded-chip bg-clay text-surface text-[11px] font-semibold flex items-center justify-center tabular-nums">
                   {pendingRequestsCount}
                 </span>
               ) : null}
@@ -263,17 +265,17 @@ export function AppShell({
                   onClick={() => setMobileNavOpen(false)}
                   className={({ isActive }) =>
                     cn(
-                      'min-h-[44px] px-3 rounded flex items-center gap-3 text-sm font-medium transition-colors',
+                      'min-h-[44px] px-3 rounded-[12px] flex items-center gap-3 text-sm font-medium border transition-colors',
                       isActive
-                        ? 'bg-brand-50 text-brand-800 font-semibold'
-                        : 'text-ink-700 hover:bg-sand-100 hover:text-ink-900'
+                        ? 'bg-brand-50 text-brand-800 border-brand-100 font-semibold'
+                        : 'text-ink-700 border-transparent hover:bg-sand-100 hover:text-ink-900'
                     )
                   }
                 >
                   {ICON_MAP[item.icon]}
                   <span className="flex-1 break-words">{t(item.labelKey)}</span>
                   {item.showPendingBadge && pendingRequestsCount > 0 ? (
-                    <span className="min-w-[20px] h-5 px-1.5 rounded-chip bg-amber-600 text-surface text-[11px] font-semibold flex items-center justify-center tabular-nums">
+                    <span className="min-w-[20px] h-5 px-1.5 rounded-chip bg-clay text-surface text-[11px] font-semibold flex items-center justify-center tabular-nums">
                       {pendingRequestsCount}
                     </span>
                   ) : null}
@@ -307,16 +309,16 @@ export function AppShell({
 
       {/* Main Column */}
       <div className="flex-1 min-w-0 flex flex-col">
-        {/* Top Bar */}
-        <header className="sticky top-0 z-20 h-16 border-b border-sand-200 bg-surface/95 backdrop-blur px-4 md:px-6 flex items-center justify-between gap-2 print:hidden">
-          <div className="flex items-center gap-2 min-w-0">
+        {/* Top Bar (solid surface for smooth scrolling on budget phones) */}
+        <header className="sticky top-0 z-20 h-16 border-b border-sand-200 bg-surface px-3 sm:px-4 md:px-6 flex items-center justify-between gap-1.5 sm:gap-2 print:hidden">
+          <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1">
             {!isDesktop ? (
               <IconButton
                 aria-label={t('nav.openMenu')}
                 variant="ghost"
                 className="lg:hidden shrink-0"
                 onClick={() => setMobileNavOpen(true)}
-                icon={<Menu className="w-5 h-5 text-ink-800" aria-hidden="true" />}
+                icon={<Menu className="w-5 h-5 text-ink-900" aria-hidden="true" />}
               />
             ) : null}
             <img
@@ -336,7 +338,7 @@ export function AppShell({
                   id="season-select"
                   value={season}
                   onChange={(e) => setSeason(e.target.value)}
-                  className="min-h-[44px] min-w-0 w-full max-w-[132px] sm:w-auto sm:max-w-[180px] md:max-w-none rounded border border-sand-200 bg-sand-50 px-2 text-sm font-medium text-ink-900 focus:outline-none focus:ring-2 focus:ring-brand-600"
+                  className="min-h-[44px] min-w-0 w-full max-w-[140px] sm:w-auto sm:max-w-[180px] md:max-w-none rounded-[12px] border border-sand-200 bg-sand-50 px-2 sm:px-2.5 text-xs sm:text-sm font-medium text-ink-900 focus:outline-none focus:ring-2 focus:ring-brand-600"
                 >
                   <option value="all">{t('seasons.all')}</option>
                   <option value="kharif2026">{t('nav.seasons.kharif2026')}</option>
@@ -363,7 +365,7 @@ export function AppShell({
               ) : null}
             </div>
             {user ? (
-              <div className="lg:hidden">
+              <div className="hidden sm:block lg:hidden">
                 <IconButton
                   aria-label={t('nav.logout')}
                   variant="ghost"
@@ -387,7 +389,7 @@ export function AppShell({
           type="button"
           onClick={onQuickAdd}
           aria-label={t('nav.quickAdd')}
-          className="lg:hidden fixed right-4 bottom-20 z-30 w-12 h-12 rounded-chip bg-brand-700 hover:bg-brand-800 text-surface shadow-soft flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 focus-visible:ring-offset-2 print:hidden"
+          className="lg:hidden fixed right-4 bottom-20 z-30 w-13 h-13 min-w-[52px] min-h-[52px] rounded-chip bg-brand-700 hover:bg-brand-800 active:bg-brand-900 text-surface shadow-cta flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 focus-visible:ring-offset-2 print:hidden"
         >
           <Plus className="w-6 h-6" aria-hidden="true" />
         </button>
@@ -407,18 +409,29 @@ export function AppShell({
               end={item.to === '/' || item.to === '/partner'}
               className={({ isActive }) =>
                 cn(
-                  'relative min-h-[56px] px-1 py-1.5 flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium transition-colors',
-                  isActive ? 'text-brand-800 font-semibold bg-brand-50/60' : 'text-ink-500'
+                  'relative min-h-[60px] px-1 py-1.5 flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium transition-colors',
+                  isActive ? 'text-brand-800 font-semibold' : 'text-ink-500'
                 )
               }
             >
-              {ICON_MAP[item.icon]}
-              <span className="truncate max-w-full">{t(item.labelKey)}</span>
-              {item.showPendingBadge && pendingRequestsCount > 0 ? (
-                <span className="absolute top-1 right-2 min-w-[16px] h-4 px-1 rounded-chip bg-amber-600 text-surface text-[10px] font-semibold flex items-center justify-center tabular-nums">
-                  {pendingRequestsCount}
-                </span>
-              ) : null}
+              {({ isActive }) => (
+                <>
+                  <span
+                    className={cn(
+                      'px-3 py-1 rounded-chip transition-colors',
+                      isActive ? 'bg-brand-50 text-brand-800' : 'text-ink-500'
+                    )}
+                  >
+                    {ICON_MAP[item.icon]}
+                  </span>
+                  <span className="truncate max-w-full">{t(item.labelKey)}</span>
+                  {item.showPendingBadge && pendingRequestsCount > 0 ? (
+                    <span className="absolute top-1 right-2 min-w-[16px] h-4 px-1 rounded-chip bg-clay text-surface text-[10px] font-semibold flex items-center justify-center tabular-nums">
+                      {pendingRequestsCount}
+                    </span>
+                  ) : null}
+                </>
+              )}
             </NavLink>
           ))}
         </nav>

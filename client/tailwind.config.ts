@@ -23,8 +23,11 @@ export default {
         },
         ink: {
           900: '#10201A',
+          800: '#1D2D26',
           700: '#2C3A33',
+          600: '#405048',
           500: '#55655C',
+          400: '#6F7F77',
           300: '#8A9990',
           DEFAULT: '#10201A'
         },
@@ -39,6 +42,11 @@ export default {
         blue: {
           600: '#1D4ED8',
           50: '#EFF4FF'
+        },
+        clay: {
+          DEFAULT: '#A8492B',
+          50: '#FDF3EF',
+          100: '#F8DFD6'
         },
         canvas: 'var(--color-canvas)',
         surface: 'var(--color-surface)',
@@ -62,7 +70,9 @@ export default {
         chip: '999px'
       },
       boxShadow: {
-        soft: '0 1px 3px 0 rgba(16, 32, 26, 0.06), 0 1px 2px -1px rgba(16, 32, 26, 0.04)'
+        soft: '0 1px 2px 0 rgba(16, 32, 26, 0.05)',
+        card: '0 8px 24px -4px rgba(31, 91, 58, 0.08), 0 2px 6px -1px rgba(16, 32, 26, 0.04)',
+        cta: '0 4px 14px rgba(31, 91, 58, 0.18)'
       }
     }
   },

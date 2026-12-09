@@ -199,6 +199,18 @@ describe('Dashboard and Season Aggregation', () => {
     expect(seasons[0]).toBe('kharif2026');
     expect(seasons).toContain('annual');
 
+    // Verify featured cycle profit & cost per kg + obligations + attention structure
+    expect(kharifDash.featured_cycle).not.toBeNull();
+    expect(kharifDash.featured_cycle?.crop_name).toBe('Tomato');
+    expect(kharifDash.featured_cycle?.profit_paise).toBe(15_900_000);
+    expect(kharifDash.featured_cycle?.cost_per_kg_paise).toBe(513); // Math.round(4_100_000 / 8000)
+    expect(typeof kharifDash.obligations.partner_balance_paise).toBe('number');
+    expect(typeof kharifDash.obligations.receivables_paise).toBe('number');
+    expect(typeof kharifDash.obligations.workers_due_paise).toBe('number');
+    expect(typeof kharifDash.attention.pending_requests_count).toBe('number');
+    expect(Array.isArray(kharifDash.attention.phi_blocks)).toBe(true);
+    expect(typeof kharifDash.attention.market_status.no_prices_synced_today).toBe('boolean');
+
     // Empty season returns zero totals cleanly without error
     const emptyDash = await getDashboardSummary(
       makeReq({ farmId, userId: ownerId, query: { season: 'rabi2026' } })

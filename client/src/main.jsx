@@ -9,8 +9,8 @@ import i18n from './lib/i18n';
 import { applyMoneyQueryDefaults, shouldDehydrateMoneyAwareQuery } from './lib/queryCachePolicy';
 import { registerSessionResetHandler } from './stores/authStore';
 import App from './App.jsx';
-import './globals.css';
 import './index.css';
+import './globals.css';
 
 const TWENTY_FOUR_HOURS_MS = 24 * 60 * 60 * 1000;
 const QUERY_CACHE_KEY = 'krishios_query_cache_v1';

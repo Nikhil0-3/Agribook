@@ -47,8 +47,10 @@ export function PageHeader({
 
       <div className="flex items-start justify-between gap-4 flex-wrap">
         <div className="min-w-0">
-          <h1 className="text-display-md md:text-display-lg text-ink-900">{title}</h1>
-          {subtitle ? <p className="text-sm text-ink-500 mt-0.5">{subtitle}</p> : null}
+          <h1 className="text-display-md md:text-display-lg tracking-[-0.015em] text-ink-900">
+            {title}
+          </h1>
+          {subtitle ? <p className="text-sm text-ink-500 mt-1">{subtitle}</p> : null}
         </div>
         {action ? <div className="min-w-0 max-w-full sm:shrink-0">{action}</div> : null}
       </div>

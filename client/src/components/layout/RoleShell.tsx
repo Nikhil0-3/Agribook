@@ -10,7 +10,7 @@ import { Button, Card } from '../ui';
 import { useAuth } from '../../contexts/AuthContext';
 import { useAuthStore } from '../../stores/authStore';
 
-export function RoleShell() {
+export function RoleShell({ children }: { children?: React.ReactNode }) {
   const { t } = useTranslation();
   const location = useLocation();
   const { user, logout } = useAuth();
@@ -18,7 +18,7 @@ export function RoleShell() {
 
   const outlet = (
     <ErrorBoundary resetKey={location.pathname}>
-      <Outlet />
+      {children ?? <Outlet />}
     </ErrorBoundary>
   );
 

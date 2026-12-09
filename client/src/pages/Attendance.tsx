@@ -598,7 +598,7 @@ export default function Attendance() {
 
               {(canWrite && unsavedEntries.length > 0) ||
               (canApprove && pendingApprovalRows.length > 0) ? (
-                <div className="md:hidden sticky bottom-20 z-10 rounded-card border border-sand-200 bg-surface/95 backdrop-blur p-2.5 shadow-soft flex flex-col gap-2">
+                <div className="md:hidden sticky bottom-20 z-10 rounded-card border border-sand-200 bg-surface p-3 shadow-card flex flex-col gap-2">
                   {canWrite && unsavedEntries.length > 0 ? (
                     <Button
                       variant="primary"

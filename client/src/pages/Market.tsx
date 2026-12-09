@@ -833,7 +833,10 @@ export default function Market() {
 
           {/* Status Line above quotes */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-1">
-            <div className="text-xs font-medium text-ink-600 flex items-center gap-2" data-testid="market-status-line">
+            <div
+              className="inline-flex items-center gap-2 rounded-chip bg-surface border border-sand-200 px-3 py-1.5 text-xs font-medium text-ink-700 self-start"
+              data-testid="market-status-line"
+            >
               <span
                 className={`inline-block w-2 h-2 rounded-full shrink-0 ${
                   statusMode === 'live'
@@ -847,7 +850,7 @@ export default function Market() {
               <span>{syncStatusLine}</span>
             </div>
             {budgetBannerMsg ? (
-              <div className="text-xs font-medium text-amber-700 bg-amber-50 border border-amber-600/20 rounded px-2.5 py-1">
+              <div className="text-xs font-medium text-amber-600 bg-amber-50 border border-amber-600/20 rounded-[10px] px-3 py-1.5">
                 {budgetBannerMsg}
               </div>
             ) : null}
@@ -880,7 +883,11 @@ export default function Market() {
                     const isUp = delta !== null && delta > 0;
                     const isDown = delta !== null && delta < 0;
                     return (
-                      <Card key={entry.arrival_date} className="p-3.5 space-y-1 bg-surface border-sand-200">
+                      <Card
+                        key={entry.arrival_date}
+                        variant="sand"
+                        className="p-3.5 space-y-1.5"
+                      >
                         <div className="flex items-center justify-between gap-2 text-xs text-ink-500">
                           <span className="font-medium text-ink-700">
                             {formatCompactDay(entry.arrival_date)}
@@ -925,7 +932,7 @@ export default function Market() {
                 </div>
               </SectionCard>
 
-              <Card className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <Card variant="sand" className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="space-y-1">
                   <div className="text-xs font-medium text-ink-600">
                     {t('marketPage.radiusLabel')}

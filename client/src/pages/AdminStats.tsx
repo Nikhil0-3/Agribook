@@ -2,6 +2,7 @@ import React from 'react';
 import { Activity, Building2, Sprout, Users } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useAdminStats } from '../api/admin';
+import { PageHeader } from '../components/layout/PageHeader';
 import { Card, StatCard } from '../components/ui';
 
 export default function AdminStats() {
@@ -9,11 +10,11 @@ export default function AdminStats() {
   const { data: stats, isLoading } = useAdminStats();
 
   return (
-    <div className="space-y-4">
-      <div>
-        <h1 className="text-xl font-bold text-ink-900">{t('adminApp.nav.stats')}</h1>
-        <p className="text-xs text-ink-500">{t('adminApp.statsSubtitle')}</p>
-      </div>
+    <div className="space-y-5">
+      <PageHeader
+        title={t('adminApp.nav.stats')}
+        subtitle={t('adminApp.statsSubtitle')}
+      />
 
       {isLoading || !stats ? (
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">

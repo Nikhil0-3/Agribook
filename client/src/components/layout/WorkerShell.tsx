@@ -24,17 +24,17 @@ export function WorkerShell({ children }: WorkerShellProps) {
 
   return (
     <div className="min-h-screen bg-sand-50 text-ink-900 text-[16px] leading-relaxed flex flex-col">
-      {/* Single-column top bar (no sidebar) */}
-      <header className="sticky top-0 z-20 h-16 border-b border-sand-200 bg-surface/95 backdrop-blur print:hidden">
+      {/* Single-column top bar (solid surface for smooth mobile scrolling) */}
+      <header className="sticky top-0 z-20 h-16 border-b border-sand-200 bg-surface print:hidden">
         <div className="max-w-lg mx-auto h-full px-4 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5 min-w-0">
             <img
               src="/brand/logo-mark.png"
               alt={t('app.title')}
-              className="w-6 h-6 shrink-0 object-contain"
+              className="w-7 h-7 shrink-0 object-contain"
             />
             <div className="min-w-0">
-              <div className="text-lg font-bold text-brand-800 truncate">
+              <div className="text-base sm:text-lg font-bold tracking-[-0.01em] text-brand-800 truncate">
                 {user?.name ?? t('workerApp.title')}
               </div>
               {farm?.name ? (
@@ -76,15 +76,26 @@ export function WorkerShell({ children }: WorkerShellProps) {
                 end={tab.end}
                 className={({ isActive }) =>
                   cn(
-                    'min-h-[58px] px-2 py-1.5 flex flex-col items-center justify-center gap-0.5 text-[13px] font-medium transition-colors',
+                    'min-h-[60px] px-2 py-1.5 flex flex-col items-center justify-center gap-0.5 text-[13px] font-medium transition-colors',
                     isActive
-                      ? 'text-brand-800 font-semibold bg-brand-50/70'
+                      ? 'text-brand-800 font-semibold'
                       : 'text-ink-500 hover:text-ink-900'
                   )
                 }
               >
-                <Icon className="w-5 h-5 shrink-0" aria-hidden="true" />
-                <span className="truncate">{t(tab.labelKey)}</span>
+                {({ isActive }) => (
+                  <>
+                    <span
+                      className={cn(
+                        'px-3.5 py-1 rounded-chip transition-colors',
+                        isActive ? 'bg-brand-50 text-brand-800' : 'text-ink-500'
+                      )}
+                    >
+                      <Icon className="w-5 h-5 shrink-0" aria-hidden="true" />
+                    </span>
+                    <span className="truncate">{t(tab.labelKey)}</span>
+                  </>
+                )}
               </NavLink>
             );
           })}

@@ -35,11 +35,11 @@ export function Tabs({ items, value, onChange, ariaLabel, className }: TabsProps
             aria-selected={active}
             onClick={() => onChange(item.value)}
             className={cn(
-              'min-h-[44px] px-4 py-2 text-sm font-medium whitespace-nowrap border-b-2 transition-colors cursor-pointer',
+              'min-h-[44px] px-4 py-2 text-sm font-medium whitespace-nowrap border-b-[2.5px] rounded-t transition-colors cursor-pointer',
               'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 focus-visible:ring-inset',
               active
-                ? 'border-brand-700 text-brand-800 font-semibold'
-                : 'border-transparent text-ink-500 hover:text-ink-900 hover:border-sand-200'
+                ? 'border-brand-700 text-brand-800 bg-brand-50/40 font-semibold'
+                : 'border-transparent text-ink-500 hover:text-ink-900 hover:bg-sand-100/60'
             )}
           >
             <span>{item.label}</span>
