@@ -185,7 +185,6 @@ async function runCli() {
   try {
     const report = await inspectAndMigrateUploadPaths({ apply });
     logger.info(report, 'Upload path audit report');
-    console.log(JSON.stringify(report, null, 2));
   } finally {
     await mongoose.disconnect();
   }

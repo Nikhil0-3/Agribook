@@ -387,7 +387,6 @@ async function seedVillages(): Promise<void> {
   };
 
   logger.info(summary, 'Village gazetteer import complete');
-  console.log('VILLAGE GAZETTEER SEED RESULT:', summary);
 
   await mongoose.disconnect();
   process.exit(0);

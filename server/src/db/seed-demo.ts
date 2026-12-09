@@ -643,12 +643,18 @@ async function seedDemo(): Promise<void> {
   );
 
   const ledgerCheck = await getLedger(pid, { farmId: farm._id.toString() });
-  console.log('DEMO SEED RESULT:', {
-    farmName: farm.name,
-    tomatoPartnerBalancePaise: ledgerCheck.balance_paise,
-    ledgerEntriesCount: ledgerCheck.lines.length,
-    closingSentence: ledgerCheck.summary_sentence
-  });
+  logger.info(
+    {
+      farm_id: farm._id.toString(),
+      user_id: actor.userId,
+      partnership_id: pid,
+      farmName: farm.name,
+      tomatoPartnerBalancePaise: ledgerCheck.balance_paise,
+      ledgerEntriesCount: ledgerCheck.lines.length,
+      closingSentence: ledgerCheck.summary_sentence
+    },
+    'Demo seed complete'
+  );
 
   await mongoose.disconnect();
   process.exit(0);

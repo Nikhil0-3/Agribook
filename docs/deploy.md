@@ -1,175 +1,208 @@
-# AgriBook 2.0 — Staging & Production Deployment Runbook
+# AgriBook 2.0 — Complete Deployment Runbook
 
-This guide walks step-by-step through deploying **MongoDB Atlas** (database), **Cloudflare R2 / S3** (receipt & bill photo storage), **Render** (Docker API service), **Vercel** (React PWA), and an external **Cron Trigger**.
-
----
-
-## 1. MongoDB Atlas Setup (Database, Backups, Allowlist & Restore Test)
-
-### A. Create the cluster & database user
-1. Sign in to [cloud.mongodb.com](https://cloud.mongodb.com) -> **Create** a new Cluster (`M10` recommended for production / continuous backups; `M0` Free Tier works for staging with manual `mongodump` snapshots).
-2. Choose **Region**: `ap-south-1 (Mumbai)` on AWS (nearest to Maharashtra farms and Render Singapore/Mumbai).
-3. Go to **Database Access -> Add New Database User**:
-   - Authentication Method: **Password**.
-   - Username: `krishios_app`, generate a strong random password.
-   - Database User Privileges: **Read and write to any database** (or `readWrite` on database `krishios`).
-
-### B. Configure backups
-1. On **M10+** clusters: open **Cluster -> Backup** tab -> toggle **Cloud Backup** **ON** -> set snapshot schedule (daily snapshot retained 7 days, weekly retained 4 weeks) and enable **Point-in-Time Restore** if needed.
-2. On **M0** staging clusters: scheduled Cloud Backups are unavailable on M0, so run a daily `mongodump --uri="$MONGODB_URI" --archive=backup-$(date +%F).gz --gzip` from a secure runner or upgrade to M2/M10 before live farm data.
-
-### C. Configure Network Access (IP Allowlist)
-1. Go to **Network Access -> Add IP Address**.
-2. In **Render -> your service -> Connect -> Outbound IP Addresses**, copy every static outbound IP listed by Render and add each CIDR (`/32`) cleanly in Atlas **Network Access**.
-3. If your Render tier does not yet have static outbound IPs enabled on staging, temporarily add `0.0.0.0/0` **only on non-production staging** with a 20+ char database password and replace it with Render's static IPs before onboarding customers.
-
-### D. Get connection URI & seed one-time reference data
-1. Go to **Database -> Connect -> Drivers -> Node.js** -> copy the SRV URI and insert your password and DB name (`krishios`):
-   `mongodb+srv://krishios_app:<PASSWORD>@<cluster>.mongodb.net/krishios?retryWrites=true&w=majority`
-2. Run initial one-time seeding from your workstation (never leave `SEED_ADMIN_PIN` or `ALLOW_DEMO_SEED` in Render env vars!):
-   ```bash
-   # Seed global crops, expense categories, and Maharashtra village gazetteer
-   MONGODB_URI="<ATLAS_URI>" npm --prefix server run seed:villages
-   MONGODB_URI="<ATLAS_URI>" SEED_ADMIN_PHONE="9999999999" SEED_ADMIN_PIN="<CHANGE_THIS>" npm --prefix server run seed
-   ```
-3. Immediately verify existing photo references before/after migration:
-   ```bash
-   MONGODB_URI="<ATLAS_URI>" npm --prefix server run migrate:uploads
-   ```
-
-### E. Mandatory Backup Restore Test (Staging Drill)
-1. Create a temporary staging cluster (`krishios-restore-test`) in Atlas **Database -> Create**.
-2. Open your primary cluster -> **Backup -> Snapshots -> Restore** on the latest snapshot -> choose **Restore to another cluster** -> select `krishios-restore-test`.
-3. Once restore completes (`100%`), connect with `mongosh` or a read-only check script and verify core collection counts (`farms`, `crop_cycles`, `expenses`, `sales`, `partner_ledgers`, `villages`) match production.
-4. Delete the `krishios-restore-test` cluster when finished and record the date of the drill.
+This runbook takes AgriBook from a bare Git repository to a running production deployment using:
+- **MongoDB Atlas** (database)
+- **Cloudflare R2 / S3** (receipt & bill photos)
+- **Render** (Node Web Service API)
+- **Vercel** (Vite React PWA frontend)
+- **External Scheduler** (cron-job.org HTTP triggers)
 
 ---
 
-## 2. S3-Compatible Storage Setup (Cloudflare R2 / Backblaze B2 / AWS S3)
+## 1. MongoDB Atlas Setup
 
-Uploaded expense bill photos (`bill_photo_url`) and sale receipts (`receipt_photo_url`) must persist outside Render's ephemeral container filesystem.
-
-### Cloudflare R2 example (zero egress fees)
-1. Cloudflare Dashboard -> **R2 Object Storage -> Create bucket** -> name it `krishios-staging-uploads` (Location hint: **APAC**).
-2. Open the bucket -> **Settings -> Public Development URL** (or connect custom subdomain `https://uploads.yourdomain.com`) -> enable **Public Access** and copy the `https://...` base URL for `S3_PUBLIC_BASE_URL`.
-3. Under **Settings -> CORS Policy**, add:
-   ```json
-   [
-     {
-       "AllowedOrigins": ["https://your-staging-app.vercel.app"],
-       "AllowedMethods": ["GET", "HEAD"],
-       "AllowedHeaders": ["*"]
-     }
-   ]
-   ```
-4. Back on **R2 Overview -> Manage R2 API Tokens -> Create API token**:
-   - Permissions: **Object Read & Write** scoped to `krishios-staging-uploads`.
-   - Copy **Access Key ID** (`S3_ACCESS_KEY_ID`), **Secret Access Key** (`S3_SECRET_ACCESS_KEY`), and S3 endpoint (`https://<ACCOUNT_ID>.r2.cloudflarestorage.com` -> `S3_ENDPOINT`).
-
-*(Backblaze B2 & AWS S3 work identically: set `UPLOAD_DRIVER=s3`, `S3_REGION`, `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_ENDPOINT` (`""` for standard AWS S3), `S3_FORCE_PATH_STYLE=true` for R2/B2 or `false` for AWS virtual-hosted URLs, and `S3_PUBLIC_BASE_URL`.)*
+1. Create an account at [cloud.mongodb.com](https://cloud.mongodb.com) and deploy a cluster in **AWS `ap-south-1 (Mumbai)`** (`M0` Free Tier for sandbox/early trials, `M10+` with Cloud Backup enabled for live farm data).
+2. Under **Database Access -> Add New Database User**, create an app user (for example `agribook_app`) with a random 24+ character password and **Read and write to any database** (or `readWrite` on database `agribook`).
+3. Under **Network Access -> Add IP Address**, allow **`0.0.0.0/0`**:
+   - **Why `0.0.0.0/0`:** Render Web Services on the Free and Starter plans use dynamic outbound IP addresses that change on every deploy or restart. Without `0.0.0.0/0`, Atlas drops database connections immediately after Render restarts. Protect the cluster with a strong random DB password and never commit `.env` or `MONGODB_URI`.
+4. Under **Database -> Connect -> Drivers -> Node.js**, copy the SRV URI (`mongodb+srv://agribook_app:<PASSWORD>@<cluster>.mongodb.net/agribook?retryWrites=true&w=majority`).
+5. Under **Backup** (`M10+`), verify automated snapshots are turned on.
 
 ---
 
-## 3. Render Backend Service (`krishios-api`)
+## 2. S3 / Cloudflare R2 Storage Setup (Uploads)
 
-1. Open [dashboard.render.com](https://dashboard.render.com) -> **New -> Web Service** (or **Blueprints -> New Blueprint Instance** pointing to [`render.yaml`](../render.yaml)).
-2. Configure the Web Service:
-   - **Root Directory**: `server`
-   - **Runtime**: `Docker` (`Dockerfile` path `./Dockerfile`, uses `node:22-alpine`)
-   - **Instance Type**: **Starter** (always-on; avoids the Free Tier 15-minute sleep that stalls scheduled jobs and first-request logins)
-   - **Health Check Path**: `/api/v1/health/ready` (returns `503` whenever MongoDB is unreachable; liveness `/health` and `/api/v1/health` always return `200` when Express is listening)
-3. Generate two 64-char secrets locally if not auto-generated by Render:
-   ```bash
-   node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
-   ```
-4. Configure **Environment Variables** in Render:
+Render's local container disk is ephemeral and resets on every deploy. Configure `UPLOAD_DRIVER=s3` so uploaded bill and receipt photos persist.
 
-| Variable | Staging / Production Value | Notes |
-| --- | --- | --- |
-| `NODE_ENV` | `production` | Required |
-| `PORT` | `3000` | Matches `Dockerfile` `EXPOSE 3000` |
-| `TRUST_PROXY` | `1` | Required so rate limiter & `req.ip` read `X-Forwarded-For` behind Render proxy |
-| `MONGODB_URI` | `mongodb+srv://...` | Required Atlas URI |
-| `JWT_SECRET` | 64-char random hex | Required; server exits if missing or placeholder |
-| `JWT_REFRESH_SECRET` | 64-char random hex | Required; different secret from `JWT_SECRET` |
-| `CLIENT_ORIGIN` | `https://your-staging-app.vercel.app` | Exact Vercel HTTPS URL only — **never `*`** |
-| `UPLOAD_DRIVER` | `s3` | Required for persistent storage |
-| `S3_ENDPOINT` | `https://<acct>.r2.cloudflarestorage.com` | Leave blank for standard AWS S3 |
-| `S3_REGION` | `auto` | Use `auto` for R2, region name for S3/B2 |
-| `S3_BUCKET` | `krishios-staging-uploads` | Bucket name |
-| `S3_ACCESS_KEY_ID` | `<token_access_key>` | Bucket write credential |
-| `S3_SECRET_ACCESS_KEY` | `<token_secret_key>` | Bucket secret credential |
-| `S3_PUBLIC_BASE_URL` | `https://pub-xxxx.r2.dev` | Public URL stored in DB |
-| `S3_FORCE_PATH_STYLE` | `true` | `true` for R2/B2/MinIO, `false` for AWS S3 |
-| `DISABLE_CRON` | `true` | Disables in-process `node-cron` so external scheduler triggers jobs cleanly |
-| `JOB_SECRET` | 64-char random hex | Required to authorize `POST /api/v1/jobs/run/:job` |
-| `APMC_API_KEY` | `<data.gov.in key>` | Optional mandi sync key |
-| `APMC_RESOURCE_ID` | `9ef84268-d588-465a-a308-a864a43d0070` | Agmarknet resource ID |
-| `WEATHER_API_KEY` | `<OpenWeatherMap key>` | Optional current + 5-day weather key |
-| `RATE_LIMIT_GLOBAL` | `300` | Requests per 15 min per IP in production |
-| `RATE_LIMIT_LOGIN` | `5` | Wrong PIN attempts per 15 min per IP+phone |
-| `ALLOW_DEMO_SEED` | **NEVER SET** (or `"false"`) | **Server refuses `NODE_ENV=production` startup if `"true"`** |
-| `SEED_ADMIN_PIN` | **NEVER SET** | **Server refuses `NODE_ENV=production` startup if non-empty** |
-
-5. Deploy and verify `https://<your-render-service>.onrender.com/health` returns `{"data":{"status":"ok",...}}` and `/api/v1/health/ready` returns `{"data":{"status":"ready","db":"connected",...}}`.
+1. Create a bucket (for example `agribook-uploads`) in Cloudflare R2 (or AWS S3 / Backblaze B2) in **APAC / Mumbai**.
+2. Enable **Public Access** (Public Development URL or custom subdomain) and copy the `https://...` base URL for `S3_PUBLIC_BASE_URL`.
+3. Add a bucket CORS policy allowing `GET` and `HEAD` from your Vercel domain.
+4. Generate an S3 API token with read/write access and record `S3_ENDPOINT`, `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, and `S3_REGION` (`auto` for R2).
 
 ---
 
-## 4. Vercel Frontend PWA Setup (`client`)
+## 3. Generate Application Secrets & VAPID Keys
 
-1. Sign in to [vercel.com](https://vercel.com) -> **Add New -> Project** -> import the repository.
-2. Verify root [`vercel.json`](../vercel.json):
-   - **Build Command**: `cd client && npm ci && npm run build`
-   - **Output Directory**: `client/dist`
-   - Notice the rewrite `/api/(.*)` -> `https://krishios-api.onrender.com/api/$1` (update that URL in `vercel.json` if your Render hostname differs, OR set `VITE_API_BASE_URL`).
-3. In **Vercel Project -> Settings -> Environment Variables**:
-   - `VITE_API_BASE_URL`: `https://<your-render-service>.onrender.com/api/v1` (or omit if using matching same-origin `/api/*` rewrite in `vercel.json`).
-4. Add Custom Staging Domain:
-   - Go to **Project -> Settings -> Domains -> Add** -> enter e.g. `staging.krishios.app`.
-   - Copy the DNS `CNAME` (`cname.vercel-dns.com`) record to your DNS provider and wait for **Valid Configuration** (TLS certificate issued automatically).
-5. Copy the final `https://...` Vercel URL back into Render's **`CLIENT_ORIGIN`** env var (no trailing slash) and redeploy Render if changed.
+Run these commands once on your laptop before configuring Render and Vercel:
 
----
-
-## 5. External Cron Triggers
-
-Because Render Web Services should run `DISABLE_CRON=true` (and free/restarted instances drop `node-cron` timers), schedule external HTTP POST triggers carrying `x-job-secret: <JOB_SECRET>`:
-
-| Job Endpoint | Schedule (UTC) | Schedule (IST) | Purpose |
-| --- | --- | --- | --- |
-| `POST /api/v1/jobs/run/mandi-sync` | `0 3 * * *` | `08:30 IST` daily | Sync all Maharashtra APMC rates |
-| `POST /api/v1/jobs/run/expire-requests` | `0 * * * *` | Every hour | Expire stale partner approval requests |
-| `POST /api/v1/jobs/run/overdue-receivables` | `45 3 * * *` | `09:15 IST` daily | Notify owners of 15+ day unpaid sales |
-
-Example curl check:
 ```bash
-curl -fsS -X POST \
-  -H "x-job-secret: $JOB_SECRET" \
-  https://agribook-api.onrender.com/api/v1/jobs/run/mandi-sync
+# 1. Access JWT secret
+node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
+
+# 2. Refresh JWT secret (generate a second distinct value)
+node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
+
+# 3. Job runner shared secret (used in x-job-secret header)
+node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
+
+# 4. Self-hosted Web Push VAPID key pair (free, no paid provider)
+npx --prefix server web-push generate-vapid-keys --json
 ```
 
-### Setting up cron-job.org (production schedule)
-
-1. Create a free account on [cron-job.org](https://cron-job.org/) and click **Create cronjob**.
-2. Set **Title** to `AgriBook Mandi Sync (Daily)` and **URL** to:
-   `https://agribook-api.onrender.com/api/v1/jobs/run/mandi-sync`
-3. Under **Execution schedule**, select **Custom** / **Daily**, choose **Timezone: Asia/Kolkata**, and set **08:30** (`0 3 * * *` UTC).
-4. Under **Advanced -> Request Method**, select `POST`.
-5. Under **Advanced -> Headers**, add:
-   - Key: `x-job-secret`
-   - Value: your Render `JOB_SECRET` environment variable value
-6. Save and click **Test run**; verify HTTP `202 Accepted` (`{ "data": { "accepted": true, "job": "mandi-sync" } }`) and check **Market -> Refresh Status** in the app for the updated sync timestamp.
-7. Repeat steps 1–6 for `expire-requests` (hourly: `0 * * * *`) and `overdue-receivables` (`45 3 * * *` UTC / `09:15 IST`).
+Save the generated `publicKey` and `privateKey` from step 4 cleanly; you will set both on Render and `VITE_VAPID_PUBLIC_KEY` on Vercel.
 
 ---
 
-## 6. Post-Deploy Verification Checklist
+## 4. Render Setup (Backend API)
 
-- [ ] `GET /health` returns HTTP `200` with `status: "ok"`.
-- [ ] `GET /api/v1/health/ready` returns HTTP `200` with `status: "ready"` and `db: "connected"` (and returns `503` if Mongo access is paused).
-- [ ] CORS check from browser on Vercel staging origin succeeds (`Access-Control-Allow-Origin` matches **only** your Vercel domain; requests from another arbitrary origin are rejected).
-- [ ] `POST /api/v1/jobs/run/mandi-sync` without `x-job-secret` returns `401`; with valid `x-job-secret`, returns HTTP `202` and updates market sync status.
-- [ ] Create an expense with a bill photo on the Vercel frontend -> inspect DB/API response `bill_photo_url` -> confirm it is an `https://` R2/S3 URL (never a local path) and opens cleanly in browser.
-- [ ] Run `npm --prefix server run migrate:uploads` -> confirm `total_local_path_docs: 0`.
-- [ ] Confirm `ALLOW_DEMO_SEED` and `SEED_ADMIN_PIN` are absent from Render env vars.
-- [ ] **Log in as each of the four roles** (owner, partner, worker, super admin) on the deployed Vercel URL and verify dashboards, crop cycles, attendance, and admin panels load cleanly.
+1. Open [dashboard.render.com](https://dashboard.render.com) -> **New -> Web Service** -> connect this Git repository.
+2. Configure the Web Service settings:
+   - **Runtime:** `Node`
+   - **Root Directory:** `server`
+   - **Build Command:**
+     `npm install --legacy-peer-deps --include=dev --no-audit --no-fund && npm run build`
+   - **Start Command:** `node dist/index.js`
+   - **Health Check Path:** `/api/v1/health/ready`
+
+### Why those exact build flags are required
+- `--legacy-peer-deps`: avoids the npm arborist peer-dependency resolution crash during install in CI containers.
+- `--include=dev`: mandatory when Render builds with `NODE_ENV=production`, because npm would otherwise skip `devDependencies` (`typescript` and `@types/*`) that `tsc` needs during `npm run build`.
+
+### Free Plan Caveat
+> **Important:** Render's **Free** plan spins down after **15 minutes of inactivity** and takes **about a minute (45–60 seconds) to wake** on the next incoming request. Because sleeping services terminate all in-process timers and `DISABLE_CRON=true` disables `node-cron`, an **external scheduler (Section 7) is mandatory, not optional**, to keep daily jobs running reliably (or upgrade to Starter to eliminate cold starts).
+
+---
+
+## 5. Production Gotchas (Read Before Setting Domains & Keys)
+
+> [!CAUTION]
+> **Gotcha 1 — `WEBAUTHN_RP_ID` Domain Lock:** `WEBAUTHN_RP_ID` **must equal the exact deployed frontend hostname** (no `https://`, no port, no trailing slash — e.g. `agribook.vercel.app` or `app.agribook.in`). Registered fingerprint/WebAuthn credentials are cryptographically bound to this RP ID by the browser. Changing the domain later — including switching from `*.vercel.app` to a custom domain — **invalidates every registered fingerprint device**, and all users must click `"Unlock with fingerprint"` again after signing in with their PIN.
+
+> [!CAUTION]
+> **Gotcha 2 — `VAPID_PUBLIC_KEY` / `VITE_VAPID_PUBLIC_KEY` Pair Lock:** `VAPID_PUBLIC_KEY` on Render and `VITE_VAPID_PUBLIC_KEY` on Vercel **must be the exact same public key paired with `VAPID_PRIVATE_KEY`**. Vite bakes `VITE_*` variables into static JavaScript bundles at build time. Changing `VAPID_PUBLIC_KEY` on the server without redeploying Vercel causes Web Push subscription registration to **fail silently** on client browsers (and any existing subscriptions signed against the old key will stop delivering until re-subscribed).
+
+---
+
+## 6. Complete Environment Variable Reference
+
+Every server variable is validated by `server/src/config/env.ts`. **The server refuses to boot (`process.exit(1)`) if a required variable is missing or if a forbidden production variable (`SEED_ADMIN_PIN`, `ALLOW_DEMO_SEED=true`) is set.**
+
+- `NODE_ENV`: Runtime mode (`production` on Render); example `production`.
+- `PORT`: **Supplied automatically by Render** (Express binds `process.env.PORT`; do not hardcode a conflicting port in production dashboards); example `3000`.
+- `MONGODB_URI`: MongoDB Atlas connection string with database name; example `mongodb+srv://user:pass@cluster.mongodb.net/agribook?retryWrites=true&w=majority`.
+- `JWT_SECRET`: Access token signing secret (16+ chars, never placeholder); generate via `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`.
+- `JWT_REFRESH_SECRET`: Refresh token signing secret (must differ from `JWT_SECRET`); generate via `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`.
+- `CLIENT_ORIGIN`: Exact deployed frontend HTTPS origin(s), comma-separated, never `*` in production; example `https://your-app.vercel.app`.
+- `VAPID_PUBLIC_KEY`: Self-hosted Web Push public key matching `VITE_VAPID_PUBLIC_KEY`; generate via `npx --prefix server web-push generate-vapid-keys`.
+- `VAPID_PRIVATE_KEY`: Self-hosted Web Push private key paired with `VAPID_PUBLIC_KEY`; generate via `npx --prefix server web-push generate-vapid-keys`.
+- `VAPID_SUBJECT`: Contact `mailto:` or HTTPS URL sent in VAPID headers; example `mailto:support@agribook.app`.
+- `WEBAUTHN_RP_ID`: Deployed frontend hostname for fingerprint unlock (no scheme/path); example `your-app.vercel.app`.
+- `VITE_VAPID_PUBLIC_KEY`: **(Vercel client env var — set before first build)** Public VAPID key identical to `VAPID_PUBLIC_KEY`; example `BAT8...`.
+- `JOB_SECRET`: Shared secret required in `x-job-secret` header for `/api/v1/jobs/run/:job`; generate via `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`.
+- `DISABLE_CRON`: Disables in-process `node-cron` so Render instances rely cleanly on external HTTP cron; set to `"true"`.
+- `TRUST_PROXY`: Express reverse-proxy hop count so rate limiting reads client `X-Forwarded-For`; set to `"1"` on Render.
+- `RATE_LIMIT_GLOBAL`: Global IP rate limit per 15 minutes; default `300` in production (`5000` in development).
+- `RATE_LIMIT_LOGIN`: Failed login attempts allowed per 15 minutes per IP+phone; default `5` in production (`50` in development).
+- `APMC_API_KEY`: Optional free data.gov.in Agmarknet API key for daily mandi prices; leave blank if unregistered (`"no_key"` skip logged).
+- `APMC_RESOURCE_ID`: data.gov.in Agmarknet dataset resource UUID; default `9ef84268-d588-465a-a308-a864a43d0070`.
+- `MARKET_DAILY_SYNC_BUDGET`: Daily limit on live/manual mandi sync runs per UTC day; default `200`.
+- `WEATHER_API_KEY`: Optional OpenWeatherMap API key (falls back cleanly to free NASA POWER forecast when blank); example `""`.
+- `UPLOAD_DRIVER`: Photo storage driver (`s3` on Render, `local` on localhost); example `s3`.
+- `UPLOAD_DIR`: Local upload folder when `UPLOAD_DRIVER=local`; default `uploads`.
+- `UPLOAD_PUBLIC_BASE_URL`: Optional base URL prefix for local uploads behind a reverse proxy; default `""`.
+- `S3_ENDPOINT`: S3-compatible endpoint URL (Cloudflare R2 / Backblaze B2; blank for AWS S3); example `https://<acct>.r2.cloudflarestorage.com`.
+- `S3_REGION`: Storage region (`auto` for Cloudflare R2); default `auto`.
+- `S3_BUCKET`: Bucket name for uploaded receipts and bills; example `agribook-uploads`.
+- `S3_ACCESS_KEY_ID`: Bucket API access key ID; example `<token_access_key>`.
+- `S3_SECRET_ACCESS_KEY`: Bucket API secret access key; example `<token_secret_key>`.
+- `S3_PUBLIC_BASE_URL`: Public HTTPS CDN/bucket URL returned in `bill_photo_url` / `receipt_photo_url`; example `https://pub-xxxx.r2.dev`.
+- `S3_FORCE_PATH_STYLE`: Use path-style S3 URLs (`true` for R2/B2/MinIO, `false` for AWS S3); default `true`.
+- `WHATSAPP_PROVIDER`: Optional WhatsApp notification provider (`noop`, `gupshup`, or `msg91`); default `noop` (disabled/free).
+- `WHATSAPP_API_KEY`: Optional WhatsApp gateway API key; default `""` (not required).
+- `WHATSAPP_SENDER`: WhatsApp sender label when enabled; default `AgriBook`.
+- `WHATSAPP_TEMPLATE_NAMESPACE`: Optional WhatsApp template namespace for `msg91`; default `""`.
+- `SEED_ADMIN_PHONE`: Optional phone used only when running the laptop seed CLI; leave unset on Render (`""`).
+- `SEED_ADMIN_PIN`: **MUST BE EMPTY / UNSET IN PRODUCTION** — server refuses to start in `NODE_ENV=production` if set.
+- `ALLOW_DEMO_SEED`: **MUST BE EMPTY / `"false"` IN PRODUCTION** — server refuses to start in `NODE_ENV=production` if `"true"`.
+
+---
+
+## 7. Vercel Setup (Frontend PWA)
+
+1. Update [`vercel.json`](../vercel.json) so `/api/(.*)` points to your exact Render service URL:
+   ```json
+   {
+     "source": "/api/(.*)",
+     "destination": "https://<your-render-service>.onrender.com/api/$1"
+   }
+   ```
+2. Open [vercel.com](https://vercel.com) -> **Add New -> Project** -> import the repository:
+   - **Framework Preset:** `Vite`
+   - **Root Directory:** **repository root** (`./` — **do NOT** set it to `client`, because [`vercel.json`](../vercel.json) at the repo root runs `cd client && npm ci && npm run build` and outputs `client/dist`).
+3. Under **Environment Variables**, set the **only** client build variable **before triggering the first build**:
+   - `VITE_VAPID_PUBLIC_KEY` = exact same string as `VAPID_PUBLIC_KEY` on Render.
+4. Deploy. Go back to Render and set `CLIENT_ORIGIN` and `WEBAUTHN_RP_ID` to the Vercel HTTPS domain.
+
+### How the `/api` rewrite works & common failure signature
+- **Same-origin proxy:** The React app sends all API calls relatively to `/api/v1/...`. Vercel's rewrite proxies `/api/*` directly to Render, so the browser never performs a cross-origin XHR/fetch request and CORS preflight does not apply.
+- **Wrong hostname failure signature:** If the Render hostname in [`vercel.json`](../vercel.json) is misspelled or points to a non-existent Render service, the SPA shell still loads normally from Vercel's CDN, `/api/*` requests fail or return `index.html` fallback content, and **every dashboard/list loads cleanly as an empty screen showing blank numbers**.
+
+---
+
+## 8. External Scheduler Setup (`DISABLE_CRON=true`)
+
+With `DISABLE_CRON=true` set on Render, **nothing runs automatically on any schedule unless an external scheduler (such as [cron-job.org](https://cron-job.org/)) triggers the HTTP job endpoint**.
+
+Configure **all six** supported jobs in `SUPPORTED_JOBS` with:
+- **HTTP Method:** `POST`
+- **Timezone:** `Asia/Kolkata` (IST)
+- **Required Header:** `x-job-secret: <JOB_SECRET>`
+
+| Job | Schedule (IST) | Cron Expression (IST) | Method | URL | Header |
+| --- | --- | --- | --- | --- | --- |
+| `mandi-sync` | 08:30 IST daily | `30 8 * * *` | `POST` | `https://<render-host>/api/v1/jobs/run/mandi-sync` | `x-job-secret: <JOB_SECRET>` |
+| `mandi-retention` | 08:45 IST daily | `45 8 * * *` | `POST` | `https://<render-host>/api/v1/jobs/run/mandi-retention` | `x-job-secret: <JOB_SECRET>` |
+| `expire-requests` | Every hour at `:00` IST | `0 * * * *` | `POST` | `https://<render-host>/api/v1/jobs/run/expire-requests` | `x-job-secret: <JOB_SECRET>` |
+| `overdue-receivables` | 09:15 IST daily | `15 9 * * *` | `POST` | `https://<render-host>/api/v1/jobs/run/overdue-receivables` | `x-job-secret: <JOB_SECRET>` |
+| `monthly-summary` | 09:00 IST on 1st of month | `0 9 1 * *` | `POST` | `https://<render-host>/api/v1/jobs/run/monthly-summary` | `x-job-secret: <JOB_SECRET>` |
+| `daily-expense-reminder` | 19:00 IST daily | `0 19 * * *` | `POST` | `https://<render-host>/api/v1/jobs/run/daily-expense-reminder` | `x-job-secret: <JOB_SECRET>` |
+
+> Keep external cron timeouts >= 30s so jobs wake a sleeping Render Free instance cleanly and still receive `202 Accepted` (`{ "data": { "run_id": "...", "job": "...", "accepted_at": "..." } }`).
+
+---
+
+## 9. Seeding From a Laptop (Never on Render)
+
+Run one-time initial seeding from your workstation against the Atlas URI so `SEED_ADMIN_PIN` and `ALLOW_DEMO_SEED` are **never** stored on Render:
+
+```bash
+# 1. Seed Maharashtra village gazetteer, crop masters, and global categories
+MONGODB_URI="<ATLAS_URI>" PORT=3000 JWT_SECRET="<TEMP_32_HEX>" JWT_REFRESH_SECRET="<TEMP_32_HEX>" CLIENT_ORIGIN="https://<your-vercel-domain>" \
+  npm --prefix server run seed:villages
+
+# 2. Seed initial Super Admin account (production)
+MONGODB_URI="<ATLAS_URI>" PORT=3000 JWT_SECRET="<TEMP_32_HEX>" JWT_REFRESH_SECRET="<TEMP_32_HEX>" CLIENT_ORIGIN="https://<your-vercel-domain>" \
+  SEED_ADMIN_PHONE="9999999999" SEED_ADMIN_PIN="<STRONG_TEMPORARY_PIN>" \
+  npm --prefix server run seed
+
+# 3. Optional staging/sandbox demo farm ONLY (NEVER run against a live customer database; it deletes and recreates Shivneri Farms)
+MONGODB_URI="<STAGING_ATLAS_URI>" PORT=3000 JWT_SECRET="<TEMP_32_HEX>" JWT_REFRESH_SECRET="<TEMP_32_HEX>" CLIENT_ORIGIN="https://<your-staging-domain>" \
+  NODE_ENV=development ALLOW_DEMO_SEED=true \
+  npm --prefix server run seed:demo
+```
+
+**Why seeding must NOT run on the server:**
+1. `server/src/config/env.ts` explicitly rejects `NODE_ENV=production` startup whenever `SEED_ADMIN_PIN` is non-empty or `ALLOW_DEMO_SEED=true`, preventing default/static admin credentials from lingering in container env vars.
+2. `seed-demo.ts` destructively deletes and recreates its tenant dataset (`Shivneri Farms`); blocking `NODE_ENV=production` prevents accidental data wipe in production.
+
+---
+
+## 10. Five Post-Deploy Smoke Checks
+
+Run these five checks after every deployment:
+
+1. **Readiness probe (`GET /api/v1/health/ready`):** Verify Render responds `HTTP 200` with `{"data":{"status":"ready","db":"connected",...}}` (both direct Render URL and proxied `https://<vercel-host>/api/v1/health/ready`).
+2. **Vercel rewrite JSON check:** Open `https://<vercel-host>/login` and verify `https://<vercel-host>/api/v1/health` returns JSON (not HTML `index.html`) and renders populated login/home screens with zero blank dashboard numbers once signed in.
+3. **Job endpoint auth + enqueue:** Confirm `POST https://<render-host>/api/v1/jobs/run/mandi-sync` returns `401` without `x-job-secret`, and returns `202 Accepted` when sent with `-H "x-job-secret: $JOB_SECRET"`.
+4. **Auth, session & security flows:** Log in via PIN on the deployed HTTPS Vercel URL, confirm `Stay signed in` stores the refresh token cleanly, grant notifications or tap `"Send test notification"` in Settings, and verify `"Unlock with fingerprint"` registers against the exact `WEBAUTHN_RP_ID`.
+5. **Storage & photo persistence:** Upload a test bill photo on a draft expense (or run `npm --prefix server run storage:check` with production S3 env vars) and confirm `bill_photo_url` is a reachable `https://` R2/S3 URL that opens cleanly after a browser refresh.

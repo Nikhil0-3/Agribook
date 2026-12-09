@@ -135,7 +135,6 @@ async function runCli() {
   try {
     const report = await backfillOrchardCropYears({ force });
     logger.info(report, 'Orchard crop_year backfill complete');
-    console.log(JSON.stringify(report, null, 2));
   } finally {
     await mongoose.disconnect();
   }

@@ -3,6 +3,7 @@ import path from 'path';
 import axios from 'axios';
 import express from 'express';
 import { env } from '../config/env.js';
+import { logger } from '../config/logger.js';
 import { getActiveStorageDriver } from '../services/storage.service.js';
 
 // Minimal valid 1x1 JPEG image bytes
@@ -58,7 +59,7 @@ async function main() {
 
   let uploadedKey: string | null = null;
   try {
-    console.log(`Storage check starting (driver=${driver.name})`);
+    logger.info({ driver: driver.name }, 'Storage check starting');
 
     const putRes = await driver.putObject({
       key,
@@ -67,11 +68,19 @@ async function main() {
       requestOrigin
     });
     uploadedKey = putRes.key;
-    console.log(`1. PUT succeeded -> key=${putRes.key} bytes=${putRes.size_bytes} url=${putRes.url}`);
+    logger.info(
+      { key: putRes.key, bytes: putRes.size_bytes, url: putRes.url },
+      '1. Storage PUT succeeded'
+    );
 
     const headRes = await axios.head(putRes.url, { timeout: 15000 });
-    console.log(
-      `2. HEAD succeeded -> status=${headRes.status} content-type=${headRes.headers['content-type'] ?? ''} content-length=${headRes.headers['content-length'] ?? ''}`
+    logger.info(
+      {
+        status: headRes.status,
+        content_type: headRes.headers['content-type'] ?? '',
+        content_length: headRes.headers['content-length'] ?? ''
+      },
+      '2. Storage HEAD succeeded'
     );
 
     const getRes = await axios.get<ArrayBuffer>(putRes.url, {
@@ -84,11 +93,14 @@ async function main() {
         `Fetched bytes mismatch: expected ${TINY_JPEG_BYTES.length} bytes, got ${fetchedBuf.length}`
       );
     }
-    console.log(`3. GET succeeded -> status=${getRes.status} verified=${fetchedBuf.length} bytes exact match`);
+    logger.info(
+      { status: getRes.status, bytes: fetchedBuf.length },
+      '3. Storage GET succeeded with exact byte match'
+    );
 
     await driver.deleteObject(putRes.key);
     uploadedKey = null;
-    console.log(`4. DELETE succeeded -> key=${putRes.key}`);
+    logger.info({ key: putRes.key }, '4. Storage DELETE succeeded');
 
     let postDeleteStatus: number | string = 'ERR';
     try {
@@ -97,17 +109,18 @@ async function main() {
     } catch (err) {
       postDeleteStatus = axios.isAxiosError(err) ? (err.response?.status ?? 'ERR') : 'ERR';
     }
-    console.log(`5. Post-DELETE HEAD -> status=${postDeleteStatus}`);
+    logger.info({ status: postDeleteStatus }, '5. Post-DELETE HEAD checked');
 
     if (driver.name === 'local') {
-      console.log(
-        'PASS (local driver): All checks passed. Note: Real S3/R2/B2 bucket check is outstanding (UPLOAD_DRIVER=local).'
+      logger.info(
+        { driver: driver.name },
+        'PASS (local driver): All checks passed. Real S3/R2/B2 bucket check outstanding.'
       );
     } else {
-      console.log('PASS (s3 driver): Real provider storage round-trip verified.');
+      logger.info({ driver: driver.name }, 'PASS (s3 driver): Real provider storage round-trip verified.');
     }
   } catch (err) {
-    console.error(`FAIL (driver=${driver.name}): ${formatProviderError(err)}`);
+    logger.error({ driver: driver.name, err: formatProviderError(err) }, 'FAIL: Storage check failed');
     if (uploadedKey) {
       try {
         await driver.deleteObject(uploadedKey);
