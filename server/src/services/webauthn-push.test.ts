@@ -148,6 +148,34 @@ describe('WebAuthn biometric unlock and Web Push daily reminder rules', () => {
     expect(typeof optBody.data?.challenge).toBe('string');
     expect(optBody.data?.user?.name).toBe(ownerMrPhone);
 
+    // Host mismatch against WEBAUTHN_RP_ID must fail loudly at registration time
+    const badHostRes = await fetch(`${baseUrl}/auth/webauthn/register/options`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+        Origin: 'https://wrong-host.example'
+      }
+    });
+    expect(badHostRes.status).toBe(400);
+    const badHostBody = (await badHostRes.json()) as { error?: { code?: string } };
+    expect(badHostBody.error?.code).toBe('WEBAUTHN_RP_ID_MISMATCH');
+
+    // Client assertion failure diagnostic endpoint logs cleanly without exposing errors in UI
+    const failLogRes = await fetch(`${baseUrl}/auth/webauthn/failure-log`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        credential_id: 'cred-test-failure',
+        error_name: 'NotAllowedError',
+        reason: 'User cancelled biometric prompt',
+        stage: 'authentication'
+      })
+    });
+    expect(failLogRes.status).toBe(200);
+    const failLogBody = (await failLogRes.json()) as { data?: { logged?: boolean } };
+    expect(failLogBody.data?.logged).toBe(true);
+
     // Seed stored device credential directly to test list, assertion challenge against valid refresh token, and DELETE
     const fakeCredId = `cred_${crypto.randomUUID()}`;
     await WebAuthnCredential.create({

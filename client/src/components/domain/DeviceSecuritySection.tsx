@@ -8,7 +8,8 @@ import {
   getStoredBiometricDevice,
   isBasicWebAuthnSupported,
   listServerWebAuthnCredentials,
-  registerBiometricCredential
+  registerBiometricCredential,
+  reportWebAuthnFailure
 } from '../../lib/webauthn';
 import {
   fetchPushStatus,
@@ -27,8 +28,11 @@ export function DeviceSecuritySection({ showPush = true }: { showPush?: boolean 
   const accessToken = useAuthStore((s) => s.accessToken);
 
   const [webAuthnSupported] = useState(() => isBasicWebAuthnSupported());
-  const [localBiometric, setLocalBiometric] = useState(() => getStoredBiometricDevice());
+  const [localBiometric, setLocalBiometric] = useState(() => getStoredBiometricDevice(user?.id));
   const [serverCredCount, setServerCredCount] = useState(0);
+  const [registeredAt, setRegisteredAt] = useState<string | null>(
+    () => getStoredBiometricDevice(user?.id)?.registeredAt ?? null
+  );
   const [registeringBio, setRegisteringBio] = useState(false);
   const [forgetConfirmOpen, setForgetConfirmOpen] = useState(false);
   const [forgettingBio, setForgettingBio] = useState(false);
@@ -43,14 +47,23 @@ export function DeviceSecuritySection({ showPush = true }: { showPush?: boolean 
   const [sendingTestPush, setSendingTestPush] = useState(false);
 
   useEffect(() => {
+    const currentLocal = getStoredBiometricDevice(user?.id);
+    setLocalBiometric(currentLocal);
+    setRegisteredAt(currentLocal?.registeredAt ?? null);
     if (!accessToken || !user) return;
     void listServerWebAuthnCredentials(accessToken)
       .then((creds) => {
         setServerCredCount(creds.length);
-        const currentLocal = getStoredBiometricDevice();
+        const matching = currentLocal
+          ? creds.find((c) => c.credential_id === currentLocal.credentialId)
+          : creds[0];
+        if (matching?.created_at) {
+          setRegisteredAt(matching.created_at);
+        }
         if (currentLocal && creds.length === 0) {
-          clearStoredBiometricDevice();
+          clearStoredBiometricDevice(user.id);
           setLocalBiometric(null);
+          setRegisteredAt(null);
         }
       })
       .catch(() => undefined);
@@ -66,6 +79,10 @@ export function DeviceSecuritySection({ showPush = true }: { showPush?: boolean 
 
   const isRegisteredOnThisDevice =
     Boolean(localBiometric && localBiometric.userId === user.id) || serverCredCount > 0;
+  const formattedRegisteredDate =
+    registeredAt && !Number.isNaN(new Date(registeredAt).getTime())
+      ? new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).format(new Date(registeredAt))
+      : null;
 
   const handleEnableBiometric = async () => {
     if (!accessToken || !user) return;
@@ -78,10 +95,21 @@ export function DeviceSecuritySection({ showPush = true }: { showPush?: boolean 
         userName: user.name
       });
       setLocalBiometric(saved);
+      setRegisteredAt(saved.registeredAt);
       setServerCredCount((c) => Math.max(1, c));
       notify.success(t('biometric.enabledToast'));
-    } catch {
-      // Cancelled biometric prompts fail silently without blocking the user
+    } catch (err) {
+      const isCancelled =
+        err instanceof Error && (err.name === 'NotAllowedError' || err.name === 'AbortError');
+      const normalized = extractNormalizedError(err);
+      void reportWebAuthnFailure({
+        errorName: err instanceof Error ? err.name : normalized.code,
+        reason: normalized.message,
+        stage: 'registration'
+      });
+      if (!isCancelled) {
+        notify.error(normalized.message);
+      }
     } finally {
       setRegisteringBio(false);
     }
@@ -91,8 +119,9 @@ export function DeviceSecuritySection({ showPush = true }: { showPush?: boolean 
     if (!accessToken) return;
     setForgettingBio(true);
     try {
-      await forgetCurrentBiometricDevice(accessToken);
+      await forgetCurrentBiometricDevice(accessToken, user.id);
       setLocalBiometric(null);
+      setRegisteredAt(null);
       setServerCredCount(0);
       setForgetConfirmOpen(false);
       notify.success(t('biometric.forgotToast'));
@@ -189,6 +218,11 @@ export function DeviceSecuritySection({ showPush = true }: { showPush?: boolean 
                       ? t('biometric.activeOnDevice')
                       : t('biometric.notEnabledHint')}
                 </div>
+                {isRegisteredOnThisDevice && formattedRegisteredDate ? (
+                  <div className="text-xs text-brand-700 font-medium">
+                    {t('biometric.registeredOnDevice', { date: formattedRegisteredDate })}
+                  </div>
+                ) : null}
                 {serverCredCount > 0 ? (
                   <div className="flex items-center gap-1.5 text-xs text-ink-500">
                     <Smartphone className="w-3.5 h-3.5" aria-hidden="true" />

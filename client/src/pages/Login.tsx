@@ -1,5 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link, Navigate, useNavigate } from 'react-router-dom';
+import axios from 'axios';
 import { Delete, Fingerprint, KeyRound, Phone, ShieldCheck } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Checkbox, notify } from '../components/ui';
@@ -7,8 +8,10 @@ import { LanguageToggle } from '../components/ui/LanguageToggle';
 import { getFirstAccessibleRoute } from '../lib/permissions';
 import {
   getStoredBiometricDevice,
+  getStoredBiometricDeviceForRefreshToken,
   isBiometricUnlockSupported,
   registerBiometricCredential,
+  reportWebAuthnFailure,
   unlockWithBiometricCredential
 } from '../lib/webauthn';
 import { ApiClientError, useAuthStore, type SessionPayload } from '../stores/authStore';
@@ -46,7 +49,10 @@ export default function Login() {
   const [holdRedirect, setHoldRedirect] = useState(false);
   const [biometricBusy, setBiometricBusy] = useState(false);
   const [postLoginSession, setPostLoginSession] = useState<SessionPayload | null>(null);
-  const [biometricDevice, setBiometricDevice] = useState(() => getStoredBiometricDevice());
+  const [biometricDevice, setBiometricDevice] = useState(() =>
+    getStoredBiometricDeviceForRefreshToken(refreshToken)
+  );
+  const autoSwitchedToBiometricRef = useRef(false);
 
   const [phoneError, setPhoneError] = useState('');
   const [pinError, setPinError] = useState('');
@@ -54,15 +60,25 @@ export default function Login() {
   const [passwordError, setPasswordError] = useState('');
 
   useEffect(() => {
+    if (user) {
+      autoSwitchedToBiometricRef.current = false;
+      return;
+    }
     let active = true;
-    const bio = getStoredBiometricDevice();
+    const bio = getStoredBiometricDeviceForRefreshToken(refreshToken);
     setBiometricDevice(bio);
-    if (!user && bio && refreshToken) {
-      void isBiometricUnlockSupported().then((supported) => {
-        if (!active || !supported) return;
-        setPhone((prev) => prev || bio.phone);
-        setMode((current) => (current === 'pin' ? 'biometricUnlock' : current));
-      });
+    if (bio && refreshToken) {
+      if (!autoSwitchedToBiometricRef.current) {
+        void isBiometricUnlockSupported().then((supported) => {
+          if (!active || !supported) return;
+          autoSwitchedToBiometricRef.current = true;
+          setPhone((prev) => prev || bio.phone);
+          setMode((current) => (current === 'pin' ? 'biometricUnlock' : current));
+        });
+      }
+    } else {
+      autoSwitchedToBiometricRef.current = false;
+      setMode((current) => (current === 'biometricUnlock' ? 'pin' : current));
     }
     return () => {
       active = false;
@@ -137,8 +153,8 @@ export default function Login() {
         setHoldRedirect(false);
       } else {
         const bioSupported = await isBiometricUnlockSupported();
-        const existing = getStoredBiometricDevice();
-        if (bioSupported && (!existing || existing.userId !== session.user.id)) {
+        const existing = getStoredBiometricDevice(session.user.id);
+        if (bioSupported && !existing) {
           setPostLoginSession(session);
           setMode('offerBiometric');
           setHoldRedirect(false);
@@ -253,17 +269,47 @@ export default function Login() {
       setMode('pin');
       return;
     }
+    const activeMarker = biometricDevice ?? getStoredBiometricDeviceForRefreshToken(refreshToken);
     setBiometricBusy(true);
     try {
       const session = await unlockWithBiometricCredential({
         refreshToken,
-        credentialId: biometricDevice?.credentialId
+        credentialId: activeMarker?.credentialId
       });
       applyBiometricSession(session);
       navigate(getFirstAccessibleRoute(session.capabilities, session.user.role), { replace: true });
-    } catch {
-      // Cancelled prompt, unsupported hardware, or revoked session silently falls back to the PIN pad
-      clearBiometricLockToken();
+    } catch (err) {
+      let errorName = 'Error';
+      let reason = 'WebAuthn assertion failed';
+      let status: number | undefined;
+      let code: string | undefined;
+
+      if (axios.isAxiosError(err)) {
+        status = err.response?.status;
+        const body = err.response?.data as { error?: { code?: string; message?: string } } | undefined;
+        code = body?.error?.code;
+        errorName = code ?? `HTTP_${status ?? 'ERR'}`;
+        reason = body?.error?.message ?? err.message;
+      } else if (err instanceof Error) {
+        errorName = err.name || 'Error';
+        reason = err.message || err.name;
+      }
+
+      void reportWebAuthnFailure({
+        credentialId: activeMarker?.credentialId,
+        errorName,
+        reason,
+        stage: 'authentication'
+      });
+
+      // Only discard the refresh token if the server explicitly rejected it;
+      // user/browser cancel (NotAllowedError) leaves the session token intact for retry or PIN fallback.
+      if (status === 401 && code === 'UNAUTHENTICATED') {
+        clearBiometricLockToken();
+      }
+      if (activeMarker?.phone) {
+        setPhone((prev) => prev || activeMarker.phone);
+      }
       setMode('pin');
     } finally {
       setBiometricBusy(false);
@@ -289,11 +335,28 @@ export default function Login() {
       });
       setBiometricDevice(saved);
       notify.success(t('biometric.enabledToast'));
-    } catch {
-      // Cancelled prompt still completes sign-in cleanly without showing a scary error
+      navigate(getFirstAccessibleRoute(activeCaps, activeUser.role), { replace: true });
+    } catch (err) {
+      const isCancelled =
+        err instanceof Error && (err.name === 'NotAllowedError' || err.name === 'AbortError');
+      let errorName = err instanceof Error ? err.name : 'Error';
+      let reason = err instanceof Error ? err.message : 'Biometric registration failed';
+      if (axios.isAxiosError(err)) {
+        const body = err.response?.data as { error?: { code?: string; message?: string } } | undefined;
+        errorName = body?.error?.code ?? errorName;
+        reason = body?.error?.message ?? reason;
+      }
+      void reportWebAuthnFailure({
+        errorName,
+        reason,
+        stage: 'registration'
+      });
+      if (!isCancelled) {
+        notify.error(reason);
+      }
+      navigate(getFirstAccessibleRoute(activeCaps, activeUser.role), { replace: true });
     } finally {
       setBiometricBusy(false);
-      navigate(getFirstAccessibleRoute(activeCaps, activeUser.role), { replace: true });
     }
   };
 

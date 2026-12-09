@@ -2,13 +2,12 @@ import axios from 'axios';
 import i18n from 'i18next';
 import { create } from 'zustand';
 import { ROLE_PERMISSIONS, type Capability, type UserRole } from '../lib/permissions';
-import { getStoredBiometricDevice } from '../lib/webauthn';
+import { getStoredBiometricDeviceForRefreshToken } from '../lib/webauthn';
 
 const REFRESH_STORAGE_KEY = 'krishios_refresh_token';
 const LANG_STORAGE_KEY = 'krishios_lang';
 const IMPERSONATION_STORAGE_KEY = 'krishios_impersonation';
 const STAY_SIGNED_IN_KEY = 'agribook_stay_signed_in';
-const TAB_UNLOCKED_KEY = 'agribook_tab_unlocked';
 
 export interface ImpersonationSessionInfo {
   superadminToken: string;
@@ -223,9 +222,6 @@ function applySession(
   staySignedIn = readStaySignedInPreference()
 ): void {
   writeStoredRefreshToken(session.refresh_token, staySignedIn);
-  if (typeof window !== 'undefined') {
-    window.sessionStorage.setItem(TAB_UNLOCKED_KEY, '1');
-  }
   syncUserLanguage(session.user);
   const capabilities =
     session.capabilities?.length > 0
@@ -254,7 +250,6 @@ function clearSession(set: (partial: Partial<AuthState>) => void): void {
   writeStoredRefreshToken(null);
   if (typeof window !== 'undefined') {
     window.sessionStorage.removeItem(IMPERSONATION_STORAGE_KEY);
-    window.sessionStorage.removeItem(TAB_UNLOCKED_KEY);
   }
   sessionResetHandler?.();
   set({
@@ -514,10 +509,8 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       set({ loading: false });
       return;
     }
-    const biometric = getStoredBiometricDevice();
-    const tabUnlocked =
-      typeof window !== 'undefined' && window.sessionStorage.getItem(TAB_UNLOCKED_KEY) === '1';
-    if (biometric && !tabUnlocked) {
+    const biometric = getStoredBiometricDeviceForRefreshToken(stored);
+    if (biometric) {
       set({ refreshToken: stored, loading: false });
       return;
     }

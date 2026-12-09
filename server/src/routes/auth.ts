@@ -22,6 +22,7 @@ import {
   createWebAuthnAuthenticationOptions,
   createWebAuthnRegistrationOptions,
   listUserWebAuthnCredentials,
+  logClientWebAuthnFailure,
   removeUserWebAuthnCredential,
   verifyWebAuthnAuthentication,
   verifyWebAuthnRegistration
@@ -146,6 +147,26 @@ const webAuthnLoginVerifySchema = z.object({
   response: z.record(z.unknown())
 });
 
+const webAuthnFailureLogSchema = z.object({
+  credential_id: z.string().trim().max(300).optional(),
+  error_name: z.string().trim().max(120).optional(),
+  reason: z.string().trim().min(1).max(500),
+  stage: z.enum(['registration', 'authentication']).optional()
+});
+
+function getWebAuthnRequestMeta(req: {
+  get(name: string): string | undefined;
+  ip?: string;
+}) {
+  return {
+    origin: req.get('origin') ?? undefined,
+    host: req.get('host') ?? undefined,
+    forwardedHost: req.get('x-forwarded-host') ?? undefined,
+    ip: req.ip,
+    userAgent: req.get('user-agent') ?? ''
+  };
+}
+
 router.get(
   '/webauthn/credentials',
   authenticate,
@@ -161,12 +182,10 @@ router.post(
   authenticate,
   asyncHandler(async (req, res) => {
     const scope = getScope(req);
-    const options = await createWebAuthnRegistrationOptions(scope.userId, {
-      origin: req.get('origin') ?? undefined,
-      host: req.get('host') ?? undefined,
-      ip: req.ip,
-      userAgent: req.get('user-agent') ?? ''
-    });
+    const options = await createWebAuthnRegistrationOptions(
+      scope.userId,
+      getWebAuthnRequestMeta(req)
+    );
     ok(res, options);
   })
 );
@@ -181,12 +200,7 @@ router.post(
       scope.userId,
       body.response as unknown as RegistrationResponseJSON,
       body.device_label,
-      {
-        origin: req.get('origin') ?? undefined,
-        host: req.get('host') ?? undefined,
-        ip: req.ip,
-        userAgent: req.get('user-agent') ?? ''
-      }
+      getWebAuthnRequestMeta(req)
     );
     ok(res, saved, undefined, 201);
   })
@@ -197,10 +211,11 @@ router.delete(
   authenticate,
   asyncHandler(async (req, res) => {
     const scope = getScope(req);
-    const result = await removeUserWebAuthnCredential(scope.userId, String(req.params.id ?? ''), {
-      ip: req.ip,
-      userAgent: req.get('user-agent') ?? ''
-    });
+    const result = await removeUserWebAuthnCredential(
+      scope.userId,
+      String(req.params.id ?? ''),
+      getWebAuthnRequestMeta(req)
+    );
     ok(res, result);
   })
 );
@@ -213,12 +228,7 @@ router.post(
     const options = await createWebAuthnAuthenticationOptions(
       body.refresh_token,
       body.credential_id,
-      {
-        origin: req.get('origin') ?? undefined,
-        host: req.get('host') ?? undefined,
-        ip: req.ip,
-        userAgent: req.get('user-agent') ?? ''
-      }
+      getWebAuthnRequestMeta(req)
     );
     ok(res, options);
   })
@@ -232,14 +242,19 @@ router.post(
     const session = await verifyWebAuthnAuthentication(
       body.refresh_token,
       body.response as unknown as AuthenticationResponseJSON,
-      {
-        origin: req.get('origin') ?? undefined,
-        host: req.get('host') ?? undefined,
-        ip: req.ip,
-        userAgent: req.get('user-agent') ?? ''
-      }
+      getWebAuthnRequestMeta(req)
     );
     ok(res, session);
+  })
+);
+
+router.post(
+  '/webauthn/failure-log',
+  loginLimiter,
+  asyncHandler(async (req, res) => {
+    const body = webAuthnFailureLogSchema.parse(req.body);
+    await logClientWebAuthnFailure(body, getWebAuthnRequestMeta(req));
+    ok(res, { logged: true });
   })
 );
 

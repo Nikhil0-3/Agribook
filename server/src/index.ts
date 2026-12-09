@@ -137,7 +137,14 @@ async function start(): Promise<void> {
   }
 
   server = app.listen(env.PORT, () => {
-    logger.info({ port: env.PORT, env: env.NODE_ENV }, `${APP_NAME} API listening`);
+    logger.info(
+      {
+        port: env.PORT,
+        env: env.NODE_ENV,
+        webauthn_rp_id: env.WEBAUTHN_RP_ID
+      },
+      `${APP_NAME} API listening`
+    );
   });
   if (env.disableCron) {
     logger.info({ disable_cron: true }, 'In-process node-cron jobs disabled via DISABLE_CRON=true');

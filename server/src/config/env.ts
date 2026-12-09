@@ -127,6 +127,25 @@ function parseEnv() {
     }
   }
 
+  const resolvedRpId =
+    data.WEBAUTHN_RP_ID.trim() || (data.NODE_ENV === 'test' ? 'localhost' : '');
+  if (!resolvedRpId) {
+    console.error(
+      'Missing required env: WEBAUTHN_RP_ID (must be the bare deployed hostname, e.g. localhost or your-app.vercel.app)'
+    );
+    process.exit(1);
+  }
+  if (
+    resolvedRpId.includes('://') ||
+    resolvedRpId.includes('/') ||
+    resolvedRpId.includes(':')
+  ) {
+    console.error(
+      `Invalid env WEBAUTHN_RP_ID "${resolvedRpId}": must be a bare hostname with no scheme, port, or path`
+    );
+    process.exit(1);
+  }
+
   if (uploadDriver === 's3') {
     const missingS3: string[] = [];
     if (!data.S3_BUCKET) missingS3.push('S3_BUCKET');
@@ -152,8 +171,25 @@ function parseEnv() {
     process.exit(1);
   }
 
+  if (isProduction) {
+    const matchesClientOrigin = allowedOrigins.some((origin) => {
+      try {
+        return new URL(origin).hostname === resolvedRpId;
+      } catch {
+        return false;
+      }
+    });
+    if (!matchesClientOrigin) {
+      console.error(
+        `Invalid production env: WEBAUTHN_RP_ID "${resolvedRpId}" does not match any hostname in CLIENT_ORIGIN (${allowedOrigins.join(', ')})`
+      );
+      process.exit(1);
+    }
+  }
+
   return {
     ...data,
+    WEBAUTHN_RP_ID: resolvedRpId,
     UPLOAD_DRIVER: uploadDriver,
     uploadDriver,
     disableCron,

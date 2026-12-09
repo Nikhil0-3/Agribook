@@ -1554,6 +1554,7 @@
     "sectionTitle": "Fingerprint & Device Security",
     "sectionSubtitle": "Sign in quickly with your device lock without saving your PIN on this phone.",
     "activeOnDevice": "Fingerprint unlock is active on this device.",
+    "registeredOnDevice": "Registered on this device ({{date}})",
     "notEnabledHint": "Not enabled yet. Register your fingerprint or device screen lock to skip the PIN pad.",
     "unsupportedHint": "This browser or device does not support biometric passkey unlock.",
     "registeredCount": "{{count}} registered device(s) on this account",

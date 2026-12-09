@@ -9,7 +9,9 @@ import { OfflinePill } from './components/domain/OfflinePill';
 import { LoadingSkeleton } from './components/common/LoadingSkeleton';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { startSyncLifecycle } from './lib/syncEngine';
+import { getStoredBiometricDeviceForRefreshToken } from './lib/webauthn';
 import { reportPushInteraction, subscribeBrowserAndSync } from './lib/webPush';
+import { useAuthStore } from './stores/authStore';
 import { useUiStore } from './stores/uiStore';
 
 const Login = lazy(() => import('./pages/Login'));
@@ -68,6 +70,7 @@ const SuperAdminGuard = ({ children }) => {
 
 const RootEntry = () => {
   const { user, loading } = useAuth();
+  const refreshToken = useAuthStore((s) => s.refreshToken);
   if (loading) {
     return (
       <div style={{ padding: '2rem', height: '100vh' }}>
@@ -76,6 +79,9 @@ const RootEntry = () => {
     );
   }
   if (!user) {
+    if (refreshToken && getStoredBiometricDeviceForRefreshToken(refreshToken)) {
+      return <Navigate to="/login" replace />;
+    }
     return <LandingPage />;
   }
   return (

@@ -9,6 +9,7 @@ import {
 import mongoose from 'mongoose';
 import { APP_NAME } from '../config/brand.js';
 import { env } from '../config/env.js';
+import { logger } from '../config/logger.js';
 import User from '../db/models/User.js';
 import WebAuthnChallenge from '../db/models/WebAuthnChallenge.js';
 import WebAuthnCredential from '../db/models/WebAuthnCredential.js';
@@ -25,27 +26,51 @@ const CHALLENGE_TTL_MS = 5 * 60 * 1000;
 export interface WebAuthnRequestMeta {
   origin?: string;
   host?: string;
+  forwardedHost?: string;
   ip?: string;
   userAgent?: string;
 }
 
-export function resolveWebAuthnContext(meta: WebAuthnRequestMeta): {
+function extractBareHostname(rawHost?: string): string {
+  if (!rawHost) return '';
+  const first = rawHost.split(',')[0]?.trim() ?? '';
+  if (!first) return '';
+  return first.replace(/:\d+$/, '').toLowerCase();
+}
+
+export function resolveWebAuthnContext(
+  meta: WebAuthnRequestMeta,
+  options: { requireMatchingHost?: boolean } = {}
+): {
   origin: string;
   rpID: string;
 } {
+  const configuredRpId = env.WEBAUTHN_RP_ID.trim();
+  if (!configuredRpId) {
+    throw new AppError(
+      500,
+      'WEBAUTHN_CONFIG_ERROR',
+      'WEBAUTHN_RP_ID is not configured on the server'
+    );
+  }
+
   const rawOrigin = meta.origin?.trim();
-  let origin = rawOrigin || env.allowedOrigins[0] || 'http://localhost:5173';
+  let rawOriginHostname = '';
+  if (rawOrigin) {
+    try {
+      rawOriginHostname = new URL(rawOrigin).hostname.toLowerCase();
+    } catch {
+      rawOriginHostname = '';
+    }
+  }
+
+  let origin = rawOrigin || env.allowedOrigins[0] || `http://${configuredRpId}:5173`;
 
   if (rawOrigin) {
     const isExplicitlyAllowed = env.allowedOrigins.includes(rawOrigin);
     let isDevLoopback = false;
     if (env.NODE_ENV !== 'production') {
-      try {
-        const parsed = new URL(rawOrigin);
-        isDevLoopback = parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1';
-      } catch {
-        isDevLoopback = false;
-      }
+      isDevLoopback = rawOriginHostname === 'localhost' || rawOriginHostname === '127.0.0.1';
     }
     if (!isExplicitlyAllowed && !isDevLoopback) {
       origin = env.allowedOrigins[0] || rawOrigin;
@@ -57,16 +82,42 @@ export function resolveWebAuthnContext(meta: WebAuthnRequestMeta): {
     }
   }
 
-  let hostname = 'localhost';
+  let fallbackOriginHostname = '';
   try {
-    hostname = new URL(origin).hostname;
+    fallbackOriginHostname = new URL(origin).hostname.toLowerCase();
   } catch {
-    hostname = 'localhost';
+    fallbackOriginHostname = '';
+  }
+
+  const requestHost =
+    (rawOrigin ? rawOriginHostname : '') ||
+    extractBareHostname(meta.forwardedHost) ||
+    extractBareHostname(meta.host) ||
+    fallbackOriginHostname;
+
+  if (
+    options.requireMatchingHost &&
+    requestHost &&
+    requestHost !== configuredRpId.toLowerCase()
+  ) {
+    logger.error(
+      {
+        configured_rp_id: configuredRpId,
+        request_host: requestHost,
+        origin
+      },
+      'WEBAUTHN_RP_ID does not match request host at registration'
+    );
+    throw new AppError(
+      400,
+      'WEBAUTHN_RP_ID_MISMATCH',
+      `WEBAUTHN_RP_ID (${configuredRpId}) does not match request host (${requestHost})`
+    );
   }
 
   return {
     origin,
-    rpID: env.WEBAUTHN_RP_ID || hostname
+    rpID: configuredRpId
   };
 }
 
@@ -79,7 +130,7 @@ export async function createWebAuthnRegistrationOptions(
     throw new AppError(404, 'NOT_FOUND', 'User not found');
   }
 
-  const { rpID } = resolveWebAuthnContext(meta);
+  const { rpID } = resolveWebAuthnContext(meta, { requireMatchingHost: true });
   const existing = await WebAuthnCredential.find({ user_id: user._id }).lean();
 
   const options = await generateRegistrationOptions({
@@ -134,7 +185,7 @@ export async function verifyWebAuthnRegistration(
     throw new AppError(400, 'VALIDATION_FAILED', 'Registration challenge missing or expired');
   }
 
-  const { origin, rpID } = resolveWebAuthnContext(meta);
+  const { origin, rpID } = resolveWebAuthnContext(meta, { requireMatchingHost: true });
 
   let verification;
   try {
@@ -267,7 +318,7 @@ export async function createWebAuthnAuthenticationOptions(
     throw new AppError(404, 'NOT_FOUND', 'No registered biometric credential for this device');
   }
 
-  const { rpID } = resolveWebAuthnContext(meta);
+  const { rpID } = resolveWebAuthnContext(meta, { requireMatchingHost: true });
   const options = await generateAuthenticationOptions({
     rpID,
     userVerification: 'preferred',
@@ -315,7 +366,7 @@ export async function verifyWebAuthnAuthentication(
     throw new AppError(401, 'WEBAUTHN_FAILED', 'Biometric unlock challenge missing or expired');
   }
 
-  const { origin, rpID } = resolveWebAuthnContext(meta);
+  const { origin, rpID } = resolveWebAuthnContext(meta, { requireMatchingHost: true });
 
   let verification;
   try {
@@ -332,11 +383,31 @@ export async function verifyWebAuthnAuthentication(
       },
       requireUserVerification: false
     });
-  } catch {
+  } catch (err) {
+    logger.warn(
+      {
+        user_id: userId,
+        credential_id: response.id,
+        rp_id: rpID,
+        origin,
+        reason: err instanceof Error ? err.message : 'verification_exception'
+      },
+      'WebAuthn assertion verification failed'
+    );
     throw new AppError(401, 'WEBAUTHN_FAILED', 'Biometric verification failed');
   }
 
   if (!verification.verified) {
+    logger.warn(
+      {
+        user_id: userId,
+        credential_id: response.id,
+        rp_id: rpID,
+        origin,
+        reason: 'verified_false'
+      },
+      'WebAuthn assertion verification failed'
+    );
     throw new AppError(401, 'WEBAUTHN_FAILED', 'Biometric verification failed');
   }
 
@@ -362,4 +433,44 @@ export async function verifyWebAuthnAuthentication(
   });
 
   return session;
+}
+
+export async function logClientWebAuthnFailure(
+  input: {
+    credential_id?: string;
+    error_name?: string;
+    reason: string;
+    stage?: 'registration' | 'authentication';
+  },
+  meta: WebAuthnRequestMeta
+): Promise<void> {
+  const credentialId = input.credential_id?.trim() ?? '';
+  let userId: string | null = null;
+  let farmId: string | null = null;
+
+  if (credentialId) {
+    const cred = await WebAuthnCredential.findOne({ credential_id: credentialId })
+      .select('user_id farm_id')
+      .lean();
+    if (cred) {
+      userId = cred.user_id.toString();
+      farmId = cred.farm_id ? cred.farm_id.toString() : null;
+    }
+  }
+
+  logger.warn(
+    {
+      user_id: userId,
+      farm_id: farmId,
+      credential_id: credentialId || null,
+      error_name: input.error_name || 'UnknownError',
+      stage: input.stage || 'authentication',
+      reason: input.reason,
+      origin: meta.origin ?? null,
+      rp_id: env.WEBAUTHN_RP_ID,
+      ip: meta.ip,
+      user_agent: meta.userAgent
+    },
+    'WebAuthn client prompt failed'
+  );
 }

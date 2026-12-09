@@ -31,6 +31,7 @@ All money fields use integer paise (`*_paise`). Dates accept `YYYY-MM-DD` (store
 | `DELETE` | `/api/v1/auth/webauthn/credentials/:id` | Authenticated | Remove caller's device WebAuthn credential ("Forget this device"). |
 | `POST` | `/api/v1/auth/webauthn/login/options` | Public (rate limited) | Verify valid `{ refresh_token, credential_id? }` and return WebAuthn authentication options. |
 | `POST` | `/api/v1/auth/webauthn/login/verify` | Public (rate limited) | Verify WebAuthn assertion for an active `{ refresh_token, response }`, rotate session tokens, and return a fresh session without requiring PIN entry. |
+| `POST` | `/api/v1/auth/webauthn/failure-log` | Public (rate limited) | Record client WebAuthn failure (`{ credential_id?, error_name?, reason, stage? }`) in server `pino` logs for diagnostics while falling back silently on UI. |
 | `POST` | `/api/v1/auth/logout` | Authenticated | Clear stored refresh token hash for the current user. |
 | `POST` | `/api/v1/auth/set-pin` | Authenticated | Set 4-digit PIN after OTP onboarding (`{ pin }`). |
 | `GET` | `/api/v1/auth/me` | Authenticated | Return `{ user, farm, capabilities }`. |

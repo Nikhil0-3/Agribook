@@ -11,7 +11,8 @@ import type {
 import axios from 'axios';
 import type { SessionPayload } from '../stores/authStore';
 
-const BIOMETRIC_DEVICE_KEY = 'agribook_biometric_device';
+const BIOMETRIC_DEVICES_KEY = 'agribook_biometric_devices';
+const LEGACY_BIOMETRIC_DEVICE_KEY = 'agribook_biometric_device';
 
 export interface StoredBiometricDevice {
   credentialId: string;
@@ -41,33 +42,108 @@ export function isBasicWebAuthnSupported(): boolean {
   return typeof window !== 'undefined' && browserSupportsWebAuthn();
 }
 
-export function getStoredBiometricDevice(): StoredBiometricDevice | null {
-  if (typeof window === 'undefined') return null;
-  const raw = window.localStorage.getItem(BIOMETRIC_DEVICE_KEY);
-  if (!raw) return null;
+export function decodeJwtUserId(token?: string | null): string | null {
+  if (!token || typeof window === 'undefined') return null;
+  const parts = token.split('.');
+  if (parts.length < 2 || !parts[1]) return null;
   try {
-    const parsed = JSON.parse(raw) as Partial<StoredBiometricDevice>;
-    if (!parsed.credentialId || !parsed.userId) return null;
-    return {
-      credentialId: parsed.credentialId,
-      userId: parsed.userId,
-      phone: parsed.phone ?? '',
-      userName: parsed.userName ?? '',
-      registeredAt: parsed.registeredAt ?? ''
-    };
+    const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const padded = base64 + '='.repeat((4 - (base64.length % 4)) % 4);
+    const parsed = JSON.parse(window.atob(padded)) as { id?: unknown };
+    return typeof parsed.id === 'string' && parsed.id.trim() ? parsed.id.trim() : null;
   } catch {
     return null;
   }
 }
 
-export function saveStoredBiometricDevice(device: StoredBiometricDevice): void {
-  if (typeof window === 'undefined') return;
-  window.localStorage.setItem(BIOMETRIC_DEVICE_KEY, JSON.stringify(device));
+function readDevicesMap(): Record<string, StoredBiometricDevice> {
+  if (typeof window === 'undefined') return {};
+  const map: Record<string, StoredBiometricDevice> = {};
+
+  const rawMap = window.localStorage.getItem(BIOMETRIC_DEVICES_KEY);
+  if (rawMap) {
+    try {
+      const parsed = JSON.parse(rawMap) as Record<string, Partial<StoredBiometricDevice>>;
+      for (const [uid, entry] of Object.entries(parsed ?? {})) {
+        if (entry && entry.credentialId && entry.userId) {
+          map[uid] = {
+            credentialId: entry.credentialId,
+            userId: entry.userId,
+            phone: entry.phone ?? '',
+            userName: entry.userName ?? '',
+            registeredAt: entry.registeredAt ?? ''
+          };
+        }
+      }
+    } catch {
+      // Ignore corrupt map
+    }
+  }
+
+  // Migrate legacy single-device key cleanly if present
+  const rawLegacy = window.localStorage.getItem(LEGACY_BIOMETRIC_DEVICE_KEY);
+  if (rawLegacy) {
+    try {
+      const legacy = JSON.parse(rawLegacy) as Partial<StoredBiometricDevice>;
+      if (legacy.credentialId && legacy.userId && !map[legacy.userId]) {
+        map[legacy.userId] = {
+          credentialId: legacy.credentialId,
+          userId: legacy.userId,
+          phone: legacy.phone ?? '',
+          userName: legacy.userName ?? '',
+          registeredAt: legacy.registeredAt ?? ''
+        };
+        window.localStorage.setItem(BIOMETRIC_DEVICES_KEY, JSON.stringify(map));
+      }
+    } catch {
+      // Ignore corrupt legacy entry
+    }
+    window.localStorage.removeItem(LEGACY_BIOMETRIC_DEVICE_KEY);
+  }
+
+  return map;
 }
 
-export function clearStoredBiometricDevice(): void {
+export function getStoredBiometricDevice(userId?: string | null): StoredBiometricDevice | null {
+  const map = readDevicesMap();
+  if (userId) {
+    return map[userId] ?? null;
+  }
+  const entries = Object.values(map);
+  return entries.length > 0 ? (entries[entries.length - 1] ?? null) : null;
+}
+
+export function getStoredBiometricDeviceForRefreshToken(
+  refreshToken?: string | null
+): StoredBiometricDevice | null {
+  if (!refreshToken) return null;
+  const userId = decodeJwtUserId(refreshToken);
+  if (!userId) return null;
+  return getStoredBiometricDevice(userId);
+}
+
+export function saveStoredBiometricDevice(device: StoredBiometricDevice): void {
   if (typeof window === 'undefined') return;
-  window.localStorage.removeItem(BIOMETRIC_DEVICE_KEY);
+  const map = readDevicesMap();
+  map[device.userId] = device;
+  window.localStorage.setItem(BIOMETRIC_DEVICES_KEY, JSON.stringify(map));
+}
+
+export function clearStoredBiometricDevice(userId?: string | null): void {
+  if (typeof window === 'undefined') return;
+  if (!userId) {
+    window.localStorage.removeItem(BIOMETRIC_DEVICES_KEY);
+    window.localStorage.removeItem(LEGACY_BIOMETRIC_DEVICE_KEY);
+    return;
+  }
+  const map = readDevicesMap();
+  delete map[userId];
+  if (Object.keys(map).length === 0) {
+    window.localStorage.removeItem(BIOMETRIC_DEVICES_KEY);
+  } else {
+    window.localStorage.setItem(BIOMETRIC_DEVICES_KEY, JSON.stringify(map));
+  }
+  window.localStorage.removeItem(LEGACY_BIOMETRIC_DEVICE_KEY);
 }
 
 function getDefaultDeviceLabel(): string {
@@ -78,6 +154,22 @@ function getDefaultDeviceLabel(): string {
   if (/Windows/i.test(ua)) return 'Windows device';
   if (/Mac OS X/i.test(ua)) return 'Mac device';
   return 'This device';
+}
+
+export async function reportWebAuthnFailure(params: {
+  credentialId?: string | null;
+  errorName?: string;
+  reason: string;
+  stage?: 'registration' | 'authentication';
+}): Promise<void> {
+  await webAuthnHttp
+    .post('/auth/webauthn/failure-log', {
+      ...(params.credentialId ? { credential_id: params.credentialId } : {}),
+      ...(params.errorName ? { error_name: params.errorName } : {}),
+      reason: params.reason.slice(0, 500),
+      stage: params.stage ?? 'authentication'
+    })
+    .catch(() => undefined);
 }
 
 export async function registerBiometricCredential(params: {
@@ -96,7 +188,9 @@ export async function registerBiometricCredential(params: {
     optionsJSON: optRes.data.data
   });
 
-  await webAuthnHttp.post(
+  const verifyRes = await webAuthnHttp.post<{
+    data: { id: string; credential_id: string; device_label: string; created_at: string };
+  }>(
     '/auth/webauthn/register/verify',
     {
       response: registrationResponse,
@@ -110,7 +204,7 @@ export async function registerBiometricCredential(params: {
     userId: params.userId,
     phone: params.phone,
     userName: params.userName,
-    registeredAt: new Date().toISOString()
+    registeredAt: verifyRes.data.data?.created_at || new Date().toISOString()
   };
   saveStoredBiometricDevice(record);
   return record;
@@ -158,8 +252,11 @@ export async function listServerWebAuthnCredentials(accessToken: string) {
   return res.data.data;
 }
 
-export async function forgetCurrentBiometricDevice(accessToken: string): Promise<void> {
-  const localDevice = getStoredBiometricDevice();
+export async function forgetCurrentBiometricDevice(
+  accessToken: string,
+  userId?: string | null
+): Promise<void> {
+  const localDevice = getStoredBiometricDevice(userId);
   let removedRemote = false;
 
   if (localDevice?.credentialId) {
@@ -170,7 +267,7 @@ export async function forgetCurrentBiometricDevice(accessToken: string): Promise
       );
       removedRemote = true;
     } catch {
-      // Fallback: if local credentialId isn't matched remotely, query active credentials
+      // Fallback: remove any remote credential if local credentialId did not match
     }
   }
 
@@ -185,5 +282,5 @@ export async function forgetCurrentBiometricDevice(accessToken: string): Promise
     }
   }
 
-  clearStoredBiometricDevice();
+  clearStoredBiometricDevice(userId);
 }
