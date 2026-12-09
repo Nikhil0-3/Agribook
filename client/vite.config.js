@@ -20,6 +20,7 @@ export default defineConfig({
       registerType: 'autoUpdate',
       injectRegister: 'auto',
       workbox: {
+        cacheId: 'agribook-v3',
         cleanupOutdatedCaches: true,
         skipWaiting: true,
         clientsClaim: true,
@@ -29,10 +30,13 @@ export default defineConfig({
         runtimeCaching: [
           {
             urlPattern: ({ url }) =>
-              url.pathname.startsWith('/api/v1/cycles') || url.pathname.startsWith('/api/v1/crops'),
+              (url.pathname.startsWith('/api/v1/cycles') || url.pathname.startsWith('/api/v1/crops')) &&
+              !url.pathname.includes('/ledger') &&
+              !url.pathname.includes('/pnl') &&
+              !url.pathname.includes('/orchard-summary'),
             handler: 'NetworkFirst',
             options: {
-              cacheName: 'api-cycles-cache',
+              cacheName: 'api-cycles-cache-v3',
               networkTimeoutSeconds: 4,
               expiration: {
                 maxEntries: 60,
@@ -45,7 +49,7 @@ export default defineConfig({
             urlPattern: ({ url }) => url.pathname.startsWith('/api/v1/expenses'),
             handler: 'NetworkFirst',
             options: {
-              cacheName: 'api-expenses-cache',
+              cacheName: 'api-expenses-cache-v3',
               networkTimeoutSeconds: 4,
               expiration: {
                 maxEntries: 60,
@@ -58,7 +62,7 @@ export default defineConfig({
             urlPattern: ({ url }) => url.pathname.startsWith('/api/v1/attendance'),
             handler: 'NetworkFirst',
             options: {
-              cacheName: 'api-attendance-cache',
+              cacheName: 'api-attendance-cache-v3',
               networkTimeoutSeconds: 4,
               expiration: {
                 maxEntries: 60,
@@ -71,7 +75,7 @@ export default defineConfig({
             urlPattern: ({ url }) => url.pathname.startsWith('/api/v1/market'),
             handler: 'NetworkFirst',
             options: {
-              cacheName: 'api-market-cache',
+              cacheName: 'api-market-cache-v3',
               networkTimeoutSeconds: 4,
               expiration: {
                 maxEntries: 60,

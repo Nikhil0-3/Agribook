@@ -290,7 +290,7 @@ export default function CycleDetail() {
       ) : null}
 
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
-        <div className="flex-1 min-w-0">
+        <div className="w-full max-w-full flex-1 min-w-0 overflow-x-hidden">
           <Tabs
             items={tabs}
             value={effectiveTab}

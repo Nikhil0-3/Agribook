@@ -2,15 +2,15 @@ import React from 'react';
 import { Outlet, Navigate, useLocation } from 'react-router-dom';
 import { AlertTriangle, LogOut } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { ErrorBoundary } from './ErrorBoundary';
-import { AdminShell } from './layout/AdminShell';
-import { AppShell } from './layout/AppShell';
-import { WorkerShell } from './layout/WorkerShell';
-import { Button, Card } from './ui';
-import { useAuth } from '../contexts/AuthContext';
-import { useAuthStore } from '../stores/authStore';
+import { ErrorBoundary } from '../ErrorBoundary';
+import { AdminShell } from './AdminShell';
+import { AppShell } from './AppShell';
+import { WorkerShell } from './WorkerShell';
+import { Button, Card } from '../ui';
+import { useAuth } from '../../contexts/AuthContext';
+import { useAuthStore } from '../../stores/authStore';
 
-export const Layout = () => {
+export function RoleShell() {
   const { t } = useTranslation();
   const location = useLocation();
   const { user, logout } = useAuth();
@@ -56,4 +56,4 @@ export const Layout = () => {
   }
 
   return <AppShell>{outlet}</AppShell>;
-};
+}

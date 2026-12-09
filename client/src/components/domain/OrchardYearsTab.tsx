@@ -211,7 +211,44 @@ export function OrchardYearsTab({ cycleId, selectedYear, onSelectYear }: Orchard
               ) : null
             }
           >
-            <div className="overflow-x-auto -mx-2 px-2">
+            <div className="sm:hidden space-y-2.5">
+              {summary.years.map((yr) => {
+                const isSelected = selectedYear === yr.crop_year;
+                return (
+                  <Card
+                    key={yr.crop_year}
+                    padding="md"
+                    onClick={() => onSelectYear(isSelected ? null : yr.crop_year)}
+                    className={`space-y-1.5 text-sm cursor-pointer ${isSelected ? 'border-brand-600 bg-brand-50/40' : ''}`}
+                  >
+                    <div className="flex items-center justify-between pb-1.5 border-b border-sand-200 font-semibold">
+                      <span className="tabular-nums text-ink-900">{yr.crop_year}</span>
+                      <span className={yr.net_paise >= 0 ? 'text-brand-700 tabular-nums' : 'text-red-600 tabular-nums'}>
+                        {formatINR(yr.net_paise)}
+                      </span>
+                    </div>
+                    <div className="flex justify-between gap-2">
+                      <span className="text-ink-500">{t('orchard.colCost')}</span>
+                      <span className="tabular-nums text-ink-900">{formatINR(yr.total_expenses_paise)}</span>
+                    </div>
+                    <div className="flex justify-between gap-2">
+                      <span className="text-ink-500">{t('orchard.colRevenue')}</span>
+                      <span className="tabular-nums text-ink-900">{formatINR(yr.total_revenue_paise)}</span>
+                    </div>
+                    <div className="flex justify-between gap-2">
+                      <span className="text-ink-500">{t('orchard.colKg')}</span>
+                      <span className="tabular-nums text-ink-700">{yr.harvest_kg > 0 ? `${yr.harvest_kg.toLocaleString('en-IN')} kg` : '-'}</span>
+                    </div>
+                    <div className="flex justify-between gap-2">
+                      <span className="text-ink-500">{t('orchard.colCostPerKg')}</span>
+                      <span className="tabular-nums text-ink-700">{yr.cost_per_kg_paise !== null ? formatINR(yr.cost_per_kg_paise) : '-'}</span>
+                    </div>
+                  </Card>
+                );
+              })}
+            </div>
+
+            <div className="hidden sm:block overflow-x-auto -mx-2 px-2">
               <table className="w-full text-sm border-collapse">
                 <thead>
                   <tr className="border-b border-border text-ink-600 text-xs uppercase tracking-wide">

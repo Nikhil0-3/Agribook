@@ -129,7 +129,36 @@ export default function PartnerStatement() {
           </div>
         </div>
 
-        <div className="overflow-x-auto border border-sand-200 rounded-card">
+        <div className="sm:hidden space-y-2.5">
+          {lines.map((row) => (
+            <Card key={row.id} padding="md" className="space-y-1.5 text-sm">
+              <div className="flex items-start justify-between gap-2 pb-1.5 border-b border-sand-200">
+                <span className="font-semibold text-ink-900 break-words">{row.narration}</span>
+                <span className="text-xs text-ink-500 tabular-nums shrink-0">
+                  {new Date(row.entry_date).toLocaleDateString('en-IN')}
+                </span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-ink-500">{t('ledger.colDebit')}</span>
+                <span className="tabular-nums">{row.debit_paise > 0 ? formatINR(row.debit_paise) : '—'}</span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-ink-500">{t('ledger.colCredit')}</span>
+                <span className="tabular-nums">{row.credit_paise > 0 ? formatINR(row.credit_paise) : '—'}</span>
+              </div>
+              <div className="flex justify-between gap-2 font-semibold">
+                <span className="text-ink-700">{t('ledger.colBalance')}</span>
+                <span className="tabular-nums text-ink-900">{formatINR(row.running_balance_paise)}</span>
+              </div>
+            </Card>
+          ))}
+          <Card padding="md" className="bg-sand-50 space-y-1 text-sm font-semibold">
+            <div className="flex justify-between"><span>{t('statement.totalLabel')}</span><span className="tabular-nums">{formatINR(statement.balance_paise)}</span></div>
+            <div className="flex justify-between text-xs text-ink-600"><span>{t('ledger.colDebit')} / {t('ledger.colCredit')}</span><span className="tabular-nums">{formatINR(statement.total_debit_paise)} / {formatINR(statement.total_credit_paise)}</span></div>
+          </Card>
+        </div>
+
+        <div className="hidden sm:block overflow-x-auto border border-sand-200 rounded-card">
           <table className="w-full text-sm border-collapse">
             <thead>
               <tr className="bg-sand-100 border-b border-sand-200 text-left text-caption font-semibold text-ink-700">

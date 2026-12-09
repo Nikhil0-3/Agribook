@@ -182,19 +182,20 @@ describe('spray_logs and PHI harvest blocking', () => {
     await expect(harvestCycle(req, cycleId)).rejects.toThrow(
       new RegExp(expectedSafeStr)
     );
-    await expect(
-      createSaleWithLedger(
-        {
-          cycle_id: cycleId,
-          sale_date: new Date().toISOString().slice(0, 10),
-          buyer_name: 'APMC Buyer',
-          quantity: 100,
-          unit: 'kg',
-          rate_paise: 2000
-        },
-        actor
-      )
-    ).rejects.toThrow(new RegExp(expectedSafeStr));
+    const saleDuringPhi = await createSaleWithLedger(
+      {
+        cycle_id: cycleId,
+        sale_date: new Date().toISOString().slice(0, 10),
+        buyer_name: 'APMC Buyer',
+        quantity: 100,
+        unit: 'kg',
+        rate_paise: 2000
+      },
+      actor
+    );
+    expect(saleDuringPhi.created).toBe(true);
+    expect(saleDuringPhi.phi_warning?.code).toBe('SPRAY_PHI_WARNING');
+    expect(saleDuringPhi.phi_warning?.safe_harvest_date).toBe(expectedSafeStr);
 
     const adv = await getWeatherAdvisories({ userId: ownerId, farmId, cycleId });
     const phiAdv = adv.advisories.find((a) => a.code === 'SPRAY_PHI_BLOCKED');

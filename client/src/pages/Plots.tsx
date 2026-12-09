@@ -167,14 +167,16 @@ export default function Plots() {
                 <div className="space-y-2">
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <h2 className="text-base font-semibold text-ink-900 truncate">{plot.name}</h2>
-                      <p className="text-caption text-ink-500 truncate">
+                      <h2 className="text-base font-semibold text-ink-900 line-clamp-2 break-words leading-snug">
+                        {plot.name}
+                      </h2>
+                      <p className="text-caption text-ink-500 break-words">
                         {[plot.village, plot.survey_no ? `#${plot.survey_no}` : '']
                           .filter(Boolean)
                           .join(' • ') || t(`plots.ownership${plot.ownership.charAt(0).toUpperCase()}${plot.ownership.slice(1)}`)}
                       </p>
                     </div>
-                    <Badge tone="neutral">
+                    <Badge tone="neutral" className="shrink-0">
                       {plot.area} {plot.area_unit}
                     </Badge>
                   </div>
@@ -213,6 +215,19 @@ export default function Plots() {
           })}
         </div>
       )}
+
+      {canWrite && plots && plots.length > 0 ? (
+        <div className="sm:hidden sticky bottom-20 z-10 flex justify-end pointer-events-none">
+          <Button
+            variant="primary"
+            className="pointer-events-auto min-h-[44px] shadow-soft"
+            leftIcon={<Plus className="w-4 h-4" aria-hidden="true" />}
+            onClick={handleOpenCreate}
+          >
+            {t('plots.addPlot')}
+          </Button>
+        </div>
+      ) : null}
 
       <Sheet
         open={sheetOpen}

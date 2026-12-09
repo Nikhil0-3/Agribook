@@ -2,7 +2,7 @@ import React, { Suspense, lazy, useEffect } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
-import { Layout } from './components/Layout';
+import { RoleShell } from './components/layout/RoleShell';
 import { CapabilityGuard, LandingRedirect } from './components/CapabilityGuard';
 import { Toaster } from './components/ui';
 import { OfflinePill } from './components/domain/OfflinePill';
@@ -82,7 +82,7 @@ const AppRoutes = () => {
         <Routes>
       {import.meta.env.DEV ? <Route path="/design" element={<DesignSystem />} /> : null}
       <Route path="/login" element={<Login />} />
-      <Route path="/" element={<ProtectedRoute><Layout /></ProtectedRoute>}>
+      <Route path="/" element={<ProtectedRoute><RoleShell /></ProtectedRoute>}>
         <Route
           index
           element={

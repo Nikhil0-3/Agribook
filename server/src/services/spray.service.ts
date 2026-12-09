@@ -169,6 +169,38 @@ export async function getActivePhiWindowForCycle(
   };
 }
 
+export interface PhiSaleWarning {
+  code: 'SPRAY_PHI_WARNING';
+  chemical_name: string;
+  applied_on: string;
+  phi_days: number;
+  safe_harvest_date: string;
+  days_remaining: number;
+  message: string;
+}
+
+export async function checkPhiWarningForSale(
+  farmId: string,
+  cycleId: string,
+  saleDate = utcTodayMidnight()
+): Promise<PhiSaleWarning | null> {
+  const active = await getActivePhiWindowForCycle(farmId, cycleId, saleDate);
+  if (!active) return null;
+  const saleYmd = toIstCalendarYmd(saleDate);
+  if (saleYmd < active.applied_on) {
+    return null;
+  }
+  return {
+    code: 'SPRAY_PHI_WARNING',
+    chemical_name: active.chemical_name,
+    applied_on: active.applied_on,
+    phi_days: active.phi_days,
+    safe_harvest_date: active.safe_harvest_date,
+    days_remaining: active.days_remaining,
+    message: `Active pre-harvest interval (${active.chemical_name}, ${active.phi_days} days). New harvesting becomes safe on ${active.safe_harvest_date}.`
+  };
+}
+
 export async function assertNoActivePhiWindow(
   farmId: string,
   cycleId: string,

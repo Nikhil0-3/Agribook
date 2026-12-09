@@ -359,7 +359,42 @@ export default function CyclePnl() {
                 </Badge>
               }
             >
-              <div className="overflow-x-auto border border-sand-200 rounded-card">
+              <div className="sm:hidden space-y-2.5">
+                {[
+                  {
+                    label: `${t('reportsPdf.farmerShareLabel')} (${report.partner_split.farmer_revenue_share_pct}%)`,
+                    rev: report.partner_split.farmer_revenue_paise,
+                    exp: report.partner_split.farmer_expense_paise,
+                    net: report.partner_split.farmer_net_paise
+                  },
+                  {
+                    label: `${report.partner_split.partner_name} (${report.partner_split.revenue_share_pct}%)`,
+                    rev: report.partner_split.partner_revenue_paise,
+                    exp: report.partner_split.partner_expense_paise,
+                    net: report.partner_split.partner_net_paise
+                  }
+                ].map((party) => (
+                  <Card key={party.label} padding="md" className="space-y-2 text-sm">
+                    <div className="font-semibold text-ink-900 pb-1.5 border-b border-sand-200">
+                      {party.label}
+                    </div>
+                    <div className="flex justify-between gap-2">
+                      <span className="text-ink-500">{t('reportsPdf.revenueShareLabel')}</span>
+                      <span className="tabular-nums text-ink-900">{formatINR(party.rev)}</span>
+                    </div>
+                    <div className="flex justify-between gap-2">
+                      <span className="text-ink-500">{t('reportsPdf.expenseShareLabel')}</span>
+                      <span className="tabular-nums text-ink-700">{formatINR(party.exp)}</span>
+                    </div>
+                    <div className="flex justify-between gap-2 font-bold">
+                      <span className="text-ink-700">{t('reportsPdf.netResultLabel')}</span>
+                      <span className="tabular-nums text-ink-900">{formatINR(party.net)}</span>
+                    </div>
+                  </Card>
+                ))}
+              </div>
+
+              <div className="hidden sm:block overflow-x-auto border border-sand-200 rounded-card">
                 <table className="w-full text-sm border-collapse">
                   <thead>
                     <tr className="bg-sand-100 border-b border-sand-200 text-left text-caption font-semibold text-ink-700">

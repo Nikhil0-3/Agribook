@@ -148,7 +148,9 @@ export default function Workers() {
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0 space-y-1">
-                    <h2 className="text-base font-semibold text-ink-900 truncate">{worker.name}</h2>
+                    <h2 className="text-base font-semibold text-ink-900 break-words leading-snug">
+                      {worker.name}
+                    </h2>
                     <div className="text-caption text-ink-500 flex flex-wrap gap-x-3 gap-y-0.5">
                       {worker.village ? (
                         <span className="inline-flex items-center gap-1">
@@ -201,6 +203,22 @@ export default function Workers() {
           })}
         </div>
       )}
+
+      {canWrite && workers && workers.length > 0 ? (
+        <div className="sm:hidden sticky bottom-20 z-10 flex justify-end pointer-events-none">
+          <Button
+            variant="primary"
+            className="pointer-events-auto min-h-[44px] shadow-soft"
+            leftIcon={<Plus className="w-4 h-4" aria-hidden="true" />}
+            onClick={() => {
+              setForm(INITIAL_FORM);
+              setSheetOpen(true);
+            }}
+          >
+            {t('workersPage.addWorker')}
+          </Button>
+        </div>
+      ) : null}
 
       <Sheet
         open={sheetOpen}

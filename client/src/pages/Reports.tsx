@@ -451,7 +451,29 @@ export default function Reports() {
               hint={t('reportsPage.emptyCashflowHint')}
             />
           ) : (
-            <div className="overflow-x-auto border border-sand-200 rounded-card">
+            <>
+            <div className="sm:hidden space-y-2.5">
+              {cashflowData.weeks.map((wk) => (
+                <Card key={wk.week_start} padding="md" className="space-y-1.5 text-sm">
+                  <div className="font-semibold text-ink-900 tabular-nums pb-1.5 border-b border-sand-200">
+                    {wk.week_start} – {wk.week_end}
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <span className="text-ink-500">{t('reportsPage.inflowCol')}</span>
+                    <span className="tabular-nums text-brand-700">{formatINR(wk.inflow_paise)}</span>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <span className="text-ink-500">{t('reportsPage.outflowCol')}</span>
+                    <span className="tabular-nums text-red-600">{formatINR(wk.outflow_paise)}</span>
+                  </div>
+                  <div className="flex justify-between gap-2 font-semibold">
+                    <span className="text-ink-700">{t('reportsPage.runningPosCol')}</span>
+                    <span className="tabular-nums text-ink-900">{formatINR(wk.running_position_paise)}</span>
+                  </div>
+                </Card>
+              ))}
+            </div>
+            <div className="hidden sm:block overflow-x-auto border border-sand-200 rounded-card">
               <table className="w-full text-sm border-collapse">
                 <thead>
                   <tr className="bg-sand-100 border-b border-sand-200 text-left text-caption font-semibold text-ink-700">
@@ -481,6 +503,7 @@ export default function Reports() {
                 </tbody>
               </table>
             </div>
+            </>
           )}
         </SectionCard>
       ) : activeInlinePanel === 'receivables' ? (
@@ -494,7 +517,24 @@ export default function Reports() {
               hint=""
             />
           ) : (
-            <div className="overflow-x-auto border border-sand-200 rounded-card">
+            <>
+            <div className="sm:hidden space-y-2.5">
+              {receivablesData.buyers.map((b) => (
+                <Card key={b.buyer_name} padding="md" className="space-y-1.5 text-sm">
+                  <div className="flex items-start justify-between gap-2 pb-1.5 border-b border-sand-200 font-semibold">
+                    <span className="text-ink-900 break-words">{b.buyer_name}</span>
+                    <span className="tabular-nums text-ink-900 shrink-0">{formatINR(b.outstanding_paise)}</span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs">
+                    <div className="flex justify-between"><span className="text-ink-500">{t('reportsPdf.col0_15')}</span><span className="tabular-nums">{formatINR(b.bucket_0_15_paise)}</span></div>
+                    <div className="flex justify-between"><span className="text-ink-500">{t('reportsPdf.col16_30')}</span><span className="tabular-nums">{formatINR(b.bucket_16_30_paise)}</span></div>
+                    <div className="flex justify-between"><span className="text-ink-500">{t('reportsPdf.col31_60')}</span><span className="tabular-nums">{formatINR(b.bucket_31_60_paise)}</span></div>
+                    <div className="flex justify-between"><span className="text-ink-500">{t('reportsPdf.col60Plus')}</span><span className="tabular-nums">{formatINR(b.bucket_60_plus_paise)}</span></div>
+                  </div>
+                </Card>
+              ))}
+            </div>
+            <div className="hidden sm:block overflow-x-auto border border-sand-200 rounded-card">
               <table className="w-full text-sm border-collapse">
                 <thead>
                   <tr className="bg-sand-100 border-b border-sand-200 text-left text-caption font-semibold text-ink-700">
@@ -520,6 +560,7 @@ export default function Reports() {
                 </tbody>
               </table>
             </div>
+            </>
           )}
         </SectionCard>
       ) : activeInlinePanel === 'category' ? (

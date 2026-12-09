@@ -10,6 +10,8 @@ export const MONEY_QUERY_KEY_PREFIXES = new Set<string>([
   'cycle-ledger',
   'partnership-ledger',
   'partnership-fairness',
+  'cycle-partners',
+  'partnership',
   'partner-mine',
   'reports',
   'receivables',
@@ -39,8 +41,10 @@ export function applyMoneyQueryDefaults(queryClient: QueryClient): void {
   for (const prefix of MONEY_QUERY_KEY_PREFIXES) {
     queryClient.setQueryDefaults([prefix], {
       staleTime: 0,
+      gcTime: 5 * 60_000,
       refetchOnMount: 'always',
-      refetchOnReconnect: 'always'
+      refetchOnReconnect: 'always',
+      networkMode: 'always'
     });
   }
 }

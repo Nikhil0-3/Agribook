@@ -50,6 +50,9 @@ export interface FarmSyncSummary {
   last_sync_at: string | null;
   budget_used: number;
   budget_limit: number;
+  status: 'succeeded' | 'no_data_from_source' | 'skipped';
+  upstream_status: number | null;
+  upstream_body_snippet: string;
 }
 
 export interface GlobalMandiSyncSummary {
@@ -68,7 +71,9 @@ export interface GlobalMandiSyncSummary {
   last_sync_at: string | null;
   budget_used: number;
   budget_limit: number;
-  status: 'succeeded' | 'skipped';
+  status: 'succeeded' | 'no_data_from_source' | 'skipped';
+  upstream_status: number | null;
+  upstream_body_snippet: string;
 }
 
 export interface CachedMarketSnapshot {
@@ -331,37 +336,89 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-async function fetchApmcPageWithBackoff(params: Record<string, string | number>) {
+function buildBodySnippet(payload: unknown): string {
+  if (payload === undefined || payload === null) return '';
+  if (typeof payload === 'string') return payload.slice(0, 200);
+  try {
+    return JSON.stringify(payload).slice(0, 200);
+  } catch {
+    return String(payload).slice(0, 200);
+  }
+}
+
+interface ApmcPagePayload {
+  total?: number;
+  count?: number;
+  records?: Array<Record<string, unknown>>;
+}
+
+interface UpstreamPageFetchResult {
+  data: ApmcPagePayload | null;
+  httpStatus: number | null;
+  bodySnippet: string;
+}
+
+async function fetchApmcPageWithBackoff(
+  params: Record<string, string | number>
+): Promise<UpstreamPageFetchResult> {
   const url = getApmcBaseUrl();
   let attempt = 0;
 
   while (true) {
     try {
-      const response = await axios.get<{
-        total?: number;
-        count?: number;
-        records?: Array<Record<string, unknown>>;
-      }>(url, {
+      const response = await axios.get<ApmcPagePayload>(url, {
         params,
         timeout: 20_000
       });
-      return response.data;
+      const httpStatus = typeof response?.status === 'number' ? response.status : 200;
+      const bodySnippet = buildBodySnippet(response?.data);
+      const recordsCount = Array.isArray(response?.data?.records) ? response.data.records.length : 0;
+
+      logger.info(
+        {
+          state: params['filters[state]'] ?? null,
+          offset: params.offset,
+          upstream_status: httpStatus,
+          upstream_body_snippet: bodySnippet,
+          records_count: recordsCount
+        },
+        'APMC upstream response'
+      );
+
+      return { data: response.data, httpStatus, bodySnippet };
     } catch (err) {
-      const status = axios.isAxiosError(err) ? err.response?.status : undefined;
-      const shouldRetry = status === 429 || (status !== undefined && status >= 500) || !status;
+      const httpStatus = axios.isAxiosError(err) ? (err.response?.status ?? null) : null;
+      const bodySnippet = axios.isAxiosError(err)
+        ? buildBodySnippet(err.response?.data ?? err.message)
+        : buildBodySnippet(err instanceof Error ? err.message : String(err));
+      const shouldRetry =
+        httpStatus === 429 || (httpStatus !== null && httpStatus >= 500) || httpStatus === null;
 
       if (shouldRetry && attempt < MAX_RETRIES) {
         attempt += 1;
-        logger.warn({ status, attempt }, 'APMC API transient error, retrying after 2s backoff');
+        logger.warn(
+          {
+            upstream_status: httpStatus,
+            upstream_body_snippet: bodySnippet,
+            attempt
+          },
+          'APMC API transient error, retrying after 2s backoff'
+        );
         await sleep(RETRY_DELAY_MS);
         continue;
       }
 
       logger.error(
-        { status, err: err instanceof Error ? err.message : String(err) },
+        {
+          state: params['filters[state]'] ?? null,
+          offset: params.offset,
+          upstream_status: httpStatus,
+          upstream_body_snippet: bodySnippet,
+          err: err instanceof Error ? err.message : String(err)
+        },
         'APMC API request failed'
       );
-      return null;
+      return { data: null, httpStatus, bodySnippet };
     }
   }
 }
@@ -375,6 +432,8 @@ export async function syncStateFromApmc(filters: {
   distinct_markets: number;
   commodities: string[];
   fetched_at: Date;
+  upstream_status: number | null;
+  upstream_body_snippet: string;
 }> {
   assertMarketConfigured();
   await ensureCommoditiesSeeded();
@@ -388,6 +447,8 @@ export async function syncStateFromApmc(filters: {
   let pagesFetched = 0;
   let total = Infinity;
   let upserted = 0;
+  let upstreamStatus: number | null = null;
+  let upstreamBodySnippet = '';
 
   const commodityKeys = new Set<string>();
   const rawCommodities = new Set<string>();
@@ -404,7 +465,18 @@ export async function syncStateFromApmc(filters: {
       params['filters[state]'] = filters.state.trim();
     }
 
-    const data = await fetchApmcPageWithBackoff(params);
+    const fetchRes = await fetchApmcPageWithBackoff(params);
+    if (
+      upstreamStatus === null ||
+      (upstreamStatus >= 200 &&
+        upstreamStatus < 300 &&
+        (fetchRes.httpStatus === null || fetchRes.httpStatus >= 400))
+    ) {
+      upstreamStatus = fetchRes.httpStatus;
+      upstreamBodySnippet = fetchRes.bodySnippet;
+    }
+
+    const data = fetchRes.data;
     if (!data || !Array.isArray(data.records) || data.records.length === 0) {
       break;
     }
@@ -451,7 +523,9 @@ export async function syncStateFromApmc(filters: {
     distinct_commodities: commodityKeys.size,
     distinct_markets: markets.size,
     commodities: Array.from(commodityKeys).sort(),
-    fetched_at: fetchedAt
+    fetched_at: fetchedAt,
+    upstream_status: upstreamStatus,
+    upstream_body_snippet: upstreamBodySnippet
   };
 }
 
@@ -548,7 +622,9 @@ export async function syncGlobalMandiPrices(
         last_sync_at: lastSyncIso,
         budget_used: budget.used,
         budget_limit: budget.limit,
-        status: 'skipped'
+        status: 'skipped',
+        upstream_status: recentRun.upstream_status ?? null,
+        upstream_body_snippet: recentRun.upstream_body_snippet ?? ''
       };
       logger.info(summary, 'Global mandi sync skipped (completed within last 6 hours)');
       return summary;
@@ -569,6 +645,8 @@ export async function syncGlobalMandiPrices(
       const commoditySet = new Set<string>();
       let totalMarkets = 0;
       let lastFetchedAt = new Date();
+      let upstreamStatus: number | null = null;
+      let upstreamBodySnippet = '';
 
       for (const state of states) {
         const res = await syncStateFromApmc({ state });
@@ -579,10 +657,21 @@ export async function syncGlobalMandiPrices(
           commoditySet.add(c);
         }
         lastFetchedAt = res.fetched_at;
+        if (
+          upstreamStatus === null ||
+          (upstreamStatus >= 200 &&
+            upstreamStatus < 300 &&
+            (res.upstream_status === null || res.upstream_status >= 400))
+        ) {
+          upstreamStatus = res.upstream_status;
+          upstreamBodySnippet = res.upstream_body_snippet;
+        }
       }
 
       const finishedAt = new Date();
       const durationMs = finishedAt.getTime() - startedAt;
+      const outcomeStatus: 'succeeded' | 'no_data_from_source' =
+        totalUpserted > 0 ? 'succeeded' : 'no_data_from_source';
 
       await MarketSyncRun.updateOne(
         { _id: runDoc._id },
@@ -594,11 +683,17 @@ export async function syncGlobalMandiPrices(
             distinct_commodities: commoditySet.size,
             distinct_markets: totalMarkets,
             duration_ms: durationMs,
-            status: 'succeeded',
+            status: outcomeStatus,
+            upstream_status: upstreamStatus,
+            upstream_body_snippet: upstreamBodySnippet,
             error: ''
           }
         }
       );
+
+      // Do not advance last_sync_at when 0 rows were upserted.
+      const lastSyncAtIso =
+        totalUpserted > 0 ? finishedAt.toISOString() : await getLatestSucceededSyncAt();
 
       const usedAfter = budget.used + 1;
       const summary: GlobalMandiSyncSummary = {
@@ -614,28 +709,35 @@ export async function syncGlobalMandiPrices(
         commodities_synced: Array.from(commoditySet).sort(),
         duration_ms: durationMs,
         fetched_at: lastFetchedAt.toISOString(),
-        last_sync_at: finishedAt.toISOString(),
+        last_sync_at: lastSyncAtIso,
         budget_used: usedAfter,
         budget_limit: budget.limit,
-        status: 'succeeded'
+        status: outcomeStatus,
+        upstream_status: upstreamStatus,
+        upstream_body_snippet: upstreamBodySnippet
       };
 
       globalCooldownCache = { at: Date.now(), summary };
 
-      logger.info(
-        {
-          run_id: summary.run_id,
-          states: summary.states,
-          pages_fetched: summary.pages_fetched,
-          rows_upserted: summary.rows_upserted,
-          distinct_commodities: summary.distinct_commodities,
-          distinct_markets: summary.distinct_markets,
-          duration_ms: summary.duration_ms,
-          budget_used: summary.budget_used,
-          budget_limit: summary.budget_limit
-        },
-        'Global mandi sync completed'
-      );
+      const logPayload = {
+        run_id: summary.run_id,
+        status: summary.status,
+        states: summary.states,
+        pages_fetched: summary.pages_fetched,
+        rows_upserted: summary.rows_upserted,
+        distinct_commodities: summary.distinct_commodities,
+        distinct_markets: summary.distinct_markets,
+        duration_ms: summary.duration_ms,
+        budget_used: summary.budget_used,
+        budget_limit: summary.budget_limit,
+        upstream_status: summary.upstream_status,
+        upstream_body_snippet: summary.upstream_body_snippet
+      };
+      if (outcomeStatus === 'no_data_from_source') {
+        logger.warn(logPayload, 'Global mandi sync returned zero rows from source');
+      } else {
+        logger.info(logPayload, 'Global mandi sync completed');
+      }
 
       return summary;
     } catch (err) {
@@ -684,6 +786,8 @@ export async function listMarketSyncRuns(limit = 20) {
     distinct_markets: row.distinct_markets,
     duration_ms: row.duration_ms,
     status: row.status,
+    upstream_status: row.upstream_status ?? null,
+    upstream_body_snippet: row.upstream_body_snippet ?? '',
     error: row.error
   }));
 }
@@ -718,7 +822,10 @@ export async function syncFarmMandiPrices(
     fetched_at: globalSummary.fetched_at,
     last_sync_at: globalSummary.last_sync_at,
     budget_used: globalSummary.budget_used,
-    budget_limit: globalSummary.budget_limit
+    budget_limit: globalSummary.budget_limit,
+    status: globalSummary.status,
+    upstream_status: globalSummary.upstream_status,
+    upstream_body_snippet: globalSummary.upstream_body_snippet
   };
 
   if (!summary.skipped && !summary.cooldown_active) {
@@ -731,13 +838,16 @@ export async function syncFarmMandiPrices(
       after: {
         run_id: globalSummary.run_id,
         mode: options.mode ?? 'manual',
+        status: summary.status,
         pages_fetched: summary.pages_fetched,
         rows_upserted: summary.rows_upserted,
         distinct_commodities: summary.distinct_commodities,
         distinct_markets: summary.distinct_markets,
         duration_ms: summary.duration_ms,
         budget_used: summary.budget_used,
-        budget_limit: summary.budget_limit
+        budget_limit: summary.budget_limit,
+        upstream_status: summary.upstream_status,
+        upstream_body_snippet: summary.upstream_body_snippet
       },
       source: options.actorUserId ? 'farmer' : 'system'
     });

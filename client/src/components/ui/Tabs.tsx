@@ -21,7 +21,7 @@ export function Tabs({ items, value, onChange, ariaLabel, className }: TabsProps
       role="tablist"
       aria-label={ariaLabel}
       className={cn(
-        'flex items-center gap-1 border-b border-sand-200 overflow-x-auto',
+        'flex items-center gap-1 border-b border-sand-200 overflow-x-auto [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]',
         className
       )}
     >

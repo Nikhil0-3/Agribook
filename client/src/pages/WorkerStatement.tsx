@@ -146,7 +146,32 @@ export default function WorkerStatement() {
           </div>
         </div>
 
-        <div className="overflow-x-auto border border-sand-200 rounded-card">
+        <div className="sm:hidden space-y-2.5">
+          {entries.map((row) => (
+            <Card key={`${row.kind}-${row.id}`} padding="md" className="space-y-1.5 text-sm">
+              <div className="flex items-start justify-between gap-2 pb-1.5 border-b border-sand-200">
+                <span className="font-semibold text-ink-900 break-words">{row.description}</span>
+                <span className="text-xs text-ink-500 tabular-nums shrink-0">
+                  {new Date(row.date).toLocaleDateString('en-IN')}
+                </span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-ink-500">{t('workerStatement.colEarned')}</span>
+                <span className="tabular-nums text-brand-700">{row.earned_paise > 0 ? formatINR(row.earned_paise) : '—'}</span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-ink-500">{t('workerStatement.colPaid')}</span>
+                <span className="tabular-nums">{row.paid_paise > 0 ? formatINR(row.paid_paise) : '—'}</span>
+              </div>
+              <div className="flex justify-between gap-2 font-semibold">
+                <span className="text-ink-700">{t('workerStatement.colBalance')}</span>
+                <span className="tabular-nums text-ink-900">{formatINR(row.running_balance_paise)}</span>
+              </div>
+            </Card>
+          ))}
+        </div>
+
+        <div className="hidden sm:block overflow-x-auto border border-sand-200 rounded-card">
           <table className="w-full text-sm border-collapse">
             <thead>
               <tr className="bg-sand-100 border-b border-sand-200 text-left text-caption font-semibold text-ink-700">

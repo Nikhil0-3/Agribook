@@ -7,6 +7,9 @@ let scheduledTask: cron.ScheduledTask | null = null;
 export interface MandiSyncAllFarmsSummary {
   market_configured: boolean;
   run_id: string | null;
+  status: 'succeeded' | 'no_data_from_source' | 'skipped';
+  upstream_status: number | null;
+  upstream_body_snippet: string;
   states: string[];
   farms_processed: number;
   rows_upserted: number;
@@ -24,6 +27,9 @@ export async function runMandiSyncAllFarms(options: { force?: boolean } = {}): P
     return {
       market_configured: false,
       run_id: null,
+      status: 'skipped',
+      upstream_status: null,
+      upstream_body_snippet: '',
       states: [],
       farms_processed: 0,
       rows_upserted: 0,
@@ -45,6 +51,9 @@ export async function runMandiSyncAllFarms(options: { force?: boolean } = {}): P
   return {
     market_configured: true,
     run_id: globalRes.run_id,
+    status: globalRes.status,
+    upstream_status: globalRes.upstream_status,
+    upstream_body_snippet: globalRes.upstream_body_snippet,
     states: globalRes.states,
     farms_processed: farmsCount,
     rows_upserted: globalRes.rows_upserted,

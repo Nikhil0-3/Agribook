@@ -4,6 +4,7 @@ import jwt from 'jsonwebtoken';
 import mongoose from 'mongoose';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { env } from '../config/env.js';
+import { logger } from '../config/logger.js';
 import { createApp } from '../index.js';
 import { assertTestDbName, getTestDbConfig } from '../test/dbGuard.js';
 import AuditLog from '../db/models/AuditLog.js';
@@ -25,6 +26,7 @@ import {
   computeRoadDistanceKm,
   computeTransportPaise,
   getMarketCommodityDetail,
+  getLatestSucceededSyncAt,
   getMarketTrend,
   getRecentMarketPrices,
   listMarketMandis,
@@ -804,6 +806,117 @@ describe('mandi service mapper, upserts, trend, and config guard (real test DB)'
         MarketSyncRun.deleteMany({ started_at: { $gte: new Date(Date.now() - 24 * 60 * 60 * 1000) } })
       ]);
       await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it('reports no_data_from_source with upstream HTTP status/snippet and does not advance last_sync_at on zero-row sync', async () => {
+    const prevKey = process.env.APMC_API_KEY;
+    process.env.APMC_API_KEY = 'test-key-present';
+    const zeroTagCommodity = `ZeroSyncTomato-${tag}`;
+    const zeroTagKey = zeroTagCommodity.toLowerCase();
+
+    const longMessage = 'X'.repeat(240);
+    const infoSpy = vi.spyOn(logger, 'info');
+    const warnSpy = vi.spyOn(logger, 'warn');
+    const getSpy = vi
+      .spyOn(axios, 'get')
+      .mockResolvedValueOnce({
+        status: 200,
+        data: {
+          total: 1,
+          count: 1,
+          records: [
+            {
+              state: 'Maharashtra',
+              district: 'Nashik',
+              market: `APMC Initial ${tag}`,
+              commodity: zeroTagCommodity,
+              arrival_date: '07/12/2026',
+              min_price: 1000,
+              max_price: 1500,
+              modal_price: 1200
+            }
+          ]
+        }
+      })
+      .mockResolvedValueOnce({
+        status: 200,
+        data: {
+          total: 0,
+          count: 0,
+          records: [],
+          message: `No fresh records: ${longMessage}`
+        }
+      });
+
+    try {
+      await MarketSyncRun.deleteMany({});
+      resetMandiSyncCooldown();
+
+      const firstRun = await syncFarmMandiPrices(farmId, {
+        force: true,
+        enforceCooldown60s: false,
+        mode: 'live'
+      });
+      expect(firstRun.status).toBe('succeeded');
+      expect(firstRun.rows_upserted).toBe(1);
+      expect(firstRun.upstream_status).toBe(200);
+      expect(firstRun.upstream_body_snippet.length).toBeLessThanOrEqual(200);
+      expect(firstRun.last_sync_at).toBeTruthy();
+
+      const initialLastSyncAt = firstRun.last_sync_at;
+
+      const zeroRun = await syncFarmMandiPrices(farmId, {
+        force: true,
+        enforceCooldown60s: false,
+        mode: 'live'
+      });
+      expect(zeroRun.status).toBe('no_data_from_source');
+      expect(zeroRun.pages_fetched).toBe(0);
+      expect(zeroRun.rows_upserted).toBe(0);
+      expect(zeroRun.upstream_status).toBe(200);
+      expect(zeroRun.upstream_body_snippet).toContain('No fresh records');
+      expect(zeroRun.upstream_body_snippet.length).toBeLessThanOrEqual(200);
+      // Zero-row sync must NOT advance last_sync_at
+      expect(zeroRun.last_sync_at).toBe(initialLastSyncAt);
+      expect(await getLatestSucceededSyncAt()).toBe(initialLastSyncAt);
+
+      // Verify upstream HTTP status and <=200-char body snippet were logged on sync
+      expect(
+        infoSpy.mock.calls.some(
+          ([payload]) =>
+            typeof payload === 'object' &&
+            payload !== null &&
+            'upstream_status' in payload &&
+            (payload as { upstream_status?: number }).upstream_status === 200 &&
+            typeof (payload as { upstream_body_snippet?: string }).upstream_body_snippet === 'string' &&
+            ((payload as { upstream_body_snippet?: string }).upstream_body_snippet?.length ?? 0) <= 200
+        )
+      ).toBe(true);
+      expect(
+        warnSpy.mock.calls.some(
+          ([payload]) =>
+            typeof payload === 'object' &&
+            payload !== null &&
+            (payload as { status?: string }).status === 'no_data_from_source'
+        )
+      ).toBe(true);
+
+      const runs = await listMarketSyncRuns(5);
+      expect(runs[0]?.status).toBe('no_data_from_source');
+      expect(runs[0]?.rows_upserted).toBe(0);
+      expect(runs[0]?.upstream_status).toBe(200);
+      expect(runs[0]?.upstream_body_snippet).toContain('No fresh records');
+    } finally {
+      infoSpy.mockRestore();
+      warnSpy.mockRestore();
+      getSpy.mockRestore();
+      resetMandiSyncCooldown();
+      process.env.APMC_API_KEY = prevKey;
+      await Promise.all([
+        MandiPrice.deleteMany({ commodity_key: zeroTagKey }),
+        MarketSyncRun.deleteMany({})
+      ]);
     }
   });
 });

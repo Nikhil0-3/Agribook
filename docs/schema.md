@@ -679,7 +679,9 @@ Generated from Mongoose models in `server/src/db/models/`. Every collection uses
 | `distinct_commodities` | Number | default: 0 |
 | `distinct_markets` | Number | default: 0 |
 | `duration_ms` | Number | default: 0 |
-| `status` | String | required; enum: [running, succeeded, failed] |
+| `status` | String | required; enum: [running, succeeded, no_data_from_source, failed] |
+| `upstream_status` | Number | default: null |
+| `upstream_body_snippet` | String | default: "" (first 200 chars of upstream response) |
 | `error` | String | default: "" |
 | `_id` | ObjectId | - |
 | `created_at` | Date | - |

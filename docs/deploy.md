@@ -141,12 +141,25 @@ Because Render Web Services should run `DISABLE_CRON=true` (and free/restarted i
 | `POST /api/v1/jobs/run/expire-requests` | `0 * * * *` | Every hour | Expire stale partner approval requests |
 | `POST /api/v1/jobs/run/overdue-receivables` | `45 3 * * *` | `09:15 IST` daily | Notify owners of 15+ day unpaid sales |
 
-Example curl check (or cron-job.org / GitHub Actions workflow step):
+Example curl check:
 ```bash
 curl -fsS -X POST \
   -H "x-job-secret: $JOB_SECRET" \
-  https://<your-render-service>.onrender.com/api/v1/jobs/run/mandi-sync
+  https://agribook-api.onrender.com/api/v1/jobs/run/mandi-sync
 ```
+
+### Setting up cron-job.org (production schedule)
+
+1. Create a free account on [cron-job.org](https://cron-job.org/) and click **Create cronjob**.
+2. Set **Title** to `AgriBook Mandi Sync (Daily)` and **URL** to:
+   `https://agribook-api.onrender.com/api/v1/jobs/run/mandi-sync`
+3. Under **Execution schedule**, select **Custom** / **Daily**, choose **Timezone: Asia/Kolkata**, and set **08:30** (`0 3 * * *` UTC).
+4. Under **Advanced -> Request Method**, select `POST`.
+5. Under **Advanced -> Headers**, add:
+   - Key: `x-job-secret`
+   - Value: your Render `JOB_SECRET` environment variable value
+6. Save and click **Test run**; verify HTTP `202 Accepted` (`{ "data": { "accepted": true, "job": "mandi-sync" } }`) and check **Market -> Refresh Status** in the app for the updated sync timestamp.
+7. Repeat steps 1–6 for `expire-requests` (hourly: `0 * * * *`) and `overdue-receivables` (`45 3 * * *` UTC / `09:15 IST`).
 
 ---
 
@@ -155,7 +168,7 @@ curl -fsS -X POST \
 - [ ] `GET /health` returns HTTP `200` with `status: "ok"`.
 - [ ] `GET /api/v1/health/ready` returns HTTP `200` with `status: "ready"` and `db: "connected"` (and returns `503` if Mongo access is paused).
 - [ ] CORS check from browser on Vercel staging origin succeeds (`Access-Control-Allow-Origin` matches **only** your Vercel domain; requests from another arbitrary origin are rejected).
-- [ ] `POST /api/v1/jobs/run/mandi-sync` without `x-job-secret` returns `401`; with valid `x-job-secret`, returns HTTP `200` with sync summary.
+- [ ] `POST /api/v1/jobs/run/mandi-sync` without `x-job-secret` returns `401`; with valid `x-job-secret`, returns HTTP `202` and updates market sync status.
 - [ ] Create an expense with a bill photo on the Vercel frontend -> inspect DB/API response `bill_photo_url` -> confirm it is an `https://` R2/S3 URL (never a local path) and opens cleanly in browser.
 - [ ] Run `npm --prefix server run migrate:uploads` -> confirm `total_local_path_docs: 0`.
 - [ ] Confirm `ALLOW_DEMO_SEED` and `SEED_ADMIN_PIN` are absent from Render env vars.

@@ -50,7 +50,7 @@ export function PageHeader({
           <h1 className="text-display-md md:text-display-lg text-ink-900">{title}</h1>
           {subtitle ? <p className="text-sm text-ink-500 mt-0.5">{subtitle}</p> : null}
         </div>
-        {action ? <div className="shrink-0">{action}</div> : null}
+        {action ? <div className="min-w-0 max-w-full sm:shrink-0">{action}</div> : null}
       </div>
     </header>
   );

@@ -56,6 +56,15 @@ import { formatINR } from '../lib/money';
 import { useSeasonFilter } from '../lib/season';
 import { useAuthStore } from '../stores/authStore';
 
+function formatCompactMarketDay(iso: string | null | undefined, language: string): string {
+  if (!iso) return '—';
+  return new Date(iso).toLocaleDateString(language === 'mr' ? 'mr-IN' : 'en-IN', {
+    day: 'numeric',
+    month: 'short',
+    timeZone: 'UTC'
+  });
+}
+
 export default function Market() {
   const { t, i18n } = useTranslation();
   const { season } = useSeasonFilter();
@@ -173,10 +182,46 @@ export default function Market() {
 
   const refreshMutation = useRefreshMarket();
   const mountRefreshTriggeredRef = useRef(false);
-  const [statusMode, setStatusMode] = useState<'cache' | 'live' | 'budget'>('cache');
+  const [statusMode, setStatusMode] = useState<'cache' | 'live' | 'no_data' | 'budget'>('cache');
   const [budgetBannerMsg, setBudgetBannerMsg] = useState<string | null>(null);
   const [lastSyncOverride, setLastSyncOverride] = useState<string | null>(null);
   const [cooldownRemaining, setCooldownRemaining] = useState(0);
+
+  const activeArrivalDate = selectedMandiName
+    ? mandiPricesData?.arrival_date
+    : commodityDetail?.arrival_date ?? searchData?.arrival_date ?? yourCrops?.arrival_date;
+
+  const noFreshDataLine = useMemo(() => {
+    const compactDate = formatCompactMarketDay(activeArrivalDate, i18n.language);
+    return compactDate !== '—'
+      ? t('marketPage.statusNoFreshDataWithDate', { date: compactDate })
+      : t('marketPage.statusNoFreshData');
+  }, [activeArrivalDate, i18n.language, t]);
+
+  const applyRefreshOutcome = (
+    res: Awaited<ReturnType<typeof refreshMutation.mutateAsync>>,
+    isManual: boolean
+  ) => {
+    const isNoData = res.status === 'no_data_from_source' || res.rows_upserted === 0;
+    setLastSyncOverride(res.last_sync_at ?? null);
+    setBudgetBannerMsg(null);
+    setCooldownRemaining(res.cooldown_remaining_seconds ?? 60);
+
+    if (isNoData) {
+      setStatusMode('no_data');
+      if (isManual) {
+        notify.info(noFreshDataLine);
+      }
+      return;
+    }
+
+    setStatusMode('live');
+    if (res.cooldown_active) {
+      notify.info(t('marketPage.updatedJustNowMsg'));
+    } else if (isManual) {
+      notify.success(t('marketPage.refreshedMsg', { count: res.rows_upserted }));
+    }
+  };
 
   useEffect(() => {
     if (cooldownRemaining <= 0) return;
@@ -192,13 +237,7 @@ export default function Market() {
     void refreshMutation
       .mutateAsync({ mode: 'live' })
       .then((res) => {
-        setLastSyncOverride(res.last_sync_at ?? res.fetched_at);
-        setStatusMode('live');
-        setBudgetBannerMsg(null);
-        setCooldownRemaining(res.cooldown_remaining_seconds ?? 60);
-        if (res.cooldown_active) {
-          notify.info(t('marketPage.updatedJustNowMsg'));
-        }
+        applyRefreshOutcome(res, false);
       })
       .catch((err) => {
         if (err instanceof ApiClientError && err.code === 'SYNC_BUDGET_EXHAUSTED') {
@@ -241,15 +280,7 @@ export default function Market() {
     if (cooldownRemaining > 0) return;
     try {
       const res = await refreshMutation.mutateAsync({ mode: 'manual' });
-      setLastSyncOverride(res.last_sync_at ?? res.fetched_at);
-      setBudgetBannerMsg(null);
-      setCooldownRemaining(res.cooldown_remaining_seconds ?? 60);
-      setStatusMode('live');
-      if (res.cooldown_active) {
-        notify.info(t('marketPage.updatedJustNowMsg'));
-      } else {
-        notify.success(t('marketPage.refreshedMsg', { count: res.rows_upserted }));
-      }
+      applyRefreshOutcome(res, true);
     } catch (err) {
       if (err instanceof ApiClientError && err.code === 'SYNC_BUDGET_EXHAUSTED') {
         setStatusMode('budget');
@@ -277,14 +308,7 @@ export default function Market() {
     });
   };
 
-  const formatCompactDay = (iso: string | null | undefined) => {
-    if (!iso) return '—';
-    return new Date(iso).toLocaleDateString(i18n.language === 'mr' ? 'mr-IN' : 'en-IN', {
-      day: 'numeric',
-      month: 'short',
-      timeZone: 'UTC'
-    });
-  };
+  const formatCompactDay = (iso: string | null | undefined) => formatCompactMarketDay(iso, i18n.language);
 
   const detailRows = useMemo(() => commodityDetail?.mandis ?? [], [commodityDetail?.mandis]);
   const mandiQuoteRows = useMemo(() => mandiPricesData?.items ?? [], [mandiPricesData?.items]);
@@ -478,9 +502,6 @@ export default function Market() {
     return list;
   }, [marketEnabled, t]);
 
-  const activeArrivalDate = selectedMandiName
-    ? mandiPricesData?.arrival_date
-    : commodityDetail?.arrival_date ?? searchData?.arrival_date;
   const activeFallbackFlag = selectedMandiName
     ? mandiPricesData?.is_fallback_date
     : commodityDetail?.is_fallback_date ?? searchData?.is_fallback_date;
@@ -523,6 +544,9 @@ export default function Market() {
         })} ${timeStr}`
       : '';
 
+    if (statusMode === 'no_data') {
+      return noFreshDataLine;
+    }
     if (statusMode === 'live') {
       return timeStr
         ? `${t('marketPage.statusLive')} (${t('marketPage.statusLastSyncedTime', { time: timeStr })})`
@@ -540,7 +564,7 @@ export default function Market() {
       return t('marketPage.statusSavedToday', { time: timeStr });
     }
     return t('marketPage.statusSavedDate', { date: dateTimeStr });
-  }, [resolvedLastSyncAt, statusMode, i18n.language, t]);
+  }, [resolvedLastSyncAt, statusMode, noFreshDataLine, i18n.language, t]);
 
   return (
     <div className="space-y-6">
@@ -814,7 +838,7 @@ export default function Market() {
                 className={`inline-block w-2 h-2 rounded-full shrink-0 ${
                   statusMode === 'live'
                     ? 'bg-brand-600'
-                    : statusMode === 'budget'
+                    : statusMode === 'budget' || statusMode === 'no_data'
                       ? 'bg-amber-600'
                       : 'bg-ink-400'
                 }`}

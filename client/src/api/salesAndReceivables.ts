@@ -20,6 +20,16 @@ export interface SaleDeductionItem {
   note?: string;
 }
 
+export interface SalePhiWarning {
+  code: 'SPRAY_PHI_WARNING';
+  chemical_name: string;
+  applied_on: string;
+  phi_days: number;
+  safe_harvest_date: string;
+  days_remaining: number;
+  message: string;
+}
+
 export interface SaleItem {
   id: string;
   cycle_id: string;
@@ -46,6 +56,7 @@ export interface SaleItem {
   void_reason: string;
   received_paise: number;
   outstanding_paise: number;
+  phi_warning?: SalePhiWarning;
 }
 
 export interface ReceivablesBuyerGroup {
@@ -141,19 +152,23 @@ export function useCreateSale() {
       const res = await apiClient.post<ApiEnvelope<SaleItem>>('/sales', payload);
       return res.data.data;
     },
-    onSuccess: (_data, vars) => {
-      void queryClient.invalidateQueries({ queryKey: ['sales'] });
-      void queryClient.invalidateQueries({ queryKey: ['receivables'] });
+    onSuccess: async (_data, vars) => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['sales'], refetchType: 'all' }),
+        queryClient.invalidateQueries({ queryKey: ['receivables'], refetchType: 'all' }),
+        queryClient.invalidateQueries({ queryKey: ['cycle', vars.cycle_id], refetchType: 'all' }),
+        queryClient.invalidateQueries({ queryKey: ['cycles'], refetchType: 'all' }),
+        queryClient.invalidateQueries({ queryKey: ['cycle-ledger'], refetchType: 'all' }),
+        queryClient.invalidateQueries({ queryKey: ['partnership-ledger'], refetchType: 'all' }),
+        queryClient.invalidateQueries({ queryKey: ['partnership-fairness'], refetchType: 'all' }),
+        queryClient.invalidateQueries({ queryKey: ['cycle-partners'], refetchType: 'all' }),
+        queryClient.invalidateQueries({ queryKey: ['partnership'], refetchType: 'all' }),
+        queryClient.invalidateQueries({ queryKey: ['partner-mine'], refetchType: 'all' }),
+        queryClient.invalidateQueries({ queryKey: ['dashboard'], refetchType: 'all' })
+      ]);
       void queryClient.invalidateQueries({ queryKey: ['price-compare', vars.cycle_id] });
-      void queryClient.invalidateQueries({ queryKey: ['cycle', vars.cycle_id] });
-      void queryClient.invalidateQueries({ queryKey: ['cycles'] });
       void queryClient.invalidateQueries({ queryKey: ['cycle-years', vars.cycle_id] });
       void queryClient.invalidateQueries({ queryKey: ['orchard-summary', vars.cycle_id] });
-      void queryClient.invalidateQueries({ queryKey: ['cycle-ledger', vars.cycle_id] });
-      void queryClient.invalidateQueries({ queryKey: ['partnership-ledger'] });
-      void queryClient.invalidateQueries({ queryKey: ['partnership-fairness'] });
-      void queryClient.invalidateQueries({ queryKey: ['partner-mine'] });
-      void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
       void queryClient.invalidateQueries({ queryKey: ['reports'] });
       void queryClient.invalidateQueries({ queryKey: ['plots'] });
     }

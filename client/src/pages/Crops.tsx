@@ -83,14 +83,15 @@ export default function Crops() {
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <h2 className="text-base font-semibold text-ink-900 truncate">
+                    <h2 className="text-base font-semibold text-ink-900 line-clamp-2 break-words leading-snug">
                       {cycle.crop_name}
                     </h2>
-                    <p className="text-caption text-ink-500 truncate">
+                    <p className="text-caption text-ink-500 break-words">
                       {[cycle.plot_name, cycle.season_label].filter(Boolean).join(' • ')}
                     </p>
                   </div>
                   <Badge
+                    className="shrink-0"
                     tone={
                       cycle.status === 'active'
                         ? 'success'
@@ -130,6 +131,19 @@ export default function Crops() {
           })}
         </div>
       )}
+
+      {canWrite && cycles && cycles.length > 0 ? (
+        <div className="sm:hidden sticky bottom-20 z-10 flex justify-end pointer-events-none">
+          <Button
+            variant="primary"
+            className="pointer-events-auto min-h-[44px] shadow-soft"
+            leftIcon={<Plus className="w-4 h-4" aria-hidden="true" />}
+            onClick={() => navigate(withSeason('/cycles/new'))}
+          >
+            {t('plots.addCycle')}
+          </Button>
+        </div>
+      ) : null}
     </div>
   );
 }

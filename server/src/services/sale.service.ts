@@ -20,7 +20,7 @@ import {
   postLedgerLines
 } from './ledger.service.js';
 import { normalizeStoredPhotoUrl } from './storage.service.js';
-import { assertNoActivePhiWindow } from './spray.service.js';
+import { checkPhiWarningForSale } from './spray.service.js';
 
 export const ALLOWED_DEDUCTION_TYPES = [
   'transport',
@@ -168,9 +168,11 @@ export async function createSaleWithLedger(rawInput: unknown, actor: ServiceActo
 
     const totals = computeSaleTotals(body.quantity, body.rate_paise, body.deductions);
     const saleDate = body.sale_date ? parseDateInput(body.sale_date) : new Date();
-    await assertNoActivePhiWindow(actor.farmId, cycle._id.toString(), saleDate, {
-      checkAppliedRangeOnly: true
-    });
+    const phiWarning = await checkPhiWarningForSale(
+      actor.farmId,
+      cycle._id.toString(),
+      saleDate
+    );
     const farm = await Farm.findById(actor.farmId)
       .select('settings.orchard_year_start_month')
       .session(session)
@@ -249,7 +251,7 @@ export async function createSaleWithLedger(rawInput: unknown, actor: ServiceActo
       userAgent: actor.userAgent
     });
 
-    return { created: true, sale: serialized };
+    return { created: true, sale: serialized, phi_warning: phiWarning };
   } catch (err) {
     if (session.inTransaction()) await session.abortTransaction();
     throw err;

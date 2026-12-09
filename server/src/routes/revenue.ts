@@ -192,7 +192,10 @@ router.post(
     }
 
     const result = await createSaleWithLedger(req.body, actor);
-    ok(res, result.sale, undefined, result.created ? 201 : 200);
+    const payload = result.phi_warning
+      ? { ...result.sale, phi_warning: result.phi_warning }
+      : result.sale;
+    ok(res, payload, undefined, result.created ? 201 : 200);
   })
 );
 

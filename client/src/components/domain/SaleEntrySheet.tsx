@@ -9,6 +9,7 @@ import {
   type DeductionType,
   type SaleDeductionItem
 } from '../../api/salesAndReceivables';
+import { useSprays } from '../../api/sprays';
 import { cn } from '../../lib/cn';
 import { formatINR } from '../../lib/money';
 import { useSeasonFilter } from '../../lib/season';
@@ -89,10 +90,20 @@ export function SaleEntrySheet({
     cycleId || undefined,
     open && hasPartnership
   );
+  const { data: cycleSprays } = useSprays(open && cycleId ? cycleId : undefined);
   const activePartner = useMemo(
     () => partners?.find((p) => p.status !== 'closed') ?? null,
     [partners]
   );
+
+  const activePhiSpray = useMemo(() => {
+    if (!cycleSprays || cycleSprays.length === 0) return null;
+    const activeList = cycleSprays.filter(
+      (s) => s.status !== 'void' && s.is_phi_active && saleDate >= s.applied_on && saleDate < s.safe_harvest_date
+    );
+    if (activeList.length === 0) return null;
+    return activeList.sort((a, b) => b.safe_harvest_date.localeCompare(a.safe_harvest_date))[0] ?? null;
+  }, [cycleSprays, saleDate]);
 
   const ownerId = typeof farm?.owner_user_id === 'string' ? farm.owner_user_id : '';
   const farmerUserId = ownerId || currentUser?.id || '';
@@ -165,7 +176,7 @@ export function SaleEntrySheet({
     }
 
     try {
-      await createSale.mutateAsync({
+      const created = await createSale.mutateAsync({
         client_uuid: clientUuid,
         cycle_id: cycleId,
         plot_id: selectedCycle?.plot_id ?? null,
@@ -184,6 +195,14 @@ export function SaleEntrySheet({
           : farmerUserId
       });
       notify.success(t('salesPage.savedMsg'));
+      if (created.phi_warning) {
+        notify.info(
+          t('salesPage.phiSaleWarningToast', {
+            chemical: created.phi_warning.chemical_name,
+            date: created.phi_warning.safe_harvest_date
+          })
+        );
+      }
       onClose();
     } catch (err) {
       const normalized =
@@ -231,6 +250,26 @@ export function SaleEntrySheet({
       }
     >
       <form onSubmit={(e) => void handleSave(e)} className="space-y-5">
+        {activePhiSpray ? (
+          <div
+            role="status"
+            className="rounded-card border border-amber-600/30 bg-amber-50 px-3.5 py-3 text-sm text-amber-900 flex items-start gap-2.5"
+          >
+            <AlertTriangle className="w-5 h-5 shrink-0 mt-0.5 text-amber-600" aria-hidden="true" />
+            <div className="space-y-0.5 min-w-0">
+              <div className="font-semibold break-words">
+                {t('salesPage.phiWarningBanner', {
+                  chemical: activePhiSpray.chemical_name,
+                  date: activePhiSpray.safe_harvest_date
+                })}
+              </div>
+              <div className="text-xs text-amber-800">
+                {t('salesPage.phiSafeDateNote', { date: activePhiSpray.safe_harvest_date })}
+              </div>
+            </div>
+          </div>
+        ) : null}
+
         {submitError ? (
           <div
             ref={errorBannerRef}

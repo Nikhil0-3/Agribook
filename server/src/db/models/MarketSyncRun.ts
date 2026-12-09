@@ -12,10 +12,12 @@ const marketSyncRunSchema = new Schema(
     duration_ms: { type: Number, default: 0, min: 0 },
     status: {
       type: String,
-      enum: ['running', 'succeeded', 'failed'],
+      enum: ['running', 'succeeded', 'no_data_from_source', 'failed'],
       required: true,
       default: 'running'
     },
+    upstream_status: { type: Number, default: null },
+    upstream_body_snippet: { type: String, default: '' },
     error: { type: String, default: '' }
   },
   {

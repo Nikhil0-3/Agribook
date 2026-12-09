@@ -30,58 +30,94 @@ export function Table<T>({
     return <Card padding="lg">{emptyState}</Card>;
   }
 
+  const stackOnMobile = columns.length > 3;
+
   return (
-    <div
-      className={cn(
-        'rounded-card border border-sand-200 bg-surface shadow-soft overflow-hidden',
-        className
-      )}
-    >
-      <div className="overflow-x-auto max-h-[420px]">
-        <table className="w-full border-collapse text-left">
-          <thead className="sticky top-0 z-10 bg-sand-100 border-b border-sand-200">
-            <tr>
-              {columns.map((col) => (
-                <th
+    <>
+      {stackOnMobile ? (
+        <div className={cn('sm:hidden space-y-2.5', className)}>
+          {rows.map((row) => (
+            <Card
+              key={rowKey(row)}
+              padding="md"
+              interactive={Boolean(onRowClick)}
+              onClick={onRowClick ? () => onRowClick(row) : undefined}
+              className="space-y-2"
+            >
+              {columns.map((col, idx) => (
+                <div
                   key={col.key}
-                  scope="col"
                   className={cn(
-                    'px-4 py-3 text-caption font-semibold uppercase tracking-wide text-ink-700 whitespace-nowrap',
-                    col.align === 'right' && 'text-right'
+                    'flex items-start justify-between gap-3 text-sm',
+                    idx === 0 && 'pb-1.5 border-b border-sand-200 font-semibold'
                   )}
                 >
-                  {col.header}
-                </th>
+                  <span className="text-xs font-medium text-ink-500 shrink-0">
+                    {col.header}
+                  </span>
+                  <div className="min-w-0 text-right text-ink-900 break-words">
+                    {col.render(row)}
+                  </div>
+                </div>
               ))}
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-sand-200">
-            {rows.map((row) => (
-              <tr
-                key={rowKey(row)}
-                onClick={onRowClick ? () => onRowClick(row) : undefined}
-                className={cn(
-                  'bg-surface transition-colors',
-                  onRowClick && 'hover:bg-sand-50 cursor-pointer'
-                )}
-              >
+            </Card>
+          ))}
+        </div>
+      ) : null}
+
+      <div
+        className={cn(
+          'rounded-card border border-sand-200 bg-surface shadow-soft overflow-hidden',
+          stackOnMobile && 'hidden sm:block',
+          className
+        )}
+      >
+        <div className="overflow-x-auto max-h-[420px]">
+          <table className="w-full border-collapse text-left">
+            <thead className="sticky top-0 z-10 bg-sand-100 border-b border-sand-200">
+              <tr>
                 {columns.map((col) => (
-                  <td
+                  <th
                     key={col.key}
+                    scope="col"
                     className={cn(
-                      'px-4 py-3 text-sm text-ink-900',
-                      col.align === 'right' && 'text-right tabular-nums font-medium'
+                      'px-4 py-3 text-caption font-semibold uppercase tracking-wide text-ink-700 whitespace-nowrap',
+                      col.align === 'right' && 'text-right'
                     )}
                   >
-                    {col.render(row)}
-                  </td>
+                    {col.header}
+                  </th>
                 ))}
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody className="divide-y divide-sand-200">
+              {rows.map((row) => (
+                <tr
+                  key={rowKey(row)}
+                  onClick={onRowClick ? () => onRowClick(row) : undefined}
+                  className={cn(
+                    'bg-surface transition-colors',
+                    onRowClick && 'hover:bg-sand-50 cursor-pointer'
+                  )}
+                >
+                  {columns.map((col) => (
+                    <td
+                      key={col.key}
+                      className={cn(
+                        'px-4 py-3 text-sm text-ink-900',
+                        col.align === 'right' && 'text-right tabular-nums font-medium'
+                      )}
+                    >
+                      {col.render(row)}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       </div>
-    </div>
+    </>
   );
 }
 
@@ -115,8 +151,8 @@ export function ListCard({
     >
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <div className="text-base font-semibold text-ink-900 truncate">{title}</div>
-          {subtitle ? <div className="text-sm text-ink-500 truncate">{subtitle}</div> : null}
+          <div className="text-base font-semibold text-ink-900 line-clamp-2 break-words">{title}</div>
+          {subtitle ? <div className="text-sm text-ink-500 break-words">{subtitle}</div> : null}
         </div>
         {value ? (
           <div className="text-base font-bold text-ink-900 tabular-nums text-right shrink-0">

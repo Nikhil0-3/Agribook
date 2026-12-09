@@ -160,6 +160,9 @@ export interface MarketTrendResponse {
 export interface MarketRefreshSummary {
   farm_id: string;
   mode?: 'live' | 'manual';
+  status?: 'succeeded' | 'no_data_from_source' | 'skipped';
+  upstream_status?: number | null;
+  upstream_body_snippet?: string;
   skipped: boolean;
   cooldown_active: boolean;
   cooldown_remaining_seconds?: number;

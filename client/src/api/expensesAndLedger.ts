@@ -154,6 +154,40 @@ export function useExpenses(filters: ExpenseFilterParams) {
   });
 }
 
+async function invalidateExpenseAndLedgerQueries(
+  queryClient: ReturnType<typeof useQueryClient>,
+  refreshAuthContext: () => Promise<void>,
+  cycleId?: string
+): Promise<void> {
+  await Promise.all([
+    queryClient.invalidateQueries({ queryKey: ['expenses'], refetchType: 'all' }),
+    queryClient.invalidateQueries({
+      queryKey: cycleId ? ['cycle', cycleId] : ['cycle'],
+      refetchType: 'all'
+    }),
+    queryClient.invalidateQueries({ queryKey: ['cycles'], refetchType: 'all' }),
+    queryClient.invalidateQueries({
+      queryKey: cycleId ? ['cycle-years', cycleId] : ['cycle-years'],
+      refetchType: 'all'
+    }),
+    queryClient.invalidateQueries({
+      queryKey: cycleId ? ['orchard-summary', cycleId] : ['orchard-summary'],
+      refetchType: 'all'
+    }),
+    queryClient.invalidateQueries({ queryKey: ['cycle-ledger'], refetchType: 'all' }),
+    queryClient.invalidateQueries({ queryKey: ['cycle-partners'], refetchType: 'all' }),
+    queryClient.invalidateQueries({ queryKey: ['partnership'], refetchType: 'all' }),
+    queryClient.invalidateQueries({ queryKey: ['partnership-ledger'], refetchType: 'all' }),
+    queryClient.invalidateQueries({ queryKey: ['partnership-fairness'], refetchType: 'all' }),
+    queryClient.invalidateQueries({ queryKey: ['plots'], refetchType: 'all' }),
+    queryClient.invalidateQueries({ queryKey: ['requests'], refetchType: 'all' }),
+    queryClient.invalidateQueries({ queryKey: ['partner-mine'], refetchType: 'all' }),
+    queryClient.invalidateQueries({ queryKey: ['dashboard'], refetchType: 'all' }),
+    queryClient.invalidateQueries({ queryKey: ['reports'], refetchType: 'all' }),
+    refreshAuthContext()
+  ]);
+}
+
 export function useCreateExpense() {
   const queryClient = useQueryClient();
   const refreshAuthContext = useAuthStore((s) => s.refreshAuthContext);
@@ -165,21 +199,8 @@ export function useCreateExpense() {
       );
       return res.data.data;
     },
-    onSuccess: (_data, variables) => {
-      void queryClient.invalidateQueries({ queryKey: ['expenses'] });
-      void queryClient.invalidateQueries({ queryKey: ['cycle', variables.cycle_id] });
-      void queryClient.invalidateQueries({ queryKey: ['cycles'] });
-      void queryClient.invalidateQueries({ queryKey: ['cycle-years', variables.cycle_id] });
-      void queryClient.invalidateQueries({ queryKey: ['orchard-summary', variables.cycle_id] });
-      void queryClient.invalidateQueries({ queryKey: ['cycle-ledger', variables.cycle_id] });
-      void queryClient.invalidateQueries({ queryKey: ['partnership-ledger'] });
-      void queryClient.invalidateQueries({ queryKey: ['partnership-fairness'] });
-      void queryClient.invalidateQueries({ queryKey: ['plots'] });
-      void queryClient.invalidateQueries({ queryKey: ['requests'] });
-      void queryClient.invalidateQueries({ queryKey: ['partner-mine'] });
-      void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
-      void queryClient.invalidateQueries({ queryKey: ['reports'] });
-      void refreshAuthContext();
+    onSuccess: async (_data, variables) => {
+      await invalidateExpenseAndLedgerQueries(queryClient, refreshAuthContext, variables.cycle_id);
     }
   });
 }
@@ -195,21 +216,12 @@ export function useUpdateExpense() {
       );
       return res.data.data;
     },
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['expenses'] });
-      void queryClient.invalidateQueries({ queryKey: ['cycle'] });
-      void queryClient.invalidateQueries({ queryKey: ['cycles'] });
-      void queryClient.invalidateQueries({ queryKey: ['cycle-years'] });
-      void queryClient.invalidateQueries({ queryKey: ['orchard-summary'] });
-      void queryClient.invalidateQueries({ queryKey: ['cycle-ledger'] });
-      void queryClient.invalidateQueries({ queryKey: ['partnership-ledger'] });
-      void queryClient.invalidateQueries({ queryKey: ['partnership-fairness'] });
-      void queryClient.invalidateQueries({ queryKey: ['plots'] });
-      void queryClient.invalidateQueries({ queryKey: ['requests'] });
-      void queryClient.invalidateQueries({ queryKey: ['partner-mine'] });
-      void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
-      void queryClient.invalidateQueries({ queryKey: ['reports'] });
-      void refreshAuthContext();
+    onSuccess: async (_data, variables) => {
+      await invalidateExpenseAndLedgerQueries(
+        queryClient,
+        refreshAuthContext,
+        variables.patch.cycle_id
+      );
     }
   });
 }
@@ -225,21 +237,8 @@ export function useVoidExpense() {
       );
       return res.data.data;
     },
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['expenses'] });
-      void queryClient.invalidateQueries({ queryKey: ['cycle'] });
-      void queryClient.invalidateQueries({ queryKey: ['cycles'] });
-      void queryClient.invalidateQueries({ queryKey: ['cycle-years'] });
-      void queryClient.invalidateQueries({ queryKey: ['orchard-summary'] });
-      void queryClient.invalidateQueries({ queryKey: ['cycle-ledger'] });
-      void queryClient.invalidateQueries({ queryKey: ['partnership-ledger'] });
-      void queryClient.invalidateQueries({ queryKey: ['partnership-fairness'] });
-      void queryClient.invalidateQueries({ queryKey: ['plots'] });
-      void queryClient.invalidateQueries({ queryKey: ['requests'] });
-      void queryClient.invalidateQueries({ queryKey: ['partner-mine'] });
-      void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
-      void queryClient.invalidateQueries({ queryKey: ['reports'] });
-      void refreshAuthContext();
+    onSuccess: async () => {
+      await invalidateExpenseAndLedgerQueries(queryClient, refreshAuthContext);
     }
   });
 }
@@ -272,6 +271,7 @@ export function usePartnershipLedger(partnershipId: string | undefined) {
 
 export function useRecordManualLedger(partnershipId: string, cycleId: string) {
   const queryClient = useQueryClient();
+  const refreshAuthContext = useAuthStore((s) => s.refreshAuthContext);
   return useMutation({
     mutationFn: async (payload: {
       type: 'cash_advance' | 'cash_received' | 'capital_in' | 'adjustment';
@@ -285,18 +285,21 @@ export function useRecordManualLedger(partnershipId: string, cycleId: string) {
       );
       return res.data.data;
     },
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['cycle-ledger', cycleId] });
-      void queryClient.invalidateQueries({ queryKey: ['partnership-ledger', partnershipId] });
-      void queryClient.invalidateQueries({ queryKey: ['partner-mine'] });
-      void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
-      void queryClient.invalidateQueries({ queryKey: ['reports'] });
+    onSuccess: async () => {
+      await Promise.all([
+        invalidateExpenseAndLedgerQueries(queryClient, refreshAuthContext, cycleId),
+        queryClient.invalidateQueries({
+          queryKey: ['partnership-ledger', partnershipId],
+          refetchType: 'all'
+        })
+      ]);
     }
   });
 }
 
 export function useSettlePartnershipLedger(partnershipId: string, cycleId: string) {
   const queryClient = useQueryClient();
+  const refreshAuthContext = useAuthStore((s) => s.refreshAuthContext);
   return useMutation({
     mutationFn: async (payload: {
       amount_paise: number;
@@ -310,16 +313,18 @@ export function useSettlePartnershipLedger(partnershipId: string, cycleId: strin
       );
       return res.data.data;
     },
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['cycle-ledger', cycleId] });
-      void queryClient.invalidateQueries({ queryKey: ['partnership-ledger', partnershipId] });
-      void queryClient.invalidateQueries({ queryKey: ['cycle-partners', cycleId] });
-      void queryClient.invalidateQueries({ queryKey: ['partnership', partnershipId] });
-      void queryClient.invalidateQueries({ queryKey: ['cycle', cycleId] });
-      void queryClient.invalidateQueries({ queryKey: ['cycles'] });
-      void queryClient.invalidateQueries({ queryKey: ['partner-mine'] });
-      void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
-      void queryClient.invalidateQueries({ queryKey: ['reports'] });
+    onSuccess: async () => {
+      await Promise.all([
+        invalidateExpenseAndLedgerQueries(queryClient, refreshAuthContext, cycleId),
+        queryClient.invalidateQueries({
+          queryKey: ['partnership-ledger', partnershipId],
+          refetchType: 'all'
+        }),
+        queryClient.invalidateQueries({
+          queryKey: ['partnership', partnershipId],
+          refetchType: 'all'
+        })
+      ]);
     }
   });
 }

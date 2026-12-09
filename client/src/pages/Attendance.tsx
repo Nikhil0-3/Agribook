@@ -346,7 +346,7 @@ export default function Attendance() {
               </div>
             )}
 
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-2 md:col-span-1">
               <div className="hidden md:flex items-center gap-1">
                 <Button
                   variant="ghost"
@@ -371,6 +371,7 @@ export default function Attendance() {
                 <Button
                   variant="secondary"
                   size="sm"
+                  className="w-full md:w-auto min-h-[44px]"
                   onClick={() => handleMarkAllPresent(mobileDate)}
                 >
                   {t('attendancePage.markAllPresent')}
@@ -415,8 +416,13 @@ export default function Attendance() {
             />
           ) : (
             <>
-              {/* Desktop Month Grid */}
-              <div className="hidden md:block rounded-card border border-sand-200 bg-surface overflow-x-auto">
+              {/* Desktop / Tablet Month Grid */}
+              <div className="hidden md:block space-y-1.5">
+                <div className="text-xs text-ink-500 flex items-center justify-between px-1">
+                  <span>{t('attendancePage.scrollHint')}</span>
+                  <span className="tabular-nums font-medium">{monthYm}</span>
+                </div>
+                <div className="rounded-card border border-sand-200 bg-surface overflow-x-auto">
                 {isLoading ? (
                   <div className="h-52 animate-pulse bg-sand-100" />
                 ) : (
@@ -483,6 +489,7 @@ export default function Attendance() {
                     </tbody>
                   </table>
                 )}
+                </div>
               </div>
 
               {/* Mobile Day Cards */}
@@ -588,6 +595,36 @@ export default function Attendance() {
                   );
                 })}
               </div>
+
+              {(canWrite && unsavedEntries.length > 0) ||
+              (canApprove && pendingApprovalRows.length > 0) ? (
+                <div className="md:hidden sticky bottom-20 z-10 rounded-card border border-sand-200 bg-surface/95 backdrop-blur p-2.5 shadow-soft flex flex-col gap-2">
+                  {canWrite && unsavedEntries.length > 0 ? (
+                    <Button
+                      variant="primary"
+                      className="w-full min-h-[44px]"
+                      leftIcon={<Save className="w-4 h-4" aria-hidden="true" />}
+                      loading={bulkMark.isPending || approveBatch.isPending}
+                      onClick={() => void handleSaveBatch()}
+                    >
+                      {canApprove && currentUser?.role === 'owner'
+                        ? t('attendancePage.saveAndApproveChanges', { count: unsavedEntries.length })
+                        : t('attendancePage.saveChanges', { count: unsavedEntries.length })}
+                    </Button>
+                  ) : null}
+                  {canApprove && pendingApprovalRows.length > 0 ? (
+                    <Button
+                      variant="secondary"
+                      className="w-full min-h-[44px]"
+                      leftIcon={<CheckCircle2 className="w-4 h-4 text-brand-700" aria-hidden="true" />}
+                      loading={approveBatch.isPending}
+                      onClick={() => void handleApprovePending()}
+                    >
+                      {t('attendancePage.approvePending', { count: pendingApprovalRows.length })}
+                    </Button>
+                  ) : null}
+                </div>
+              ) : null}
             </>
           )}
         </>

@@ -229,39 +229,44 @@ export default function Weather() {
       />
 
       {/* Top Place Switcher */}
-      <Card className="p-4 flex flex-col md:flex-row md:items-end justify-between gap-3">
-        <div className="flex-1 grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
+      <Card className="p-4 flex flex-col gap-3">
+        <div className="w-full grid grid-cols-1 md:grid-cols-2 gap-3 items-end">
           <Select
             label={t('weatherPage.placeLabel')}
+            containerClassName="w-full min-w-0"
             value={activePlace?.id ?? ''}
             onChange={(e) => handleSelectPlace(e.target.value)}
             options={(places ?? []).map((p) => {
-              const srcLabel = getPlaceSourceLabel(p.source, t);
-              const suffix = p.is_default
-                ? `${srcLabel} • ${t('weatherPage.defaultBadge')}`
-                : srcLabel;
+              const shortLabel = p.label.replace(/\s*\(approx,\s*taluka\s*centre\)/i, '').trim();
+              const suffix = p.is_default ? ` (${t('weatherPage.defaultBadge')})` : '';
               return {
                 value: p.id,
-                label: `${p.label} [${suffix}]`
+                label: `${shortLabel}${suffix}`
               };
             })}
           />
 
           <Select
             label={t('weatherPage.linkCycleLabel')}
+            containerClassName="w-full min-w-0"
             value={selectedCycleId}
             onChange={(e) => setSelectedCycleId(e.target.value)}
             options={[
               { value: '', label: t('weatherPage.noCycleSelected') },
               ...(cycles ?? []).map((c) => ({
                 value: c.id,
-                label: c.plot_name ? `${c.crop_name} (${c.plot_name})` : c.crop_name
+                label: c.plot_name ? `${c.crop_name} • ${c.plot_name}` : c.crop_name
               }))
             ]}
           />
         </div>
 
-        <div className="flex items-center gap-2 flex-wrap">
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          {activePlace ? (
+            <span className="text-xs text-ink-600 break-words">
+              {activePlace.label} — {getPlaceSourceLabel(activePlace.source, t)}
+            </span>
+          ) : null}
           {activePlace && !activePlace.is_default ? (
             <Button
               variant="secondary"
