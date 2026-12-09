@@ -11,8 +11,6 @@ import {
   LogOut,
   MapPin,
   Menu,
-  PanelLeftClose,
-  PanelLeftOpen,
   Plus,
   ReceiptIndianRupee,
   Settings as SettingsIcon,
@@ -31,10 +29,12 @@ import type { Capability } from '../../lib/permissions';
 import { useSeasonFilter } from '../../lib/season';
 import { useNotifications } from '../../api/notifications';
 import { useAuthStore } from '../../stores/authStore';
+import { useUiStore } from '../../stores/uiStore';
 import { NotificationsSheet } from '../domain/NotificationsSheet';
 import { Avatar } from '../ui/Avatar';
 import { IconButton } from '../ui/IconButton';
 import { LanguageToggle } from '../ui/LanguageToggle';
+import { DesktopSidebar } from './DesktopSidebar';
 
 export interface AppShellProps {
   children: React.ReactNode;
@@ -76,13 +76,9 @@ export function AppShell({
 
   const isDesktop = useMediaQuery('(min-width: 1024px)');
   const location = useLocation();
-  const [collapsed, setCollapsed] = useState(false);
-  const [collapsedTooltip, setCollapsedTooltip] = useState<{
-    id: string;
-    label: string;
-    top: number;
-    left: number;
-  } | null>(null);
+  const collapsed = useUiStore((s) => s.sidebarCollapsed);
+  const toggleCollapsed = useUiStore((s) => s.toggleSidebarCollapsed);
+  const expandSidebar = useUiStore((s) => s.expandSidebar);
   const [notifOpen, setNotifOpen] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const { data: notifData } = useNotifications(Boolean(user && !previewCapabilities));
@@ -90,14 +86,7 @@ export function AppShell({
 
   useEffect(() => {
     setMobileNavOpen(false);
-    setCollapsedTooltip(null);
   }, [location.pathname, location.search]);
-
-  useEffect(() => {
-    if (!collapsed) {
-      setCollapsedTooltip(null);
-    }
-  }, [collapsed]);
 
   useEffect(() => {
     if (isDesktop) {
@@ -137,173 +126,38 @@ export function AppShell({
 
   return (
     <div className="min-h-screen bg-sand-50 text-ink-900 flex flex-col lg:flex-row overflow-x-hidden">
-      {/* Desktop Sidebar (>= 1024px) - never rendered in DOM below 1024px */}
+      {/* Desktop Sidebar (>= 1024px) - closed by default; never rendered in DOM below 1024px */}
       {isDesktop ? (
-        <aside
-          data-testid="desktop-sidebar"
-          className={cn(
-            'hidden lg:flex lg:flex-col lg:sticky lg:top-0 lg:h-screen shrink-0 border-r border-sand-200 bg-surface print:hidden',
-            collapsed ? 'lg:w-16' : 'lg:w-[240px]'
-          )}
-        >
-          {/* Logo row (64px tall, mark centred when collapsed, no toggle beside it) */}
-          <div
-            className={cn(
-              'h-16 border-b border-sand-200 flex items-center shrink-0',
-              collapsed ? 'justify-center px-2' : 'justify-start px-4'
-            )}
-          >
-            {!collapsed ? (
-              <div className="flex items-center gap-2.5 min-w-0">
-                <img
-                  src="/brand/logo-mark.png"
-                  alt={t('app.title')}
-                  className="w-7 h-7 shrink-0 object-contain"
-                />
-                <div className="min-w-0">
-                  <div className="text-base font-bold tracking-[-0.01em] text-brand-800 truncate">
-                    {brandTitle}
-                  </div>
-                  <div className="text-caption text-ink-500 truncate">{brandSubtitle}</div>
-                </div>
-              </div>
-            ) : (
-              <img
-                src="/brand/logo-mark.png"
-                alt={t('app.title')}
-                className="w-7 h-7 shrink-0 object-contain"
-              />
-            )}
-          </div>
-
-          {/* Dedicated 32px collapse toggle row with 8px gap below logo row */}
-          <div className="mt-2 flex justify-center shrink-0">
-            <button
-              type="button"
-              data-testid="sidebar-collapse-toggle"
-              aria-label={collapsed ? t('nav.expandSidebar') : t('nav.collapseSidebar')}
-              onClick={() => setCollapsed((prev) => !prev)}
-              className="w-8 h-8 rounded-[10px] text-ink-600 hover:bg-sand-100 hover:text-ink-900 flex items-center justify-center transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600"
-            >
-              {collapsed ? (
-                <PanelLeftOpen className="w-4 h-4" aria-hidden="true" />
-              ) : (
-                <PanelLeftClose className="w-4 h-4" aria-hidden="true" />
-              )}
-            </button>
-          </div>
-
-          <nav
-            className={cn(
-              'mt-2 flex-1 flex flex-col gap-2 overflow-y-auto py-1',
-              collapsed ? 'items-center px-3' : 'px-3'
-            )}
-            aria-label="Primary"
-          >
-            {visibleItems.map((item) => {
-              const itemLabel = t(item.labelKey);
-              const tipId = collapsed ? `sidebar-tip-${item.id}` : undefined;
-              const isTipVisible = Boolean(collapsed && collapsedTooltip?.id === item.id);
-              const showTooltip = (el: HTMLElement) => {
-                if (!collapsed) return;
-                const rect = el.getBoundingClientRect();
-                const railRight = el.closest('aside')?.getBoundingClientRect().right ?? rect.right;
-                setCollapsedTooltip({
-                  id: item.id,
-                  label: itemLabel,
-                  top: rect.top + rect.height / 2,
-                  left: railRight + 8
-                });
-              };
-              const hideTooltip = () => {
-                setCollapsedTooltip((prev) => (prev?.id === item.id ? null : prev));
-              };
-
-              return (
-                <NavLink
-                  key={item.id}
-                  to={withSeason(item.to)}
-                  end={item.to === '/' || item.to === '/partner'}
-                  aria-label={collapsed ? itemLabel : undefined}
-                  aria-describedby={isTipVisible ? tipId : undefined}
-                  onMouseEnter={(e) => showTooltip(e.currentTarget)}
-                  onMouseLeave={hideTooltip}
-                  onFocus={(e) => showTooltip(e.currentTarget)}
-                  onBlur={hideTooltip}
-                  className={({ isActive }) =>
-                    cn(
-                      'relative rounded-[12px] flex items-center text-sm font-medium border transition-colors shrink-0',
-                      'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600',
-                      collapsed
-                        ? 'w-10 h-10 justify-center'
-                        : 'h-10 min-h-[40px] px-2.5 gap-3 w-full',
-                      isActive
-                        ? 'bg-brand-50 text-brand-800 border-brand-100 font-semibold'
-                        : 'text-ink-700 border-transparent hover:bg-sand-100 hover:text-ink-900'
-                    )
-                  }
-                >
-                  <span className="w-5 h-5 flex items-center justify-center shrink-0">
-                    {ICON_MAP[item.icon]}
-                  </span>
-                  {!collapsed ? <span className="truncate flex-1">{itemLabel}</span> : null}
-                  {!collapsed && item.showPendingBadge && pendingRequestsCount > 0 ? (
-                    <span className="min-w-[20px] h-5 px-1.5 rounded-chip bg-clay text-surface text-[11px] font-semibold flex items-center justify-center tabular-nums">
-                      {pendingRequestsCount}
-                    </span>
-                  ) : null}
-                  {collapsed && item.showPendingBadge && pendingRequestsCount > 0 ? (
-                    <span
-                      aria-hidden="true"
-                      data-testid="sidebar-collapsed-pending-dot"
-                      className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-clay ring-2 ring-surface"
-                    />
-                  ) : null}
-                </NavLink>
-              );
-            })}
-          </nav>
-
-          {collapsed && collapsedTooltip ? (
-            <div
-              id={`sidebar-tip-${collapsedTooltip.id}`}
-              role="tooltip"
-              style={{ top: collapsedTooltip.top, left: collapsedTooltip.left }}
-              className="fixed z-50 -translate-y-1/2 pointer-events-none rounded-[10px] bg-ink-900 text-surface px-2.5 py-1.5 text-xs font-semibold shadow-card whitespace-nowrap"
-            >
-              {collapsedTooltip.label}
-            </div>
-          ) : null}
-
-          <div
-            className={cn(
-              'p-3 border-t border-sand-200 flex items-center gap-2 shrink-0',
-              collapsed ? 'justify-center' : 'justify-between'
-            )}
-          >
-            {user ? (
-              <div className={cn('flex items-center gap-2 min-w-0', collapsed && 'justify-center')}>
-                <Avatar name={user.name || user.phone} size="sm" />
-                {!collapsed ? (
-                  <div className="min-w-0">
-                    <div className="text-sm font-medium text-ink-900 truncate">{user.name}</div>
-                    <div className="text-caption text-ink-500 capitalize truncate">{user.role}</div>
-                  </div>
-                ) : null}
-              </div>
-            ) : null}
-
-            {!collapsed && user ? (
-              <IconButton
-                aria-label={t('nav.logout')}
-                variant="ghost"
-                size="sm"
-                onClick={() => void logout()}
-                icon={<LogOut className="w-4 h-4 text-ink-500" aria-hidden="true" />}
-              />
-            ) : null}
-          </div>
-        </aside>
+        <DesktopSidebar
+          collapsed={collapsed}
+          onToggleCollapse={toggleCollapsed}
+          onExpand={expandSidebar}
+          brandTitle={brandTitle}
+          brandSubtitle={brandSubtitle}
+          brandAlt={t('app.title')}
+          navLabel="Primary"
+          toggleExpandLabel={t('nav.expandSidebar')}
+          toggleCollapseLabel={t('nav.collapseSidebar')}
+          items={visibleItems.map((item) => ({
+            id: item.id,
+            to: withSeason(item.to),
+            label: t(item.labelKey),
+            icon: ICON_MAP[item.icon],
+            end: item.to === '/' || item.to === '/partner',
+            badgeCount: item.showPendingBadge ? pendingRequestsCount : 0
+          }))}
+          user={
+            user
+              ? {
+                  name: user.name,
+                  phone: user.phone,
+                  subtitle: user.role
+                }
+              : null
+          }
+          logoutLabel={t('nav.logout')}
+          onLogout={() => void logout()}
+        />
       ) : null}
 
       {/* Mobile Navigation Drawer (< 1024px) */}

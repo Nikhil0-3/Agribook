@@ -9,6 +9,7 @@ import { OfflinePill } from './components/domain/OfflinePill';
 import { LoadingSkeleton } from './components/common/LoadingSkeleton';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { startSyncLifecycle } from './lib/syncEngine';
+import { useUiStore } from './stores/uiStore';
 
 const Login = lazy(() => import('./pages/Login'));
 const LandingPage = lazy(() => import('./pages/LandingPage'));
@@ -88,6 +89,11 @@ const RootEntry = () => {
 const AppRoutes = () => {
   const { loading, user, farm } = useAuth();
   const queryClient = useQueryClient();
+  const collapseSidebar = useUiStore((s) => s.collapseSidebar);
+
+  useEffect(() => {
+    collapseSidebar();
+  }, [user?.id, user?.role, collapseSidebar]);
 
   useEffect(() => {
     if (!user || !farm?.id) return;
