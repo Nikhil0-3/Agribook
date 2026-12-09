@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { ArrowLeft, Eye, ShieldAlert } from 'lucide-react';
+import { ArrowLeft, Eye, KeyRound, Lock, ShieldAlert } from 'lucide-react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import {
@@ -9,6 +9,11 @@ import {
   type AdminAuditRow,
   type AdminFarmUserItem
 } from '../api/admin';
+import {
+  LastResetMeta,
+  ResetCredentialsModal,
+  type ResetTargetUser
+} from '../components/domain/ResetCredentialsModal';
 import {
   Badge,
   Button,
@@ -36,6 +41,10 @@ export default function AdminFarmDetail() {
 
   const [suspendOpen, setSuspendOpen] = useState(false);
   const [selectedAudit, setSelectedAudit] = useState<AdminAuditRow | null>(null);
+  const [resetState, setResetState] = useState<{
+    target: ResetTargetUser;
+    mode: 'pin' | 'password';
+  } | null>(null);
 
   const handlePlanChange = async (plan: string) => {
     if (!detail) return;
@@ -78,7 +87,16 @@ export default function AdminFarmDetail() {
 
   const userColumns = useMemo<TableColumn<AdminFarmUserItem>[]>(
     () => [
-      { key: 'name', header: t('workersPage.name'), render: (u) => u.name },
+      {
+        key: 'name',
+        header: t('workersPage.name'),
+        render: (u) => (
+          <div>
+            <div className="font-semibold text-ink-900">{u.name}</div>
+            <LastResetMeta lastReset={u.last_reset} />
+          </div>
+        )
+      },
       {
         key: 'phone',
         header: t('auth.phoneLabel'),
@@ -103,16 +121,48 @@ export default function AdminFarmDetail() {
         header: t('adminApp.cols.actions'),
         align: 'right',
         render: (u) => (
-          <Button
-            variant="secondary"
-            size="sm"
-            disabled={!u.is_active || !detail?.farm.is_active || u.role === 'superadmin'}
-            onClick={() => void handleImpersonateUser(u.id)}
-            leftIcon={<Eye className="w-3.5 h-3.5" aria-hidden="true" />}
-            className="min-h-[34px] px-2 text-xs"
-          >
-            {t('adminApp.impersonateBtn')}
-          </Button>
+          <div className="flex items-center justify-end gap-1.5 flex-wrap">
+            {u.role !== 'superadmin' ? (
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() =>
+                  setResetState({
+                    target: { id: u.id, name: u.name, phone: u.phone, role: u.role },
+                    mode: 'pin'
+                  })
+                }
+                leftIcon={<KeyRound className="w-3.5 h-3.5" aria-hidden="true" />}
+                className="min-h-[34px] px-2.5 text-xs"
+              >
+                {t('resetCredentials.resetPinBtn')}
+              </Button>
+            ) : null}
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() =>
+                setResetState({
+                  target: { id: u.id, name: u.name, phone: u.phone, role: u.role },
+                  mode: 'password'
+                })
+              }
+              leftIcon={<Lock className="w-3.5 h-3.5" aria-hidden="true" />}
+              className="min-h-[34px] px-2.5 text-xs"
+            >
+              {t('resetCredentials.resetPasswordBtn')}
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={!u.is_active || !detail?.farm.is_active || u.role === 'superadmin'}
+              onClick={() => void handleImpersonateUser(u.id)}
+              leftIcon={<Eye className="w-3.5 h-3.5" aria-hidden="true" />}
+              className="min-h-[34px] px-2 text-xs"
+            >
+              {t('adminApp.impersonateBtn')}
+            </Button>
+          </div>
         )
       }
     ],
@@ -312,6 +362,14 @@ export default function AdminFarmDetail() {
           </div>
         ) : null}
       </Sheet>
+
+      <ResetCredentialsModal
+        open={Boolean(resetState)}
+        onClose={() => setResetState(null)}
+        target={resetState?.target ?? null}
+        mode={resetState?.mode ?? 'pin'}
+        endpointMode="admin"
+      />
     </div>
   );
 }

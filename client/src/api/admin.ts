@@ -1,8 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiClient } from './client';
 import type { ApiEnvelope } from './plotsAndCycles';
-import type { AuthFarm, AuthUser } from '../stores/authStore';
+import type { AuthFarm, AuthUser, LastResetSummary } from '../stores/authStore';
 import type { Capability } from '../lib/permissions';
+import type { ResetCredentialResponse } from './authUsers';
 
 export interface AdminFarmListItem {
   id: string;
@@ -58,7 +59,20 @@ export interface AdminFarmUserItem {
   role: string;
   language: string;
   is_active: boolean;
+  must_change_pin?: boolean;
   last_login_at: string | null;
+  last_reset?: LastResetSummary | null;
+}
+
+export interface AdminUserLookupItem extends AdminFarmUserItem {
+  farm_id: string | null;
+  farm: {
+    id: string;
+    name: string;
+    slug: string;
+    district: string;
+    is_active: boolean;
+  } | null;
 }
 
 export interface AdminFarmDetail {
@@ -320,6 +334,56 @@ export function useAdminStats() {
     queryFn: async () => {
       const res = await apiClient.get<ApiEnvelope<AdminStatsData>>('/admin/stats');
       return res.data.data;
+    }
+  });
+}
+
+export function useAdminUsersByPhone(phone: string) {
+  const clean = phone.trim();
+  return useQuery({
+    queryKey: ['admin-users-search', clean],
+    enabled: clean.length >= 3,
+    queryFn: async () => {
+      const res = await apiClient.get<ApiEnvelope<AdminUserLookupItem[]>>('/admin/users', {
+        params: { phone: clean }
+      });
+      return res.data.data;
+    }
+  });
+}
+
+export function useAdminResetPin() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (payload: { userId: string; pin: string }) => {
+      const res = await apiClient.post<ApiEnvelope<ResetCredentialResponse>>(
+        `/admin/users/${payload.userId}/reset-pin`,
+        { pin: payload.pin }
+      );
+      return res.data.data;
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['admin-farm'] });
+      void queryClient.invalidateQueries({ queryKey: ['admin-users-search'] });
+      void queryClient.invalidateQueries({ queryKey: ['admin-audit'] });
+    }
+  });
+}
+
+export function useAdminResetPassword() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (payload: { userId: string; password: string }) => {
+      const res = await apiClient.post<ApiEnvelope<ResetCredentialResponse>>(
+        `/admin/users/${payload.userId}/reset-password`,
+        { password: payload.password }
+      );
+      return res.data.data;
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['admin-farm'] });
+      void queryClient.invalidateQueries({ queryKey: ['admin-users-search'] });
+      void queryClient.invalidateQueries({ queryKey: ['admin-audit'] });
     }
   });
 }

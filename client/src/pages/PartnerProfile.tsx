@@ -1,6 +1,10 @@
-import React from 'react';
-import { LogOut, Phone, Shield, Sprout } from 'lucide-react';
+import React, { useState } from 'react';
+import { KeyRound, LogOut, Phone, Shield, Sprout } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import {
+  LastResetMeta,
+  ResetCredentialsModal
+} from '../components/domain/ResetCredentialsModal';
 import { PageHeader } from '../components/layout/PageHeader';
 import { Avatar, Badge, Button, Card, LanguageToggle } from '../components/ui';
 import { useAuthStore } from '../stores/authStore';
@@ -10,6 +14,7 @@ export default function PartnerProfile() {
   const user = useAuthStore((s) => s.user);
   const farm = useAuthStore((s) => s.farm);
   const logout = useAuthStore((s) => s.logout);
+  const [resetOpen, setResetOpen] = useState(false);
 
   return (
     <div className="space-y-6 max-w-2xl">
@@ -55,6 +60,20 @@ export default function PartnerProfile() {
           <LanguageToggle />
         </div>
 
+        <div className="pt-4 border-t border-sand-200 flex flex-wrap items-center justify-between gap-3">
+          <LastResetMeta lastReset={user?.last_reset} />
+          {user ? (
+            <Button
+              variant="secondary"
+              size="sm"
+              leftIcon={<KeyRound className="w-4 h-4" aria-hidden="true" />}
+              onClick={() => setResetOpen(true)}
+            >
+              {t('resetCredentials.resetPinBtn')}
+            </Button>
+          ) : null}
+        </div>
+
         <div className="pt-4 border-t border-sand-200">
           <Button
             variant="danger"
@@ -65,6 +84,19 @@ export default function PartnerProfile() {
           </Button>
         </div>
       </Card>
+
+      <ResetCredentialsModal
+        open={resetOpen}
+        onClose={() => setResetOpen(false)}
+        target={
+          user
+            ? { id: user.id, name: user.name, phone: user.phone, role: user.role }
+            : null
+        }
+        mode="pin"
+        endpointMode="auth"
+        isSelf
+      />
     </div>
   );
 }

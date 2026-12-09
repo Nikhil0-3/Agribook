@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { CheckCircle2, Download, MapPin, Plus, Save, Star, Trash2 } from 'lucide-react';
+import { CheckCircle2, Download, KeyRound, MapPin, Plus, Save, Star, Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { useFarmUsers } from '../api/authUsers';
 import { apiClient } from '../api/client';
 import { downloadCurrentFarmExport, type FarmExportResult } from '../api/farms';
 import {
@@ -12,6 +13,11 @@ import {
   useSetDefaultPlace
 } from '../api/weather';
 import { PinFieldMap, type PinFieldSavePayload } from '../components/domain/PinFieldMap';
+import {
+  LastResetMeta,
+  ResetCredentialsModal,
+  type ResetTargetUser
+} from '../components/domain/ResetCredentialsModal';
 import { PageHeader } from '../components/layout/PageHeader';
 import {
   Badge,
@@ -60,7 +66,9 @@ export default function Settings() {
   const [savingFarm, setSavingFarm] = useState(false);
   const [exportingFormat, setExportingFormat] = useState<'json' | 'csv' | null>(null);
   const [lastExport, setLastExport] = useState<FarmExportResult | null>(null);
+  const [resetTarget, setResetTarget] = useState<ResetTargetUser | null>(null);
 
+  const { data: farmUsers } = useFarmUsers(isOwner);
   const { data: places } = usePlaces();
   const createPlace = useCreatePlace();
   const setDefaultPlace = useSetDefaultPlace();
@@ -342,6 +350,99 @@ export default function Settings() {
         </div>
       </SectionCard>
 
+      {isOwner && currentUser ? (
+        <SectionCard
+          title={t('resetCredentials.teamSectionTitle')}
+          subtitle={t('resetCredentials.teamSectionSubtitle')}
+        >
+          <div className="space-y-4">
+            {/* Owner's own profile Reset PIN */}
+            <Card variant="sand" className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="min-w-0 space-y-1">
+                <div className="text-caption font-semibold uppercase tracking-wide text-ink-500">
+                  {t('resetCredentials.yourAccountLabel')}
+                </div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="font-semibold text-ink-900">{currentUser.name}</span>
+                  <span className="text-xs text-ink-500 tabular-nums">{currentUser.phone}</span>
+                  <Badge tone="success">{currentUser.role}</Badge>
+                </div>
+                <LastResetMeta
+                  lastReset={
+                    farmUsers?.find((u) => u.id === currentUser.id)?.last_reset ??
+                    currentUser.last_reset
+                  }
+                />
+              </div>
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                leftIcon={<KeyRound className="w-4 h-4" aria-hidden="true" />}
+                onClick={() =>
+                  setResetTarget({
+                    id: currentUser.id,
+                    name: currentUser.name,
+                    phone: currentUser.phone,
+                    role: currentUser.role
+                  })
+                }
+              >
+                {t('resetCredentials.resetPinBtn')}
+              </Button>
+            </Card>
+
+            {/* Farm Partner & Team users */}
+            {(farmUsers ?? []).filter((u) => u.id !== currentUser.id && u.is_active).length > 0 ? (
+              <div className="space-y-2">
+                <div className="text-caption font-semibold uppercase tracking-wide text-ink-500">
+                  {t('resetCredentials.farmTeamLabel')}
+                </div>
+                <div className="divide-y divide-sand-200 rounded-card border border-sand-200 bg-surface">
+                  {(farmUsers ?? [])
+                    .filter((u) => u.id !== currentUser.id && u.is_active)
+                    .map((member) => (
+                      <div
+                        key={member.id}
+                        className="p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                      >
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="font-semibold text-ink-900">{member.name}</span>
+                            <span className="text-xs text-ink-500 tabular-nums">{member.phone}</span>
+                            <Badge tone={member.role === 'partner' ? 'info' : 'neutral'}>
+                              {member.role}
+                            </Badge>
+                          </div>
+                          <div>
+                            <LastResetMeta lastReset={member.last_reset} />
+                          </div>
+                        </div>
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          size="sm"
+                          leftIcon={<KeyRound className="w-4 h-4" aria-hidden="true" />}
+                          onClick={() =>
+                            setResetTarget({
+                              id: member.id,
+                              name: member.name,
+                              phone: member.phone,
+                              role: member.role
+                            })
+                          }
+                        >
+                          {t('resetCredentials.resetPinBtn')}
+                        </Button>
+                      </div>
+                    ))}
+                </div>
+              </div>
+            ) : null}
+          </div>
+        </SectionCard>
+      ) : null}
+
       {isOwner ? (
         <SectionCard title={t('settingsPage.exportSectionTitle')}>
           <div className="space-y-4">
@@ -518,6 +619,15 @@ export default function Settings() {
         title={t('settingsPage.deletePlaceTitle')}
         consequence={t('settingsPage.deletePlaceBody', { name: deleteTarget?.label ?? '' })}
         destructive
+      />
+
+      <ResetCredentialsModal
+        open={Boolean(resetTarget)}
+        onClose={() => setResetTarget(null)}
+        target={resetTarget}
+        mode="pin"
+        endpointMode="auth"
+        isSelf={Boolean(resetTarget && currentUser && resetTarget.id === currentUser.id)}
       />
     </div>
   );

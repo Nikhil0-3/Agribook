@@ -2,6 +2,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiClient } from './client';
 import type { ApiEnvelope } from './plotsAndCycles';
 
+import type { LastResetSummary } from '../stores/authStore';
+
 export interface WorkerItem {
   id: string;
   farm_id: string | null;
@@ -20,6 +22,7 @@ export interface WorkerItem {
   balance_paise: number;
   advances_outstanding_paise: number;
   last_paid_date: string | null;
+  last_reset?: LastResetSummary | null;
 }
 
 export interface WorkerLedgerEntryItem {

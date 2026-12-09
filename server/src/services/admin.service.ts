@@ -16,7 +16,7 @@ import type { AuthTokenPayload, UserRole } from '../types/express.js';
 import { AppError } from '../utils/errors.js';
 import { buildMeta, parseDateInput, parsePagination } from '../utils/pagination.js';
 import { getCapabilitiesForRole } from '../utils/permissions.js';
-import { recordAudit } from './auditService.js';
+import { getLastResetByUserIds, recordAudit } from './auditService.js';
 
 export const updateAdminFarmSchema = z.object({
   action: z.enum(['suspend', 'reactivate']).optional(),
@@ -227,9 +227,10 @@ export async function getAdminFarmDetail(farmId: string) {
     AuditLog.find({ farm_id: farm._id }).sort({ created_at: -1 }).limit(20).lean()
   ]);
 
-  const enrichedAudits = await enrichAuditRows(
-    rawAudits as unknown as Array<Record<string, unknown>>
-  );
+  const [enrichedAudits, resetMap] = await Promise.all([
+    enrichAuditRows(rawAudits as unknown as Array<Record<string, unknown>>),
+    getLastResetByUserIds(users.map((u) => u._id.toString()))
+  ]);
 
   return {
     farm: {
@@ -238,13 +239,78 @@ export async function getAdminFarmDetail(farmId: string) {
       status: farm.is_active ? 'active' : 'suspended'
     },
     usage,
-    users: users.map((u) => ({
-      ...u,
-      id: u._id.toString(),
-      farm_id: u.farm_id ? u.farm_id.toString() : null
-    })),
+    users: users.map((u) => {
+      const id = u._id.toString();
+      return {
+        ...u,
+        id,
+        farm_id: u.farm_id ? u.farm_id.toString() : null,
+        must_change_pin: Boolean(u.must_change_pin),
+        last_reset: resetMap.get(id) ?? null
+      };
+    }),
     recent_audits: enrichedAudits
   };
+}
+
+export async function searchAdminUsersByPhone(rawPhone: string) {
+  const clean = rawPhone.trim();
+  if (!clean) {
+    return [];
+  }
+  const escaped = clean.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const users = await User.find({ phone: new RegExp(escaped, 'i') })
+    .select('-pin_hash -password_hash -refresh_token_hash -otp_hash')
+    .sort({ created_at: -1 })
+    .limit(50)
+    .lean();
+
+  if (users.length === 0) return [];
+
+  const farmIds = Array.from(
+    new Set(
+      users
+        .map((u) => u.farm_id)
+        .filter((fid): fid is mongoose.Types.ObjectId => Boolean(fid))
+        .map((fid) => fid.toString())
+    )
+  );
+  const [farms, resetMap] = await Promise.all([
+    farmIds.length > 0
+      ? Farm.find({ _id: { $in: farmIds } })
+          .select('name slug district is_active')
+          .lean()
+      : [],
+    getLastResetByUserIds(users.map((u) => u._id.toString()))
+  ]);
+  const farmMap = new Map(farms.map((f) => [f._id.toString(), f]));
+
+  return users.map((u) => {
+    const id = u._id.toString();
+    const fid = u.farm_id ? u.farm_id.toString() : null;
+    const farmDoc = fid ? farmMap.get(fid) : undefined;
+    return {
+      id,
+      name: u.name,
+      phone: u.phone,
+      role: u.role,
+      language: u.language,
+      is_active: u.is_active,
+      must_change_pin: Boolean(u.must_change_pin),
+      last_login_at: u.last_login_at ?? null,
+      farm_id: fid,
+      farm: farmDoc
+        ? {
+            id: farmDoc._id.toString(),
+            name: farmDoc.name,
+            slug: farmDoc.slug ?? '',
+            district: farmDoc.district ?? '',
+            is_active: farmDoc.is_active
+          }
+        : null,
+      last_reset: resetMap.get(id) ?? null
+    };
+  });
 }
 
 export async function updateAdminFarm(
@@ -371,6 +437,7 @@ export async function impersonateUser(
       name: user.name,
       language: user.language,
       farm_id: farmId,
+      must_change_pin: Boolean(user.must_change_pin),
       village: user.village,
       wage_type: user.wage_type,
       daily_rate_paise: user.daily_rate_paise,

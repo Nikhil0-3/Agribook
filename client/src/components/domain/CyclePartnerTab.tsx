@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   Edit3,
+  KeyRound,
   Lock,
   Phone,
   Plus,
@@ -41,6 +42,7 @@ import {
   notify
 } from '../ui';
 import { FairnessPanel } from './FairnessPanel';
+import { ResetCredentialsModal, type ResetTargetUser } from './ResetCredentialsModal';
 import { RuleEditorTable, type EditableRuleRow } from './RuleEditorTable';
 
 export interface CyclePartnerTabProps {
@@ -65,9 +67,11 @@ interface PartnerCardProps {
   isSettled: boolean;
   canWrite: boolean;
   canSettle: boolean;
+  canManageUsers: boolean;
   onEditShare: (p: PartnershipListItem) => void;
   onEditRules: (p: PartnershipListItem) => void;
   onCloseRequest: (p: PartnershipListItem) => void;
+  onResetPin: (p: PartnershipListItem) => void;
 }
 
 function PartnerCard({
@@ -75,9 +79,11 @@ function PartnerCard({
   isSettled,
   canWrite,
   canSettle,
+  canManageUsers,
   onEditShare,
   onEditRules,
-  onCloseRequest
+  onCloseRequest,
+  onResetPin
 }: PartnerCardProps) {
   const { t } = useTranslation();
   const { data: detail } = usePartnershipDetail(partnership.id);
@@ -138,9 +144,9 @@ function PartnerCard({
         />
       ) : null}
 
-      {isEditable && (canWrite || canSettle) ? (
+      {((isEditable && (canWrite || canSettle)) || canManageUsers) ? (
         <div className="flex flex-wrap gap-2 pt-2 border-t border-sand-200">
-          {canWrite ? (
+          {isEditable && canWrite ? (
             <>
               <Button
                 variant="secondary"
@@ -160,7 +166,17 @@ function PartnerCard({
               </Button>
             </>
           ) : null}
-          {canSettle ? (
+          {canManageUsers && partnership.partner_user_id ? (
+            <Button
+              variant="secondary"
+              size="sm"
+              leftIcon={<KeyRound className="w-4 h-4" aria-hidden="true" />}
+              onClick={() => onResetPin(partnership)}
+            >
+              {t('resetCredentials.resetPinBtn')}
+            </Button>
+          ) : null}
+          {isEditable && canSettle ? (
             <Button
               variant="ghost"
               size="sm"
@@ -214,6 +230,7 @@ export function CyclePartnerTab({ cycleId, isSettled }: CyclePartnerTabProps) {
 
   // Close partnership state
   const [closeTarget, setCloseTarget] = useState<PartnershipListItem | null>(null);
+  const [resetTarget, setResetTarget] = useState<ResetTargetUser | null>(null);
 
   const { data: activeEditDetail } = usePartnershipDetail(editRulesTargetId);
   const { data: activeEditFairness } = usePartnershipFairness(editRulesTargetId);
@@ -431,6 +448,7 @@ export function CyclePartnerTab({ cycleId, isSettled }: CyclePartnerTabProps) {
                 isSettled={isSettled}
                 canWrite={canWrite}
                 canSettle={canSettle}
+                canManageUsers={canListUsers}
                 onEditShare={(item) => {
                   setEditShareTarget(item);
                   setEditSharePct(item.revenue_share_pct);
@@ -443,6 +461,14 @@ export function CyclePartnerTab({ cycleId, isSettled }: CyclePartnerTabProps) {
                   setEditRulesTargetId(item.id);
                 }}
                 onCloseRequest={(item) => setCloseTarget(item)}
+                onResetPin={(item) =>
+                  setResetTarget({
+                    id: item.partner_user_id,
+                    name: item.partner_name,
+                    phone: item.partner_phone,
+                    role: 'partner'
+                  })
+                }
               />
             ))}
           </div>
@@ -683,6 +709,13 @@ export function CyclePartnerTab({ cycleId, isSettled }: CyclePartnerTabProps) {
         destructive
         requireTypedText={t('partnership.closeConfirmWord')}
         loading={closeMutation.isPending}
+      />
+      <ResetCredentialsModal
+        open={Boolean(resetTarget)}
+        onClose={() => setResetTarget(null)}
+        target={resetTarget}
+        mode="pin"
+        endpointMode="auth"
       />
     </div>
   );

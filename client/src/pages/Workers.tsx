@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { MapPin, Phone, Plus, Users } from 'lucide-react';
+import { KeyRound, MapPin, Phone, Plus, Users } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import {
@@ -8,6 +8,11 @@ import {
   type WorkerFormPayload,
   type WorkerItem
 } from '../api/workersAndAttendance';
+import {
+  LastResetMeta,
+  ResetCredentialsModal,
+  type ResetTargetUser
+} from '../components/domain/ResetCredentialsModal';
 import { PageHeader } from '../components/layout/PageHeader';
 import {
   Badge,
@@ -52,12 +57,14 @@ export default function Workers() {
   const navigate = useNavigate();
   const { withSeason } = useSeasonFilter();
   const canWrite = useCapability('worker.write');
+  const canManageUsers = useCapability('user.manage');
 
   const { data: workers, isLoading, isError, refetch } = useWorkers();
   const createWorker = useCreateWorker();
 
   const [sheetOpen, setSheetOpen] = useState(false);
   const [form, setForm] = useState<WorkerFormPayload>(INITIAL_FORM);
+  const [resetTarget, setResetTarget] = useState<ResetTargetUser | null>(null);
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -207,6 +214,33 @@ export default function Workers() {
                     </Badge>
                   </div>
                 </div>
+
+                {canManageUsers ? (
+                  <div
+                    className="flex items-center justify-between gap-2 pt-2 border-t border-sand-200"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <LastResetMeta lastReset={worker.last_reset} className="truncate" />
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      leftIcon={<KeyRound className="w-3.5 h-3.5" aria-hidden="true" />}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setResetTarget({
+                          id: worker.id,
+                          name: worker.name,
+                          phone: worker.phone,
+                          role: 'worker'
+                        });
+                      }}
+                      className="min-h-[36px] px-2.5 text-xs shrink-0"
+                    >
+                      {t('resetCredentials.resetPinBtn')}
+                    </Button>
+                  </div>
+                ) : null}
               </Card>
             );
           })}
@@ -321,6 +355,14 @@ export default function Workers() {
           />
         </form>
       </Sheet>
+
+      <ResetCredentialsModal
+        open={Boolean(resetTarget)}
+        onClose={() => setResetTarget(null)}
+        target={resetTarget}
+        mode="pin"
+        endpointMode="auth"
+      />
     </div>
   );
 }

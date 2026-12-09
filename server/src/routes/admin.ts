@@ -1,6 +1,8 @@
 import { Router } from 'express';
+import { z } from 'zod';
 import { getScope } from '../db/scope.js';
 import { authenticate, authorize } from '../middleware/auth.js';
+import { resetLimiter } from '../middleware/rateLimit.js';
 import {
   createMasterCategory,
   createMasterCrop,
@@ -11,16 +13,26 @@ import {
   impersonateUser,
   listAdminFarms,
   searchAdminAudit,
+  searchAdminUsersByPhone,
   updateAdminFarm,
   updateMasterCategory,
   updateMasterCrop
 } from '../services/admin.service.js';
+import { resetUserPassword, resetUserPin } from '../services/auth.service.js';
 import { createFarm } from '../services/farm.service.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { ok } from '../utils/respond.js';
 
 const router = Router();
 router.use(authenticate, authorize('superadmin'));
+
+const adminResetPinSchema = z.object({
+  pin: z.string().trim().regex(/^\d{4}$/, 'PIN must be exactly 4 digits')
+});
+
+const adminResetPasswordSchema = z.object({
+  password: z.string().min(6, 'Password must be at least 6 characters')
+});
 
 router.get(
   '/stats',
@@ -85,6 +97,42 @@ router.post(
   asyncHandler(async (req, res) => {
     const scope = getScope(req);
     const data = await impersonateUser(scope.userId, String(req.params.userId ?? ''), {
+      ip: req.ip,
+      userAgent: req.get('user-agent') ?? ''
+    });
+    ok(res, data);
+  })
+);
+
+router.get(
+  '/users',
+  asyncHandler(async (req, res) => {
+    const data = await searchAdminUsersByPhone(String(req.query.phone ?? ''));
+    ok(res, data);
+  })
+);
+
+router.post(
+  '/users/:id/reset-pin',
+  resetLimiter,
+  asyncHandler(async (req, res) => {
+    const scope = getScope(req);
+    const { pin } = adminResetPinSchema.parse(req.body);
+    const data = await resetUserPin(scope, String(req.params.id ?? ''), pin, {
+      ip: req.ip,
+      userAgent: req.get('user-agent') ?? ''
+    });
+    ok(res, data);
+  })
+);
+
+router.post(
+  '/users/:id/reset-password',
+  resetLimiter,
+  asyncHandler(async (req, res) => {
+    const scope = getScope(req);
+    const { password } = adminResetPasswordSchema.parse(req.body);
+    const data = await resetUserPassword(scope, String(req.params.id ?? ''), password, {
       ip: req.ip,
       userAgent: req.get('user-agent') ?? ''
     });

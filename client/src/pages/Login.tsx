@@ -98,7 +98,12 @@ export default function Login() {
     setSubmitting(true);
     try {
       const session = await login(phone, pin);
-      navigate(getFirstAccessibleRoute(session.capabilities, session.user.role), { replace: true });
+      if (session.needs_pin || session.user.must_change_pin) {
+        setPin('');
+        setMode('setPin');
+      } else {
+        navigate(getFirstAccessibleRoute(session.capabilities, session.user.role), { replace: true });
+      }
     } catch (err) {
       applyApiErrors(err, 'pin');
       setPin('');
@@ -236,10 +241,10 @@ export default function Login() {
               </h1>
             </div>
             <p className="text-sm text-ink-500 mt-1">
-              {mode === 'setPin' ? t('auth.setPinTitle') : t('auth.title')}
+              {mode === 'setPin' ? t('resetCredentials.mustChangePinTitle') : t('auth.title')}
             </p>
             {mode === 'setPin' && (
-              <p className="text-xs text-ink-500 mt-1">{t('auth.setPinSubtitle')}</p>
+              <p className="text-xs text-ink-500 mt-1">{t('resetCredentials.mustChangePinSubtitle')}</p>
             )}
           </div>
 

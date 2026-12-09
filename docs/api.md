@@ -29,9 +29,9 @@ All money fields use integer paise (`*_paise`). Dates accept `YYYY-MM-DD` (store
 | `POST` | `/api/v1/auth/set-pin` | Authenticated | Set 4-digit PIN after OTP onboarding (`{ pin }`). |
 | `GET` | `/api/v1/auth/me` | Authenticated | Return `{ user, farm, capabilities }`. |
 | `POST` | `/api/v1/auth/users` | `user.manage` | Owner creates `partner`, `worker`, or `manager` (or superadmin creates any role) with hashed PIN. |
-| `GET` | `/api/v1/auth/users` | `user.manage` | Paginated list of users within farm scope. |
+| `GET` | `/api/v1/auth/users` | `user.manage` | Paginated list of users within farm scope with `last_reset` audit info. |
 | `PATCH` | `/api/v1/auth/users/:id` | `user.manage` | Update user fields (`name`, `phone`, `role`, `language`, `is_active`) within farm scope. |
-| `POST` | `/api/v1/auth/users/:id/reset-pin` | `user.manage` | Reset a user's 4-digit PIN and revoke existing refresh sessions. |
+| `POST` | `/api/v1/auth/users/:id/reset-pin` | `authenticated` (10/hr/actor) | Reset a 4-digit PIN (`owner` on own farm, `partner`/`worker` self-only, `superadmin` any non-superadmin; `404` across farms), revoke all refresh tokens, mark `must_change_pin`, and record `RESET_PIN` audit log. |
 | `DELETE` | `/api/v1/auth/users/:id` | `user.manage` | Soft-deactivate user (`is_active = false`) and record audit row. |
 
 ## Plots
@@ -306,6 +306,12 @@ All routes under `/api/v1/admin` require `role === 'superadmin'` (`403` for any 
   - Suspend (`action: "suspend"`), reactivate (`action: "reactivate"`), or change `plan`; audited.
 - `POST /api/v1/admin/impersonate/:userId` (`superadmin`)
   - Returns a 15-minute token containing `impersonated_by` and logs an `IMPERSONATE_USER` audit row naming both superadmin and target user. Subsequent audit rows during impersonation also record `impersonated_by`.
+- `GET /api/v1/admin/users?phone=` (`superadmin`)
+  - Lookup users across farms by phone number (substring match), returning role, active status, farm metadata, `must_change_pin`, and `last_reset` audit info.
+- `POST /api/v1/admin/users/:id/reset-pin` (`superadmin`, 10/hr/actor)
+  - Cross-farm PIN reset for any non-superadmin user (`owner`, `partner`, `worker`, `manager`); revokes refresh tokens, sets `must_change_pin`, and logs `RESET_PIN`.
+- `POST /api/v1/admin/users/:id/reset-password` (`superadmin`, 10/hr/actor)
+  - Cross-farm password reset for any user on any farm (including superadmin); revokes refresh tokens and logs `RESET_PASSWORD`.
 - `GET /api/v1/admin/audit?farm_id=&user_id=&entity=&entity_id=&action=&search=&date_from=&date_to=` (`superadmin`)
   - Cross-farm audit log search with farm/user enrichment and `before`/`after` snapshots.
 - `GET /api/v1/admin/masters` (`superadmin`) & `PATCH /api/v1/admin/masters/crops/:id`, `PATCH /api/v1/admin/masters/categories/:id` (`superadmin`)

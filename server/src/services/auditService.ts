@@ -1,6 +1,16 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
+import mongoose from 'mongoose';
 import AuditLog from '../db/models/AuditLog.js';
+import User from '../db/models/User.js';
 import { logger } from '../config/logger.js';
+
+export interface LastResetInfo {
+  action: 'RESET_PIN' | 'RESET_PASSWORD';
+  actor_id: string | null;
+  actor_name: string | null;
+  actor_role: string;
+  at: string;
+}
 
 const auditContextStorage = new AsyncLocalStorage<{ impersonatedBy: string | null }>();
 
@@ -55,4 +65,71 @@ export async function recordAudit(input: AuditInput): Promise<void> {
   } catch (err) {
     logger.error({ err }, 'Failed to write audit log');
   }
+}
+
+export async function getLastResetByUserIds(
+  userIds: readonly string[]
+): Promise<Map<string, LastResetInfo>> {
+  const uniqueIds = Array.from(new Set(userIds.filter(Boolean)));
+  if (uniqueIds.length === 0) return new Map();
+
+  const rows = await AuditLog.aggregate<{
+    _id: string;
+    action: 'RESET_PIN' | 'RESET_PASSWORD';
+    user_id: mongoose.Types.ObjectId | null;
+    impersonated_by: mongoose.Types.ObjectId | null;
+    source: string;
+    created_at: Date;
+  }>([
+    {
+      $match: {
+        entity: 'users',
+        entity_id: { $in: uniqueIds },
+        action: { $in: ['RESET_PIN', 'RESET_PASSWORD'] }
+      }
+    },
+    { $sort: { created_at: -1 } },
+    {
+      $group: {
+        _id: '$entity_id',
+        action: { $first: '$action' },
+        user_id: { $first: '$user_id' },
+        impersonated_by: { $first: '$impersonated_by' },
+        source: { $first: '$source' },
+        created_at: { $first: '$created_at' }
+      }
+    }
+  ]);
+
+  if (rows.length === 0) return new Map();
+
+  const actorIds = Array.from(
+    new Set(
+      rows
+        .map((r) => (r.impersonated_by ?? r.user_id)?.toString())
+        .filter((id): id is string => Boolean(id))
+    )
+  );
+
+  const actors =
+    actorIds.length > 0
+      ? await User.find({ _id: { $in: actorIds } })
+          .select('name role')
+          .lean()
+      : [];
+  const actorMap = new Map(actors.map((a) => [a._id.toString(), a]));
+
+  const result = new Map<string, LastResetInfo>();
+  for (const row of rows) {
+    const effectiveActorId = (row.impersonated_by ?? row.user_id)?.toString() ?? null;
+    const actor = effectiveActorId ? actorMap.get(effectiveActorId) : undefined;
+    result.set(row._id, {
+      action: row.action,
+      actor_id: effectiveActorId,
+      actor_name: actor?.name ?? null,
+      actor_role: String(actor?.role ?? row.source ?? ''),
+      at: new Date(row.created_at).toISOString()
+    });
+  }
+  return result;
 }

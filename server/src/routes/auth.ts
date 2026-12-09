@@ -4,8 +4,8 @@ import { z } from 'zod';
 import User from '../db/models/User.js';
 import { getFarmFilter, getScope, resolveWriteFarmId } from '../db/scope.js';
 import { authenticate, requireCapability } from '../middleware/auth.js';
-import { loginLimiter } from '../middleware/rateLimit.js';
-import { recordAudit } from '../services/auditService.js';
+import { loginLimiter, resetLimiter } from '../middleware/rateLimit.js';
+import { getLastResetByUserIds, recordAudit } from '../services/auditService.js';
 import {
   getAuthContext,
   loginWithPassword,
@@ -13,6 +13,7 @@ import {
   logoutUser,
   refreshAuthSession,
   requestOtp,
+  resetUserPin,
   setInitialPin,
   verifyOtp
 } from '../services/auth.service.js';
@@ -106,7 +107,7 @@ router.post(
   asyncHandler(async (req, res) => {
     const body = loginSchema.parse(req.body);
     if (body.password && !body.pin) {
-      const session = await loginWithPassword(body.phone, body.password);
+      const session = await loginWithPassword(body.phone, body.password, body.farmSlug);
       ok(res, session);
       return;
     }
@@ -140,8 +141,11 @@ router.post(
   asyncHandler(async (req, res) => {
     const scope = getScope(req);
     const { pin } = setPinSchema.parse(req.body);
-    await setInitialPin(scope.userId, pin);
-    ok(res, { pin_set: true });
+    await setInitialPin(scope.userId, pin, {
+      ip: req.ip,
+      userAgent: req.get('user-agent') ?? ''
+    });
+    ok(res, { pin_set: true, must_change_pin: false });
   })
 );
 
@@ -275,9 +279,20 @@ router.get(
       User.countDocuments(filter)
     ]);
 
+    const resetMap = await getLastResetByUserIds(users.map((u) => u._id.toString()));
+
     ok(
       res,
-      users.map((u) => ({ ...u, id: u._id.toString() })),
+      users.map((u) => {
+        const id = u._id.toString();
+        return {
+          ...u,
+          id,
+          farm_id: u.farm_id ? u.farm_id.toString() : null,
+          must_change_pin: Boolean(u.must_change_pin),
+          last_reset: resetMap.get(id) ?? null
+        };
+      }),
       buildMeta(page, limit, total)
     );
   })
@@ -325,26 +340,15 @@ router.patch(
 router.post(
   '/users/:id/reset-pin',
   authenticate,
-  requireCapability('user.manage'),
+  resetLimiter,
   asyncHandler(async (req, res) => {
     const scope = getScope(req);
     const { pin } = resetPinSchema.parse(req.body);
-    const target = await User.findById(req.params.id);
-
-    if (!target) {
-      throw new AppError(404, 'NOT_FOUND', 'User not found');
-    }
-
-    const targetFarm = target.farm_id ? target.farm_id.toString() : null;
-    if (scope.role !== 'superadmin' && targetFarm !== scope.farmId) {
-      throw new AppError(404, 'NOT_FOUND', 'User not found');
-    }
-
-    target.pin_hash = await bcrypt.hash(pin, 10);
-    target.refresh_token_hash = '';
-    await target.save();
-
-    ok(res, { id: target._id.toString(), pin_reset: true });
+    const result = await resetUserPin(scope, String(req.params.id ?? ''), pin, {
+      ip: req.ip,
+      userAgent: req.get('user-agent') ?? ''
+    });
+    ok(res, result);
   })
 );
 

@@ -1,15 +1,17 @@
 import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
+import mongoose from 'mongoose';
 import { env } from '../config/env.js';
 import { logger } from '../config/logger.js';
 import ChangeRequest from '../db/models/ChangeRequest.js';
 import Farm from '../db/models/Farm.js';
 import Partnership from '../db/models/Partnership.js';
 import User from '../db/models/User.js';
-import type { AuthTokenPayload, UserRole } from '../types/express.js';
+import type { AuthTokenPayload, RequestScope, UserRole } from '../types/express.js';
 import { AppError } from '../utils/errors.js';
 import { getCapabilitiesForRole, type Capability } from '../utils/permissions.js';
+import { getLastResetByUserIds, recordAudit, type LastResetInfo } from './auditService.js';
 
 const OTP_TTL_MS = 10 * 60 * 1000;
 const OTP_WINDOW_MS = 60 * 60 * 1000;
@@ -31,6 +33,7 @@ export interface SessionResponse {
     name: string;
     language: string;
     farm_id: string | null;
+    must_change_pin: boolean;
     village?: string;
     wage_type?: string;
     daily_rate_paise?: number;
@@ -137,6 +140,7 @@ async function issueSessionForUser(userId: string): Promise<SessionResponse> {
       name: user.name,
       language: user.language,
       farm_id: farmId,
+      must_change_pin: Boolean(user.must_change_pin),
       village: user.village,
       wage_type: user.wage_type,
       daily_rate_paise: user.daily_rate_paise,
@@ -199,9 +203,28 @@ export async function loginWithPin(
 
 export async function loginWithPassword(
   phone: string,
-  password: string
+  password: string,
+  farmSlug?: string
 ): Promise<SessionResponse> {
-  const user = await User.findOne({ phone: phone.trim(), role: 'superadmin', is_active: true });
+  const cleanPhone = phone.trim();
+  let user = await User.findOne({ phone: cleanPhone, role: 'superadmin', is_active: true });
+  if (!user) {
+    if (farmSlug && farmSlug.trim()) {
+      const farm = await Farm.findOne({ slug: farmSlug.trim().toLowerCase(), is_active: true }).lean();
+      if (farm) {
+        user = await User.findOne({ farm_id: farm._id, phone: cleanPhone, is_active: true });
+      }
+    } else {
+      const matches = await User.find({
+        phone: cleanPhone,
+        is_active: true,
+        password_hash: { $ne: '' }
+      }).limit(2);
+      if (matches.length === 1) {
+        user = matches[0] ?? null;
+      }
+    }
+  }
   if (!user || !user.password_hash) {
     throw new AppError(401, 'INVALID_CREDENTIALS', 'Invalid credentials');
   }
@@ -309,13 +332,144 @@ export async function logoutUser(userId: string): Promise<void> {
   await User.updateOne({ _id: userId }, { $set: { refresh_token_hash: '' } });
 }
 
-export async function setInitialPin(userId: string, pin: string): Promise<void> {
+export async function setInitialPin(
+  userId: string,
+  pin: string,
+  meta: { ip?: string; userAgent?: string } = {}
+): Promise<void> {
   const user = await User.findOne({ _id: userId, is_active: true });
   if (!user) {
     throw new AppError(404, 'NOT_FOUND', 'User not found');
   }
+  const hadResetFlag = Boolean(user.must_change_pin);
   user.pin_hash = await bcrypt.hash(pin, 10);
+  user.must_change_pin = false;
   await user.save();
+
+  await recordAudit({
+    farmId: user.farm_id ? user.farm_id.toString() : null,
+    userId: user._id.toString(),
+    action: hadResetFlag ? 'CHANGE_PIN' : 'SET_PIN',
+    entity: 'users',
+    entityId: user._id.toString(),
+    after: { must_change_pin: false },
+    source: user.role,
+    ip: meta.ip,
+    userAgent: meta.userAgent
+  });
+}
+
+async function performCredentialReset(
+  actorScope: RequestScope,
+  targetUserId: string,
+  kind: 'pin' | 'password',
+  secret: string,
+  meta: { ip?: string; userAgent?: string } = {}
+): Promise<{
+  id: string;
+  pin_reset?: boolean;
+  password_reset?: boolean;
+  must_change_pin: boolean;
+  last_reset: LastResetInfo;
+}> {
+  if (!mongoose.Types.ObjectId.isValid(targetUserId)) {
+    throw new AppError(404, 'NOT_FOUND', 'User not found');
+  }
+
+  const target = await User.findById(targetUserId);
+  if (!target) {
+    throw new AppError(404, 'NOT_FOUND', 'User not found');
+  }
+
+  const targetFarmId = target.farm_id ? target.farm_id.toString() : null;
+  const targetId = target._id.toString();
+
+  // Never disclose cross-farm existence to non-superadmin callers.
+  if (actorScope.role !== 'superadmin' && targetFarmId !== actorScope.farmId) {
+    throw new AppError(404, 'NOT_FOUND', 'User not found');
+  }
+
+  if (kind === 'password') {
+    if (actorScope.role !== 'superadmin') {
+      throw new AppError(403, 'FORBIDDEN', 'Only super admins can reset passwords');
+    }
+  } else {
+    if (target.role === 'superadmin') {
+      throw new AppError(400, 'VALIDATION_FAILED', 'Super admin accounts use password authentication');
+    }
+    if (actorScope.role !== 'superadmin' && actorScope.role !== 'owner') {
+      if (targetId !== actorScope.userId) {
+        throw new AppError(403, 'FORBIDDEN', 'You can only reset your own PIN');
+      }
+    }
+  }
+
+  const hashed = await bcrypt.hash(secret, 10);
+  if (kind === 'pin') {
+    target.pin_hash = hashed;
+    target.must_change_pin = targetId !== actorScope.userId;
+  } else {
+    target.password_hash = hashed;
+  }
+  target.refresh_token_hash = '';
+  await target.save();
+
+  const action = kind === 'pin' ? 'RESET_PIN' : 'RESET_PASSWORD';
+  const effectiveActorId = actorScope.impersonatedBy ?? actorScope.userId;
+
+  await recordAudit({
+    farmId: targetFarmId,
+    userId: actorScope.userId,
+    impersonatedBy: actorScope.impersonatedBy ?? null,
+    action,
+    entity: 'users',
+    entityId: targetId,
+    after: {
+      target_user_id: targetId,
+      target_user_name: target.name,
+      target_role: target.role,
+      target_farm_id: targetFarmId,
+      actor_id: actorScope.userId,
+      actor_role: actorScope.role,
+      must_change_pin: Boolean(target.must_change_pin)
+    },
+    source: actorScope.role,
+    ip: meta.ip,
+    userAgent: meta.userAgent
+  });
+
+  const actorDoc = await User.findById(effectiveActorId).select('name role').lean();
+
+  return {
+    id: targetId,
+    ...(kind === 'pin' ? { pin_reset: true } : { password_reset: true }),
+    must_change_pin: Boolean(target.must_change_pin),
+    last_reset: {
+      action,
+      actor_id: effectiveActorId,
+      actor_name: actorDoc?.name ?? null,
+      actor_role: String(actorDoc?.role ?? actorScope.role),
+      at: new Date().toISOString()
+    }
+  };
+}
+
+export async function resetUserPin(
+  actorScope: RequestScope,
+  targetUserId: string,
+  pin: string,
+  meta: { ip?: string; userAgent?: string } = {}
+) {
+  return performCredentialReset(actorScope, targetUserId, 'pin', pin, meta);
+}
+
+export async function resetUserPassword(
+  actorScope: RequestScope,
+  targetUserId: string,
+  password: string,
+  meta: { ip?: string; userAgent?: string } = {}
+) {
+  return performCredentialReset(actorScope, targetUserId, 'password', password, meta);
 }
 
 export async function getAuthContext(userId: string) {
@@ -327,18 +481,24 @@ export async function getAuthContext(userId: string) {
     throw new AppError(401, 'UNAUTHENTICATED', 'User account not found or inactive');
   }
 
+  const id = user._id.toString();
   const farmId = user.farm_id ? user.farm_id.toString() : null;
-  const farmDoc = farmId ? await Farm.findById(farmId).lean() : null;
+  const [farmDoc, pendingRequestsCount, resetMap] = await Promise.all([
+    farmId ? Farm.findById(farmId).lean() : null,
+    countPendingRequestsForUser(id, user.role as UserRole, farmId),
+    getLastResetByUserIds([id])
+  ]);
   const farm = farmDoc ? { ...farmDoc, id: farmDoc._id.toString() } : null;
   const role = user.role as UserRole;
   const capabilities = getCapabilitiesForRole(role);
-  const pendingRequestsCount = await countPendingRequestsForUser(user._id.toString(), role, farmId);
 
   return {
     user: {
       ...user,
-      id: user._id.toString(),
-      farm_id: farmId
+      id,
+      farm_id: farmId,
+      must_change_pin: Boolean(user.must_change_pin),
+      last_reset: resetMap.get(id) ?? null
     },
     farm,
     capabilities,

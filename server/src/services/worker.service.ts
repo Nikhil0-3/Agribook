@@ -9,7 +9,7 @@ import WorkerPayment from '../db/models/WorkerPayment.js';
 import { getAggregateFarmMatch, getScope, resolveWriteFarmId, scoped, scopedOne } from '../db/scope.js';
 import { AppError } from '../utils/errors.js';
 import { buildMeta, parseDateInput, parsePagination } from '../utils/pagination.js';
-import { recordAudit } from './auditService.js';
+import { getLastResetByUserIds, recordAudit } from './auditService.js';
 import { deactivateRecord } from './voidService.js';
 
 export interface CreateWorkerInput {
@@ -113,10 +113,11 @@ export async function listWorkersWithBalances(req: Request) {
   const workerIds = workers.map((w) => w._id);
   const wageMap = new Map<string, number>();
   const payMap = new Map<string, { total: number; lastDate: Date | null }>();
+  let resetMap = new Map();
 
   if (workerIds.length > 0) {
     const farmMatch = getAggregateFarmMatch(req);
-    const [wageRows, payRows] = await Promise.all([
+    const [wageRows, payRows, loadedResetMap] = await Promise.all([
       Attendance.aggregate<WorkerSummaryAgg>([
         {
           $match: {
@@ -147,9 +148,11 @@ export async function listWorkersWithBalances(req: Request) {
             last_paid_date: { $max: '$payment_date' }
           }
         }
-      ])
+      ]),
+      getLastResetByUserIds(workerIds.map((id) => id.toString()))
     ]);
 
+    resetMap = loadedResetMap;
     for (const row of wageRows) {
       wageMap.set(row._id.toString(), row.wages_earned_paise);
     }
@@ -174,7 +177,8 @@ export async function listWorkersWithBalances(req: Request) {
         payments_made_paise: paid,
         balance_paise: balance,
         advances_outstanding_paise: balance < 0 ? Math.abs(balance) : 0,
-        last_paid_date: paidInfo?.lastDate ?? null
+        last_paid_date: paidInfo?.lastDate ?? null,
+        last_reset: resetMap.get(id) ?? null
       };
     })
     .sort((a, b) => b.balance_paise - a.balance_paise || a.name.localeCompare(b.name));
@@ -448,8 +452,14 @@ export async function getWorkerLedger(
     };
   });
 
+  const workerIdStr = worker._id.toString();
+  const resetMap = await getLastResetByUserIds([workerIdStr]);
+
   return {
-    worker: serializeWorker(worker as unknown as Record<string, unknown>),
+    worker: {
+      ...serializeWorker(worker as unknown as Record<string, unknown>),
+      last_reset: resetMap.get(workerIdStr) ?? null
+    },
     farm: farm
       ? {
           id: farm._id.toString(),

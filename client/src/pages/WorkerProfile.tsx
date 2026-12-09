@@ -1,7 +1,11 @@
 import React, { useState } from 'react';
-import { Lock, LogOut, Save } from 'lucide-react';
+import { KeyRound, Lock, LogOut, Save } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useUpdateOwnProfile } from '../api/workerApp';
+import {
+  LastResetMeta,
+  ResetCredentialsModal
+} from '../components/domain/ResetCredentialsModal';
 import { Avatar, Button, Card, Input, notify } from '../components/ui';
 import { setAppLanguage } from '../lib/i18n';
 import { formatINR } from '../lib/money';
@@ -17,6 +21,7 @@ export default function WorkerProfile() {
   const [language, setLanguage] = useState<'mr' | 'en'>(
     i18n.language === 'en' ? 'en' : 'mr'
   );
+  const [resetOpen, setResetOpen] = useState(false);
 
   const wageRateDisplay = (() => {
     const type = user?.wage_type ?? 'daily';
@@ -135,6 +140,23 @@ export default function WorkerProfile() {
         </form>
       </Card>
 
+      <Card className="p-5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <LastResetMeta lastReset={user?.last_reset} />
+          {user ? (
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              leftIcon={<KeyRound className="w-4 h-4" aria-hidden="true" />}
+              onClick={() => setResetOpen(true)}
+            >
+              {t('resetCredentials.resetPinBtn')}
+            </Button>
+          ) : null}
+        </div>
+      </Card>
+
       <Button
         variant="danger"
         leftIcon={<LogOut className="w-4 h-4" aria-hidden="true" />}
@@ -143,6 +165,19 @@ export default function WorkerProfile() {
       >
         {t('nav.logout')}
       </Button>
+
+      <ResetCredentialsModal
+        open={resetOpen}
+        onClose={() => setResetOpen(false)}
+        target={
+          user
+            ? { id: user.id, name: user.name, phone: user.phone, role: user.role }
+            : null
+        }
+        mode="pin"
+        endpointMode="auth"
+        isSelf
+      />
     </div>
   );
 }

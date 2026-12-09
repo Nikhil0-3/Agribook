@@ -25,6 +25,7 @@ const userSchema = new Schema(
     piece_rate_paise: { type: Number, default: 0, min: 0 },
     joining_date: { type: Date, default: null },
     is_active: { type: Boolean, default: true },
+    must_change_pin: { type: Boolean, default: false },
     last_login_at: { type: Date, default: null },
     created_by: { type: Schema.Types.ObjectId, ref: 'User', default: null }
   },

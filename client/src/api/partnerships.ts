@@ -74,12 +74,15 @@ export interface PartnershipFairness {
   category_actuals: FairnessActualCategory[];
 }
 
+import type { LastResetSummary } from '../stores/authStore';
+
 export interface FarmPartnerUser {
   id: string;
   name: string;
   phone: string;
   role: string;
   is_active: boolean;
+  last_reset?: LastResetSummary | null;
 }
 
 export interface CreatePartnershipPayload {

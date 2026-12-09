@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowLeft, Calendar, Printer, Trash2, Wallet } from 'lucide-react';
+import { ArrowLeft, Calendar, KeyRound, Printer, Trash2, Wallet } from 'lucide-react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import {
@@ -10,6 +10,10 @@ import {
   type WorkerFormPayload
 } from '../api/workersAndAttendance';
 import { PayWorkerSheet } from '../components/domain/PayWorkerSheet';
+import {
+  LastResetMeta,
+  ResetCredentialsModal
+} from '../components/domain/ResetCredentialsModal';
 import { PageHeader } from '../components/layout/PageHeader';
 import {
   Badge,
@@ -41,6 +45,7 @@ export default function WorkerDetail() {
   const { withSeason } = useSeasonFilter();
   const canWrite = useCapability('worker.write');
   const canPay = useCapability('payment.write');
+  const canManageUsers = useCapability('user.manage');
 
   const {
     data: ledger,
@@ -59,6 +64,7 @@ export default function WorkerDetail() {
   const [tab, setTab] = useState('days');
   const [payOpen, setPayOpen] = useState(false);
   const [archiveOpen, setArchiveOpen] = useState(false);
+  const [resetOpen, setResetOpen] = useState(false);
 
   const [profileForm, setProfileForm] = useState<WorkerFormPayload>({
     name: '',
@@ -342,18 +348,33 @@ export default function WorkerDetail() {
         <SectionCard
           title={t('workersPage.tabProfile')}
           action={
-            canWrite && worker.is_active ? (
-              <Button
-                variant="ghost"
-                size="sm"
-                leftIcon={<Trash2 className="w-4 h-4 text-red-600" aria-hidden="true" />}
-                onClick={() => setArchiveOpen(true)}
-              >
-                {t('workersPage.archiveWorker')}
-              </Button>
-            ) : null
+            <div className="flex flex-wrap items-center gap-2">
+              {canManageUsers && worker.is_active ? (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  leftIcon={<KeyRound className="w-4 h-4" aria-hidden="true" />}
+                  onClick={() => setResetOpen(true)}
+                >
+                  {t('resetCredentials.resetPinBtn')}
+                </Button>
+              ) : null}
+              {canWrite && worker.is_active ? (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  leftIcon={<Trash2 className="w-4 h-4 text-red-600" aria-hidden="true" />}
+                  onClick={() => setArchiveOpen(true)}
+                >
+                  {t('workersPage.archiveWorker')}
+                </Button>
+              ) : null}
+            </div>
           }
         >
+          <div className="mb-4 pb-3 border-b border-sand-200 flex items-center justify-between gap-2 flex-wrap">
+            <LastResetMeta lastReset={worker.last_reset} />
+          </div>
           <form onSubmit={(e) => void handleSaveProfile(e)} className="space-y-4 max-w-xl">
             <Input
               label={t('workersPage.name')}
@@ -448,6 +469,14 @@ export default function WorkerDetail() {
         destructive
         requireTypedText={t('workersPage.archiveWord')}
         loading={archiveWorker.isPending}
+      />
+
+      <ResetCredentialsModal
+        open={resetOpen}
+        onClose={() => setResetOpen(false)}
+        target={{ id: worker.id, name: worker.name, phone: worker.phone, role: 'worker' }}
+        mode="pin"
+        endpointMode="auth"
       />
     </div>
   );

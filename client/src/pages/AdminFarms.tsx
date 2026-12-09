@@ -4,6 +4,8 @@ import {
   CheckCircle2,
   Copy,
   Eye,
+  KeyRound,
+  Lock,
   Plus,
   Search,
   ExternalLink
@@ -12,12 +14,18 @@ import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import {
   useAdminFarms,
+  useAdminUsersByPhone,
   useCreateAdminFarm,
   useImpersonateUser,
   useUpdateAdminFarm,
   type AdminFarmListItem,
   type CreateAdminFarmResult
 } from '../api/admin';
+import {
+  LastResetMeta,
+  ResetCredentialsModal,
+  type ResetTargetUser
+} from '../components/domain/ResetCredentialsModal';
 import {
   Badge,
   Button,
@@ -26,6 +34,7 @@ import {
   EmptyState,
   Input,
   Modal,
+  SectionCard,
   Select,
   Table,
   notify,
@@ -42,6 +51,11 @@ export default function AdminFarms() {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'suspended'>('all');
   const [districtFilter, setDistrictFilter] = useState('');
+  const [phoneLookup, setPhoneLookup] = useState('');
+  const [resetState, setResetState] = useState<{
+    target: ResetTargetUser;
+    mode: 'pin' | 'password';
+  } | null>(null);
 
   // Create farm wizard state
   const [wizardOpen, setWizardOpen] = useState(false);
@@ -67,6 +81,7 @@ export default function AdminFarms() {
   const createFarmMutation = useCreateAdminFarm();
   const updateFarmMutation = useUpdateAdminFarm();
   const impersonateMutation = useImpersonateUser();
+  const { data: phoneUsers, isFetching: phoneSearching } = useAdminUsersByPhone(phoneLookup);
 
   const farms = farmsResp?.data ?? [];
 
@@ -305,6 +320,99 @@ export default function AdminFarms() {
         </Button>
       </div>
 
+      {/* User Lookup by Phone */}
+      <SectionCard
+        title={t('resetCredentials.phoneLookupTitle')}
+        subtitle={t('resetCredentials.phoneLookupHint')}
+      >
+        <div className="space-y-3">
+          <div className="max-w-sm">
+            <Input
+              label={t('auth.phoneLabel')}
+              value={phoneLookup}
+              onChange={(e) => setPhoneLookup(e.target.value)}
+              placeholder={t('resetCredentials.phoneLookupPlaceholder')}
+              prefix={<Search className="w-4 h-4" aria-hidden="true" />}
+              inputMode="tel"
+            />
+          </div>
+
+          {phoneLookup.trim().length >= 3 ? (
+            phoneSearching && !phoneUsers ? (
+              <Card className="h-16 animate-pulse bg-sand-100" />
+            ) : !phoneUsers || phoneUsers.length === 0 ? (
+              <p className="text-sm text-ink-500">{t('resetCredentials.phoneLookupEmpty')}</p>
+            ) : (
+              <div className="divide-y divide-sand-200 rounded-card border border-sand-200 bg-surface">
+                {phoneUsers.map((u) => (
+                  <div
+                    key={u.id}
+                    className="p-3.5 flex flex-col md:flex-row md:items-center justify-between gap-3"
+                  >
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="font-semibold text-ink-900">{u.name}</span>
+                        <span className="text-xs text-ink-600 tabular-nums">{u.phone}</span>
+                        <Badge tone="info">{u.role}</Badge>
+                        {!u.is_active ? <Badge tone="danger">Inactive</Badge> : null}
+                      </div>
+                      <div className="flex items-center gap-3 flex-wrap text-xs text-ink-500">
+                        {u.farm ? (
+                          <button
+                            type="button"
+                            onClick={() => navigate(`/admin/farms/${u.farm!.id}`)}
+                            className="text-brand-700 hover:underline font-medium"
+                          >
+                            {u.farm.name}
+                            {u.farm.district ? ` (${u.farm.district})` : ''}
+                          </button>
+                        ) : (
+                          <span>Platform</span>
+                        )}
+                        <LastResetMeta lastReset={u.last_reset} />
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1.5 flex-wrap shrink-0">
+                      {u.role !== 'superadmin' ? (
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          onClick={() =>
+                            setResetState({
+                              target: { id: u.id, name: u.name, phone: u.phone, role: u.role },
+                              mode: 'pin'
+                            })
+                          }
+                          leftIcon={<KeyRound className="w-3.5 h-3.5" aria-hidden="true" />}
+                          className="min-h-[36px] px-2.5 text-xs"
+                        >
+                          {t('resetCredentials.resetPinBtn')}
+                        </Button>
+                      ) : null}
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={() =>
+                          setResetState({
+                            target: { id: u.id, name: u.name, phone: u.phone, role: u.role },
+                            mode: 'password'
+                          })
+                        }
+                        leftIcon={<Lock className="w-3.5 h-3.5" aria-hidden="true" />}
+                        className="min-h-[36px] px-2.5 text-xs"
+                      >
+                        {t('resetCredentials.resetPasswordBtn')}
+                      </Button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )
+          ) : null}
+        </div>
+      </SectionCard>
+
       {/* Filters Bar */}
       <Card variant="sand" className="p-3.5 grid grid-cols-1 md:grid-cols-4 gap-3 items-end">
         <div className="md:col-span-2">
@@ -533,6 +641,14 @@ export default function AdminFarms() {
         destructive
         requireTypedText={suspendTarget?.name}
         loading={updateFarmMutation.isPending}
+      />
+
+      <ResetCredentialsModal
+        open={Boolean(resetState)}
+        onClose={() => setResetState(null)}
+        target={resetState?.target ?? null}
+        mode={resetState?.mode ?? 'pin'}
+        endpointMode="admin"
       />
     </div>
   );

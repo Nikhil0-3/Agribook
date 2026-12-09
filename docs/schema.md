@@ -53,6 +53,7 @@ Generated from Mongoose models in `server/src/db/models/`. Every collection uses
 | `piece_rate_paise` | Number | default: 0 |
 | `joining_date` | Date | default: null |
 | `is_active` | Boolean | default: true |
+| `must_change_pin` | Boolean | default: false |
 | `last_login_at` | Date | default: null |
 | `created_by` | ObjectId | ref: User; default: null |
 | `_id` | ObjectId | - |

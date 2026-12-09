@@ -16,6 +16,14 @@ export interface ImpersonationSessionInfo {
   targetUserName: string;
 }
 
+export interface LastResetSummary {
+  action: 'RESET_PIN' | 'RESET_PASSWORD';
+  actor_id: string | null;
+  actor_name: string | null;
+  actor_role: string;
+  at: string;
+}
+
 export interface AuthUser {
   id: string;
   phone: string;
@@ -23,6 +31,8 @@ export interface AuthUser {
   name: string;
   language: string;
   farm_id: string | null;
+  must_change_pin?: boolean;
+  last_reset?: LastResetSummary | null;
   village?: string;
   wage_type?: 'daily' | 'hourly' | 'piece';
   daily_rate_paise?: number;
@@ -323,7 +333,11 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         { pin: pin.trim() },
         { headers: { Authorization: `Bearer ${token}` } }
       );
-      set({ needsPin: false });
+      const currentUser = get().user;
+      set({
+        needsPin: false,
+        ...(currentUser ? { user: { ...currentUser, must_change_pin: false } } : {})
+      });
     } catch (err) {
       throw extractNormalizedError(err);
     }
