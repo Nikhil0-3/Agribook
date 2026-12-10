@@ -137,14 +137,26 @@ const webAuthnRegisterVerifySchema = z.object({
   device_label: z.string().trim().max(120).optional().default('')
 });
 
-const webAuthnLoginOptionsSchema = z.object({
-  refresh_token: z.string().min(1, 'Refresh token is required'),
-  credential_id: z.string().trim().optional()
-});
+const webAuthnLoginOptionsSchema = z
+  .object({
+    credential_id: z.string().trim().min(1).optional(),
+    allowCredentials: z
+      .array(z.object({ id: z.string().trim().min(1) }))
+      .min(1)
+      .optional(),
+    refresh_token: z.string().min(1).optional()
+  })
+  .refine(
+    (data) => Boolean(data.credential_id || data.allowCredentials?.length || data.refresh_token),
+    {
+      message: 'credential_id or allowCredentials is required'
+    }
+  );
 
 const webAuthnLoginVerifySchema = z.object({
-  refresh_token: z.string().min(1, 'Refresh token is required'),
-  response: z.record(z.unknown())
+  response: z.record(z.unknown()),
+  remember_me: z.boolean().optional(),
+  refresh_token: z.string().min(1).optional()
 });
 
 const webAuthnFailureLogSchema = z.object({
@@ -226,8 +238,11 @@ router.post(
   asyncHandler(async (req, res) => {
     const body = webAuthnLoginOptionsSchema.parse(req.body);
     const options = await createWebAuthnAuthenticationOptions(
-      body.refresh_token,
-      body.credential_id,
+      {
+        credentialId: body.credential_id,
+        allowCredentialIds: body.allowCredentials?.map((item) => item.id),
+        refreshToken: body.refresh_token
+      },
       getWebAuthnRequestMeta(req)
     );
     ok(res, options);
@@ -240,8 +255,11 @@ router.post(
   asyncHandler(async (req, res) => {
     const body = webAuthnLoginVerifySchema.parse(req.body);
     const session = await verifyWebAuthnAuthentication(
-      body.refresh_token,
-      body.response as unknown as AuthenticationResponseJSON,
+      {
+        response: body.response as unknown as AuthenticationResponseJSON,
+        rememberMe: body.remember_me,
+        refreshToken: body.refresh_token
+      },
       getWebAuthnRequestMeta(req)
     );
     ok(res, session);

@@ -2,7 +2,7 @@ import axios from 'axios';
 import i18n from 'i18next';
 import { create } from 'zustand';
 import { ROLE_PERMISSIONS, type Capability, type UserRole } from '../lib/permissions';
-import { getStoredBiometricDeviceForRefreshToken } from '../lib/webauthn';
+import { getStoredBiometricDevice, getStoredBiometricDeviceForRefreshToken } from '../lib/webauthn';
 
 const REFRESH_STORAGE_KEY = 'krishios_refresh_token';
 const LANG_STORAGE_KEY = 'krishios_lang';
@@ -178,7 +178,7 @@ export interface AuthState {
   isSuperAdmin: boolean;
   login: (phone: string, pin: string, farmSlug?: string, staySignedIn?: boolean) => Promise<SessionPayload>;
   loginWithPassword: (phone: string, password: string, staySignedIn?: boolean) => Promise<SessionPayload>;
-  applyBiometricSession: (session: SessionPayload) => void;
+  applyBiometricSession: (session: SessionPayload, staySignedIn?: boolean) => void;
   clearBiometricLockToken: () => void;
   requestOtp: (
     phone: string,
@@ -317,8 +317,11 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     }
   },
 
-  applyBiometricSession: (session: SessionPayload) => {
-    applySession(set, session, readStaySignedInPreference());
+  applyBiometricSession: (session: SessionPayload, staySignedIn?: boolean) => {
+    const storedDevice = getStoredBiometricDevice(session.user.id);
+    const effectiveStaySignedIn =
+      staySignedIn ?? storedDevice?.staySignedIn ?? readStaySignedInPreference();
+    applySession(set, session, effectiveStaySignedIn);
   },
 
   clearBiometricLockToken: () => {

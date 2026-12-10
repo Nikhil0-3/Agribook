@@ -88,11 +88,15 @@ export function DeviceSecuritySection({ showPush = true }: { showPush?: boolean 
     if (!accessToken || !user) return;
     setRegisteringBio(true);
     try {
+      const staySignedIn =
+        typeof window !== 'undefined' &&
+        window.localStorage.getItem('agribook_stay_signed_in') !== 'false';
       const saved = await registerBiometricCredential({
         accessToken,
         userId: user.id,
         phone: user.phone,
-        userName: user.name
+        userName: user.name,
+        staySignedIn
       });
       setLocalBiometric(saved);
       setRegisteredAt(saved.registeredAt);

@@ -1544,6 +1544,8 @@
     "offerTitle": "Unlock faster next time",
     "offerSubtitle": "Use your phone fingerprint or screen lock so you rarely need to type your PIN. Your PIN is never stored on this device.",
     "enableBtn": "Unlock with fingerprint",
+    "unlockWithFingerprint": "Unlock with fingerprint",
+    "registeredAccountLine": "{{name}} - registered {{date}}",
     "enablingBtn": "Setting up...",
     "skipBtn": "Skip for now",
     "enabledToast": "Fingerprint unlock enabled for this device",

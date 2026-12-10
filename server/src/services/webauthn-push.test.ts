@@ -131,7 +131,6 @@ describe('WebAuthn biometric unlock and Web Push daily reminder rules', () => {
       data?: { token?: string; refresh_token?: string };
     };
     const token = String(loginBody.data?.token ?? '');
-    const refreshToken = String(loginBody.data?.refresh_token ?? '');
 
     const optRes = await fetch(`${baseUrl}/auth/webauthn/register/options`, {
       method: 'POST',
@@ -176,7 +175,7 @@ describe('WebAuthn biometric unlock and Web Push daily reminder rules', () => {
     const failLogBody = (await failLogRes.json()) as { data?: { logged?: boolean } };
     expect(failLogBody.data?.logged).toBe(true);
 
-    // Seed stored device credential directly to test list, assertion challenge against valid refresh token, and DELETE
+    // Seed stored device credential directly to test passwordless options lookup via credential_id / allowCredentials (no refresh token needed)
     const fakeCredId = `cred_${crypto.randomUUID()}`;
     await WebAuthnCredential.create({
       user_id: ownerMrId,
@@ -188,10 +187,27 @@ describe('WebAuthn biometric unlock and Web Push daily reminder rules', () => {
       device_label: 'Test Android'
     });
 
-    const authOptions = await createWebAuthnAuthenticationOptions(refreshToken, fakeCredId, {
-      origin: 'http://localhost:5173'
-    });
+    const authOptions = await createWebAuthnAuthenticationOptions(
+      { credentialId: fakeCredId },
+      { origin: 'http://localhost:5173' }
+    );
     expect(authOptions.allowCredentials?.[0]?.id).toBe(fakeCredId);
+
+    const passwordlessOptRes = await fetch(`${baseUrl}/auth/webauthn/login/options`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Origin: 'http://localhost:5173'
+      },
+      body: JSON.stringify({
+        allowCredentials: [{ id: fakeCredId }]
+      })
+    });
+    expect(passwordlessOptRes.status).toBe(200);
+    const passwordlessOptBody = (await passwordlessOptRes.json()) as {
+      data?: { allowCredentials?: Array<{ id?: string }> };
+    };
+    expect(passwordlessOptBody.data?.allowCredentials?.[0]?.id).toBe(fakeCredId);
 
     const listed = await listUserWebAuthnCredentials(ownerMrId);
     expect(listed.length).toBe(1);
@@ -206,6 +222,21 @@ describe('WebAuthn biometric unlock and Web Push daily reminder rules', () => {
     );
     expect(deleteRes.status).toBe(200);
     expect(await listUserWebAuthnCredentials(ownerMrId)).toHaveLength(0);
+
+    // Revoked credential must return 404 WEBAUTHN_CREDENTIAL_NOT_FOUND so client can clear stale local marker silently
+    const revokedOptRes = await fetch(`${baseUrl}/auth/webauthn/login/options`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Origin: 'http://localhost:5173'
+      },
+      body: JSON.stringify({
+        allowCredentials: [{ id: fakeCredId }]
+      })
+    });
+    expect(revokedOptRes.status).toBe(404);
+    const revokedOptBody = (await revokedOptRes.json()) as { error?: { code?: string } };
+    expect(revokedOptBody.error?.code).toBe('WEBAUTHN_CREDENTIAL_NOT_FOUND');
 
     // Ensure WebAuthn service removal throws 404 when already gone
     await expect(removeUserWebAuthnCredential(ownerMrId, fakeCredId, {})).rejects.toMatchObject({

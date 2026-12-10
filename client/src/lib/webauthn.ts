@@ -20,7 +20,19 @@ export interface StoredBiometricDevice {
   phone: string;
   userName: string;
   registeredAt: string;
+  staySignedIn?: boolean;
 }
+
+const PREFETCH_TTL_MS = 4 * 60 * 1000;
+let prefetchedOptionsCache: {
+  credentialId: string;
+  options: PublicKeyCredentialRequestOptionsJSON;
+  fetchedAt: number;
+} | null = null;
+let inFlightPrefetch: {
+  credentialId: string;
+  promise: Promise<PublicKeyCredentialRequestOptionsJSON | null>;
+} | null = null;
 
 const webAuthnHttp = axios.create({
   baseURL: '/api/v1',
@@ -71,7 +83,8 @@ function readDevicesMap(): Record<string, StoredBiometricDevice> {
             userId: entry.userId,
             phone: entry.phone ?? '',
             userName: entry.userName ?? '',
-            registeredAt: entry.registeredAt ?? ''
+            registeredAt: entry.registeredAt ?? '',
+            staySignedIn: entry.staySignedIn !== false
           };
         }
       }
@@ -91,7 +104,8 @@ function readDevicesMap(): Record<string, StoredBiometricDevice> {
           userId: legacy.userId,
           phone: legacy.phone ?? '',
           userName: legacy.userName ?? '',
-          registeredAt: legacy.registeredAt ?? ''
+          registeredAt: legacy.registeredAt ?? '',
+          staySignedIn: legacy.staySignedIn !== false
         };
         window.localStorage.setItem(BIOMETRIC_DEVICES_KEY, JSON.stringify(map));
       }
@@ -125,8 +139,77 @@ export function getStoredBiometricDeviceForRefreshToken(
 export function saveStoredBiometricDevice(device: StoredBiometricDevice): void {
   if (typeof window === 'undefined') return;
   const map = readDevicesMap();
-  map[device.userId] = device;
+  delete map[device.userId];
+  map[device.userId] = {
+    ...device,
+    staySignedIn: device.staySignedIn !== false
+  };
   window.localStorage.setItem(BIOMETRIC_DEVICES_KEY, JSON.stringify(map));
+}
+
+export function formatBiometricShortDate(isoDate?: string, language = 'en'): string {
+  if (!isoDate) return '';
+  const dt = new Date(isoDate);
+  if (Number.isNaN(dt.getTime())) return '';
+  const locale = language === 'mr' ? 'mr-IN' : 'en-US';
+  return new Intl.DateTimeFormat(locale, { month: 'short', day: 'numeric' }).format(dt);
+}
+
+export function isCredentialNotFoundOrRevokedError(err: unknown): boolean {
+  if (!axios.isAxiosError(err)) return false;
+  const status = err.response?.status;
+  const code = (err.response?.data as { error?: { code?: string } } | undefined)?.error?.code;
+  return (
+    status === 404 ||
+    code === 'WEBAUTHN_CREDENTIAL_NOT_FOUND' ||
+    code === 'NOT_FOUND' ||
+    (status === 401 && code === 'UNAUTHENTICATED')
+  );
+}
+
+export function clearPrefetchedBiometricLoginOptions(): void {
+  prefetchedOptionsCache = null;
+  inFlightPrefetch = null;
+}
+
+export function prefetchBiometricLoginOptions(
+  credentialId?: string | null
+): Promise<PublicKeyCredentialRequestOptionsJSON | null> {
+  const id = credentialId?.trim();
+  if (!id || typeof window === 'undefined') return Promise.resolve(null);
+  if (
+    prefetchedOptionsCache &&
+    prefetchedOptionsCache.credentialId === id &&
+    Date.now() - prefetchedOptionsCache.fetchedAt < PREFETCH_TTL_MS
+  ) {
+    return Promise.resolve(prefetchedOptionsCache.options);
+  }
+  if (inFlightPrefetch && inFlightPrefetch.credentialId === id) {
+    return inFlightPrefetch.promise;
+  }
+
+  const promise = webAuthnHttp
+    .post<{ data: PublicKeyCredentialRequestOptionsJSON }>('/auth/webauthn/login/options', {
+      credential_id: id,
+      allowCredentials: [{ id, type: 'public-key' }]
+    })
+    .then((res) => {
+      prefetchedOptionsCache = {
+        credentialId: id,
+        options: res.data.data,
+        fetchedAt: Date.now()
+      };
+      return res.data.data;
+    })
+    .catch(() => null)
+    .finally(() => {
+      if (inFlightPrefetch?.credentialId === id) {
+        inFlightPrefetch = null;
+      }
+    });
+
+  inFlightPrefetch = { credentialId: id, promise };
+  return promise;
 }
 
 export function clearStoredBiometricDevice(userId?: string | null): void {
@@ -177,6 +260,7 @@ export async function registerBiometricCredential(params: {
   userId: string;
   phone: string;
   userName: string;
+  staySignedIn?: boolean;
 }): Promise<StoredBiometricDevice> {
   const optRes = await webAuthnHttp.post<{ data: PublicKeyCredentialCreationOptionsJSON }>(
     '/auth/webauthn/register/options',
@@ -204,33 +288,52 @@ export async function registerBiometricCredential(params: {
     userId: params.userId,
     phone: params.phone,
     userName: params.userName,
-    registeredAt: verifyRes.data.data?.created_at || new Date().toISOString()
+    registeredAt: verifyRes.data.data?.created_at || new Date().toISOString(),
+    staySignedIn: params.staySignedIn !== false
   };
   saveStoredBiometricDevice(record);
   return record;
 }
 
 export async function unlockWithBiometricCredential(params: {
-  refreshToken: string;
-  credentialId?: string;
+  credentialId: string;
+  staySignedIn?: boolean;
 }): Promise<SessionPayload> {
-  const optRes = await webAuthnHttp.post<{ data: PublicKeyCredentialRequestOptionsJSON }>(
-    '/auth/webauthn/login/options',
-    {
-      refresh_token: params.refreshToken,
-      ...(params.credentialId ? { credential_id: params.credentialId } : {})
-    }
-  );
+  const id = params.credentialId.trim();
+  let optionsJSON: PublicKeyCredentialRequestOptionsJSON | null = null;
+
+  if (
+    prefetchedOptionsCache &&
+    prefetchedOptionsCache.credentialId === id &&
+    Date.now() - prefetchedOptionsCache.fetchedAt < PREFETCH_TTL_MS
+  ) {
+    optionsJSON = prefetchedOptionsCache.options;
+  } else if (inFlightPrefetch && inFlightPrefetch.credentialId === id) {
+    optionsJSON = await inFlightPrefetch.promise;
+  }
+
+  clearPrefetchedBiometricLoginOptions();
+
+  if (!optionsJSON) {
+    const optRes = await webAuthnHttp.post<{ data: PublicKeyCredentialRequestOptionsJSON }>(
+      '/auth/webauthn/login/options',
+      {
+        credential_id: id,
+        allowCredentials: [{ id, type: 'public-key' }]
+      }
+    );
+    optionsJSON = optRes.data.data;
+  }
 
   const assertionResponse = await startAuthentication({
-    optionsJSON: optRes.data.data
+    optionsJSON
   });
 
   const verifyRes = await webAuthnHttp.post<{ data: SessionPayload }>(
     '/auth/webauthn/login/verify',
     {
-      refresh_token: params.refreshToken,
-      response: assertionResponse
+      response: assertionResponse,
+      remember_me: params.staySignedIn !== false
     }
   );
 

@@ -1,18 +1,33 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
+import axios from 'axios';
 import {
   ArrowRight,
   BookOpen,
   Download,
+  Fingerprint,
   Globe,
   MessageCircle,
   Store,
   Users,
   WifiOff
 } from 'lucide-react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { APP_NAME, APP_WHATSAPP_URL } from '../lib/brand';
 import { setAppLanguage } from '../lib/i18n';
+import { getFirstAccessibleRoute } from '../lib/permissions';
+import {
+  clearPrefetchedBiometricLoginOptions,
+  clearStoredBiometricDevice,
+  formatBiometricShortDate,
+  getStoredBiometricDevice,
+  isCredentialNotFoundOrRevokedError,
+  prefetchBiometricLoginOptions,
+  reportWebAuthnFailure,
+  unlockWithBiometricCredential,
+  type StoredBiometricDevice
+} from '../lib/webauthn';
+import { useAuthStore } from '../stores/authStore';
 
 function setMetaTag(selector: string, attribute: 'name' | 'property', key: string, value: string) {
   let tag = document.head.querySelector<HTMLMetaElement>(selector);
@@ -26,8 +41,76 @@ function setMetaTag(selector: string, attribute: 'name' | 'property', key: strin
 
 export default function LandingPage() {
   const { t, i18n } = useTranslation();
+  const navigate = useNavigate();
+  const applyBiometricSession = useAuthStore((s) => s.applyBiometricSession);
+  const [biometricDevice, setBiometricDevice] = useState<StoredBiometricDevice | null>(() =>
+    getStoredBiometricDevice()
+  );
+  const [biometricBusy, setBiometricBusy] = useState(false);
+
   const isMarathi = i18n.language === 'mr';
   const currentYear = new Date().getFullYear();
+
+  useEffect(() => {
+    if (biometricDevice?.credentialId) {
+      void prefetchBiometricLoginOptions(biometricDevice.credentialId);
+    }
+  }, [biometricDevice?.credentialId]);
+
+  const handleLandingBiometricUnlock = async () => {
+    const activeMarker = biometricDevice ?? getStoredBiometricDevice();
+    if (!activeMarker) return;
+    setBiometricBusy(true);
+    try {
+      const session = await unlockWithBiometricCredential({
+        credentialId: activeMarker.credentialId,
+        staySignedIn: activeMarker.staySignedIn !== false
+      });
+      applyBiometricSession(session, activeMarker.staySignedIn !== false);
+      navigate(getFirstAccessibleRoute(session.capabilities, session.user.role), { replace: true });
+    } catch (err) {
+      let errorName = 'Error';
+      let reason = 'WebAuthn assertion failed';
+
+      if (axios.isAxiosError(err)) {
+        const status = err.response?.status;
+        const body = err.response?.data as { error?: { code?: string; message?: string } } | undefined;
+        errorName = body?.error?.code ?? `HTTP_${status ?? 'ERR'}`;
+        reason = body?.error?.message ?? err.message;
+      } else if (err instanceof Error) {
+        errorName = err.name || 'Error';
+        reason = err.message || err.name;
+      }
+
+      void reportWebAuthnFailure({
+        credentialId: activeMarker.credentialId,
+        errorName,
+        reason,
+        stage: 'authentication'
+      });
+
+      if (isCredentialNotFoundOrRevokedError(err)) {
+        clearStoredBiometricDevice(activeMarker.userId);
+        clearPrefetchedBiometricLoginOptions();
+        setBiometricDevice(getStoredBiometricDevice());
+        navigate('/login');
+      }
+    } finally {
+      setBiometricBusy(false);
+    }
+  };
+
+  const biometricRegisteredDate = biometricDevice
+    ? formatBiometricShortDate(biometricDevice.registeredAt, i18n.language)
+    : '';
+  const biometricAccountCaption = biometricDevice
+    ? biometricRegisteredDate
+      ? t('biometric.registeredAccountLine', {
+          name: biometricDevice.userName,
+          date: biometricRegisteredDate
+        })
+      : biometricDevice.userName
+    : '';
 
   useEffect(() => {
     const title = `${APP_NAME} — ${t('landing.heroHeadline')}`;
@@ -198,25 +281,73 @@ export default function LandingPage() {
                   {t('landing.heroSubtitle')}
                 </p>
 
-                <div className="flex flex-col sm:flex-row sm:items-center gap-3 pt-1">
-                  <Link
-                    to="/login"
-                    className="inline-flex items-center justify-center gap-2 rounded-[14px] bg-brand-700 hover:bg-brand-800 shadow-[0_4px_14px_rgba(31,91,58,0.18)] text-white font-semibold text-base px-6 py-3 min-h-[44px] w-full sm:w-auto transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 focus-visible:ring-offset-2"
-                  >
-                    <span>{t('landing.loginCta')}</span>
-                    <ArrowRight className="w-4 h-4" aria-hidden="true" />
-                  </Link>
+                {biometricDevice ? (
+                  <div className="space-y-2.5 pt-1">
+                    <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+                      <button
+                        type="button"
+                        disabled={biometricBusy}
+                        onClick={() => void handleLandingBiometricUnlock()}
+                        data-testid="landing-biometric-unlock-btn"
+                        className="inline-flex items-center justify-center gap-2 rounded-[14px] bg-brand-700 hover:bg-brand-800 shadow-[0_4px_14px_rgba(31,91,58,0.18)] text-white font-semibold text-base px-6 py-3 min-h-[48px] w-full sm:w-auto disabled:opacity-60 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 focus-visible:ring-offset-2"
+                      >
+                        <Fingerprint className="w-5 h-5 shrink-0" aria-hidden="true" />
+                        <span>
+                          {biometricBusy
+                            ? t('biometric.unlockingBtn')
+                            : t('biometric.unlockWithFingerprint')}
+                        </span>
+                      </button>
 
-                  <a
-                    href={APP_WHATSAPP_URL}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center justify-center gap-2 rounded-[14px] border border-sand-200 bg-sand-100 hover:bg-sand-200/70 text-ink-900 font-semibold text-sm px-5 py-3 min-h-[44px] w-full sm:w-auto transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 focus-visible:ring-offset-2"
-                  >
-                    <MessageCircle className="w-4 h-4 text-brand-700 shrink-0" aria-hidden="true" />
-                    <span>{t('landing.whatsappCta')}</span>
-                  </a>
-                </div>
+                      <Link
+                        to="/login"
+                        data-testid="landing-login-secondary-link"
+                        className="inline-flex items-center justify-center gap-2 rounded-[14px] border border-sand-200 bg-sand-100 hover:bg-sand-200/70 text-ink-900 font-semibold text-sm px-5 py-3 min-h-[44px] w-full sm:w-auto transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 focus-visible:ring-offset-2"
+                      >
+                        <span>{t('landing.loginCta')}</span>
+                        <ArrowRight className="w-4 h-4" aria-hidden="true" />
+                      </Link>
+                    </div>
+
+                    {biometricAccountCaption ? (
+                      <p className="text-xs text-ink-600 font-medium" data-testid="landing-biometric-caption">
+                        {biometricAccountCaption}
+                      </p>
+                    ) : null}
+
+                    <div>
+                      <a
+                        href={APP_WHATSAPP_URL}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 text-sm font-medium text-brand-700 hover:underline min-h-[44px]"
+                      >
+                        <MessageCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
+                        <span>{t('landing.whatsappCta')}</span>
+                      </a>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex flex-col sm:flex-row sm:items-center gap-3 pt-1">
+                    <Link
+                      to="/login"
+                      className="inline-flex items-center justify-center gap-2 rounded-[14px] bg-brand-700 hover:bg-brand-800 shadow-[0_4px_14px_rgba(31,91,58,0.18)] text-white font-semibold text-base px-6 py-3 min-h-[44px] w-full sm:w-auto transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 focus-visible:ring-offset-2"
+                    >
+                      <span>{t('landing.loginCta')}</span>
+                      <ArrowRight className="w-4 h-4" aria-hidden="true" />
+                    </Link>
+
+                    <a
+                      href={APP_WHATSAPP_URL}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center justify-center gap-2 rounded-[14px] border border-sand-200 bg-sand-100 hover:bg-sand-200/70 text-ink-900 font-semibold text-sm px-5 py-3 min-h-[44px] w-full sm:w-auto transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 focus-visible:ring-offset-2"
+                    >
+                      <MessageCircle className="w-4 h-4 text-brand-700 shrink-0" aria-hidden="true" />
+                      <span>{t('landing.whatsappCta')}</span>
+                    </a>
+                  </div>
+                )}
 
                 <p className="text-xs text-ink-500">{t('landing.ownerAccountNote')}</p>
               </div>

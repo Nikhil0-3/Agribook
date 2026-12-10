@@ -29,8 +29,8 @@ All money fields use integer paise (`*_paise`). Dates accept `YYYY-MM-DD` (store
 | `POST` | `/api/v1/auth/webauthn/register/options` | Authenticated | Generate WebAuthn platform-authenticator registration options (`challenge` valid 5m). |
 | `POST` | `/api/v1/auth/webauthn/register/verify` | Authenticated | Verify and save WebAuthn credential (`{ response, device_label? }`) tied to user and device (no PIN stored). |
 | `DELETE` | `/api/v1/auth/webauthn/credentials/:id` | Authenticated | Remove caller's device WebAuthn credential ("Forget this device"). |
-| `POST` | `/api/v1/auth/webauthn/login/options` | Public (rate limited) | Verify valid `{ refresh_token, credential_id? }` and return WebAuthn authentication options. |
-| `POST` | `/api/v1/auth/webauthn/login/verify` | Public (rate limited) | Verify WebAuthn assertion for an active `{ refresh_token, response }`, rotate session tokens, and return a fresh session without requiring PIN entry. |
+| `POST` | `/api/v1/auth/webauthn/login/options` | Public (rate limited) | Look up active credential from `{ allowCredentials | credential_id | refresh_token? }` and return WebAuthn authentication options (no phone or refresh token required). |
+| `POST` | `/api/v1/auth/webauthn/login/verify` | Public (rate limited) | Resolve user from `response.id` in `webauthn_credentials`, verify WebAuthn assertion, and issue a fresh session (`{ response, remember_me? }`) without requiring PIN entry or a prior refresh token. |
 | `POST` | `/api/v1/auth/webauthn/failure-log` | Public (rate limited) | Record client WebAuthn failure (`{ credential_id?, error_name?, reason, stage? }`) in server `pino` logs for diagnostics while falling back silently on UI. |
 | `POST` | `/api/v1/auth/logout` | Authenticated | Clear stored refresh token hash for the current user. |
 | `POST` | `/api/v1/auth/set-pin` | Authenticated | Set 4-digit PIN after OTP onboarding (`{ pin }`). |

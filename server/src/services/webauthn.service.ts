@@ -302,20 +302,70 @@ export async function removeUserWebAuthnCredential(
   return { removed: true };
 }
 
+function extractChallengeFromClientData(clientDataJSON?: string): string | null {
+  if (!clientDataJSON) return null;
+  try {
+    const decoded = Buffer.from(clientDataJSON, 'base64url').toString('utf8');
+    const parsed = JSON.parse(decoded) as { challenge?: unknown };
+    return typeof parsed.challenge === 'string' && parsed.challenge ? parsed.challenge : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function createWebAuthnAuthenticationOptions(
-  refreshToken: string,
-  credentialId: string | undefined,
+  input: {
+    credentialId?: string;
+    allowCredentialIds?: string[];
+    refreshToken?: string;
+  },
   meta: WebAuthnRequestMeta
 ) {
-  const { userId } = await verifyRefreshTokenForUser(refreshToken);
-  const query: Record<string, unknown> = { user_id: userId };
-  if (credentialId && credentialId.trim()) {
-    query.credential_id = credentialId.trim();
-  }
+  const candidateIds = [
+    ...(input.credentialId?.trim() ? [input.credentialId.trim()] : []),
+    ...(input.allowCredentialIds ?? []).map((id) => id.trim()).filter(Boolean)
+  ];
 
-  const credentials = await WebAuthnCredential.find(query).lean();
-  if (credentials.length === 0) {
-    throw new AppError(404, 'NOT_FOUND', 'No registered biometric credential for this device');
+  let userId = '';
+  let credentials: Array<{
+    credential_id: string;
+    transports: NonNullable<RegistrationResponseJSON['response']['transports']>;
+  }> = [];
+
+  if (candidateIds.length > 0) {
+    const matched = await WebAuthnCredential.find({
+      credential_id: { $in: candidateIds }
+    }).lean();
+    if (matched.length === 0) {
+      throw new AppError(
+        404,
+        'WEBAUTHN_CREDENTIAL_NOT_FOUND',
+        'No registered biometric credential for this device'
+      );
+    }
+    const resolvedUserId = matched[0]!.user_id.toString();
+    const user = await User.findOne({ _id: resolvedUserId, is_active: true })
+      .select('_id')
+      .lean();
+    if (!user) {
+      throw new AppError(401, 'UNAUTHENTICATED', 'User account not found or inactive');
+    }
+    userId = resolvedUserId;
+    credentials = matched.filter((cred) => cred.user_id.toString() === resolvedUserId);
+  } else if (input.refreshToken) {
+    const verified = await verifyRefreshTokenForUser(input.refreshToken);
+    userId = verified.userId;
+    const found = await WebAuthnCredential.find({ user_id: userId }).lean();
+    if (found.length === 0) {
+      throw new AppError(
+        404,
+        'WEBAUTHN_CREDENTIAL_NOT_FOUND',
+        'No registered biometric credential for this device'
+      );
+    }
+    credentials = found;
+  } else {
+    throw new AppError(400, 'VALIDATION_FAILED', 'credential_id or allowCredentials is required');
   }
 
   const { rpID } = resolveWebAuthnContext(meta, { requireMatchingHost: true });
@@ -339,24 +389,38 @@ export async function createWebAuthnAuthenticationOptions(
 }
 
 export async function verifyWebAuthnAuthentication(
-  refreshToken: string,
-  response: AuthenticationResponseJSON,
+  input: {
+    response: AuthenticationResponseJSON;
+    rememberMe?: boolean;
+    refreshToken?: string;
+  },
   meta: WebAuthnRequestMeta
 ): Promise<SessionResponse> {
-  const { userId, rememberMe } = await verifyRefreshTokenForUser(refreshToken);
-
+  const { response } = input;
   const credential = await WebAuthnCredential.findOne({
-    user_id: userId,
     credential_id: response.id
   });
   if (!credential) {
-    throw new AppError(401, 'WEBAUTHN_FAILED', 'Registered device credential not found');
+    throw new AppError(
+      404,
+      'WEBAUTHN_CREDENTIAL_NOT_FOUND',
+      'Registered device credential not found or revoked'
+    );
   }
 
+  const userId = credential.user_id.toString();
+  let effectiveRememberMe = input.rememberMe !== false;
+  if (input.rememberMe === undefined && input.refreshToken) {
+    const verified = await verifyRefreshTokenForUser(input.refreshToken);
+    effectiveRememberMe = verified.rememberMe;
+  }
+
+  const clientChallenge = extractChallengeFromClientData(response.response?.clientDataJSON);
   const challengeDoc = await WebAuthnChallenge.findOneAndDelete(
     {
       user_id: userId,
       type: 'authentication',
+      ...(clientChallenge ? { challenge: clientChallenge } : {}),
       expires_at: { $gt: new Date() }
     },
     { sort: { created_at: -1 } }
@@ -415,7 +479,20 @@ export async function verifyWebAuthnAuthentication(
   credential.last_used_at = new Date();
   await credential.save();
 
-  const session = await issueSessionForUser(userId, { rememberMe });
+  const session = await issueSessionForUser(userId, { rememberMe: effectiveRememberMe });
+
+  logger.info(
+    {
+      user_id: userId,
+      farm_id: session.user.farm_id,
+      role: session.user.role,
+      credential_id: credential.credential_id,
+      remember_me: effectiveRememberMe,
+      rp_id: rpID,
+      origin
+    },
+    'WebAuthn assertion verified and session issued'
+  );
 
   await recordAudit({
     farmId: session.user.farm_id,
