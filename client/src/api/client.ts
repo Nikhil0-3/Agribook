@@ -1,7 +1,10 @@
 import axios, { type AxiosResponse, type InternalAxiosRequestConfig } from 'axios';
 import { enqueueOutboxItem, type OutboxMethod } from '../lib/offlineOutbox';
 import { useOfflineStore } from '../stores/offlineStore';
+import { attachRequestTracker } from '../stores/networkStatusStore';
 import { extractNormalizedError, useAuthStore } from '../stores/authStore';
+
+const AUTH_REQUEST_TIMEOUT_MS = 90_000;
 
 interface RetryableRequestConfig extends InternalAxiosRequestConfig {
   _retry?: boolean;
@@ -65,7 +68,12 @@ export const apiClient = axios.create({
   }
 });
 
+attachRequestTracker(apiClient);
+
 apiClient.interceptors.request.use((config: RetryableRequestConfig) => {
+  if ((config.url ?? '').includes('/auth') && !config.timeout) {
+    config.timeout = AUTH_REQUEST_TIMEOUT_MS;
+  }
   const token = useAuthStore.getState().accessToken;
   if (token) {
     config.headers.Authorization = `Bearer ${token}`;

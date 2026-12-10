@@ -10,9 +10,12 @@ import type {
 } from '@simplewebauthn/browser';
 import axios from 'axios';
 import type { SessionPayload } from '../stores/authStore';
+import { attachRequestTracker } from '../stores/networkStatusStore';
 
 const BIOMETRIC_DEVICES_KEY = 'agribook_biometric_devices';
 const LEGACY_BIOMETRIC_DEVICE_KEY = 'agribook_biometric_device';
+const BIOMETRIC_DONT_ASK_KEY = 'agribook_biometric_dont_ask';
+const AUTH_REQUEST_TIMEOUT_MS = 90_000;
 
 export interface StoredBiometricDevice {
   credentialId: string;
@@ -36,8 +39,26 @@ let inFlightPrefetch: {
 
 const webAuthnHttp = axios.create({
   baseURL: '/api/v1',
+  timeout: AUTH_REQUEST_TIMEOUT_MS,
   headers: { 'Content-Type': 'application/json' }
 });
+
+attachRequestTracker(webAuthnHttp);
+
+export function isBiometricPromptSuppressed(): boolean {
+  if (typeof window === 'undefined') return false;
+  return window.localStorage.getItem(BIOMETRIC_DONT_ASK_KEY) === 'true';
+}
+
+export function suppressBiometricPrompt(): void {
+  if (typeof window === 'undefined') return;
+  window.localStorage.setItem(BIOMETRIC_DONT_ASK_KEY, 'true');
+}
+
+export function clearBiometricPromptSuppression(): void {
+  if (typeof window === 'undefined') return;
+  window.localStorage.removeItem(BIOMETRIC_DONT_ASK_KEY);
+}
 
 export async function isBiometricUnlockSupported(): Promise<boolean> {
   if (typeof window === 'undefined' || !browserSupportsWebAuthn()) {
@@ -292,6 +313,7 @@ export async function registerBiometricCredential(params: {
     staySignedIn: params.staySignedIn !== false
   };
   saveStoredBiometricDevice(record);
+  clearBiometricPromptSuppression();
   return record;
 }
 

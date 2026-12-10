@@ -2,7 +2,8 @@ import axios from 'axios';
 import i18n from 'i18next';
 import { create } from 'zustand';
 import { ROLE_PERMISSIONS, type Capability, type UserRole } from '../lib/permissions';
-import { getStoredBiometricDevice, getStoredBiometricDeviceForRefreshToken } from '../lib/webauthn';
+import { getStoredBiometricDevice } from '../lib/webauthn';
+import { attachRequestTracker } from './networkStatusStore';
 
 const REFRESH_STORAGE_KEY = 'krishios_refresh_token';
 const LANG_STORAGE_KEY = 'krishios_lang';
@@ -123,10 +124,37 @@ export function registerSessionResetHandler(handler: () => void): void {
   sessionResetHandler = handler;
 }
 
+const AUTH_REQUEST_TIMEOUT_MS = 90_000;
+const REFRESH_RETRY_BACKOFF_MS = [2000, 5000, 10000] as const;
+
 const rawAuthHttp = axios.create({
   baseURL: '/api/v1',
+  timeout: AUTH_REQUEST_TIMEOUT_MS,
   headers: { 'Content-Type': 'application/json' }
 });
+
+attachRequestTracker(rawAuthHttp);
+
+let sessionEpoch = 0;
+
+function sleepMs(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function isDefinitive401(error: unknown): boolean {
+  if (axios.isAxiosError(error)) {
+    return error.response?.status === 401;
+  }
+  if (error instanceof ApiClientError) {
+    return error.status === 401;
+  }
+  return false;
+}
+
+export function warmupServerHealth(): void {
+  if (typeof window === 'undefined') return;
+  void rawAuthHttp.get('/health', { timeout: AUTH_REQUEST_TIMEOUT_MS }).catch(() => undefined);
+}
 
 function readStaySignedInPreference(): boolean {
   if (typeof window === 'undefined') return true;
@@ -172,6 +200,7 @@ export interface AuthState {
   impersonation: ImpersonationSessionInfo | null;
   farmSuspendedMessage: string | null;
   loading: boolean;
+  reconnecting: boolean;
   isAdmin: boolean;
   isPartner: boolean;
   isWorker: boolean;
@@ -239,6 +268,7 @@ function applySession(
     marketEnabled: session.market_enabled ?? false,
     farmSuspendedMessage: null,
     loading: false,
+    reconnecting: false,
     isAdmin: session.user.role === 'owner' || session.user.role === 'superadmin',
     isPartner: session.user.role === 'partner',
     isWorker: session.user.role === 'worker',
@@ -247,6 +277,7 @@ function applySession(
 }
 
 function clearSession(set: (partial: Partial<AuthState>) => void): void {
+  sessionEpoch += 1;
   writeStoredRefreshToken(null);
   if (typeof window !== 'undefined') {
     window.sessionStorage.removeItem(IMPERSONATION_STORAGE_KEY);
@@ -264,6 +295,7 @@ function clearSession(set: (partial: Partial<AuthState>) => void): void {
     impersonation: null,
     farmSuspendedMessage: null,
     loading: false,
+    reconnecting: false,
     isAdmin: false,
     isPartner: false,
     isWorker: false,
@@ -283,6 +315,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   impersonation: null,
   farmSuspendedMessage: null,
   loading: Boolean(readStoredRefreshToken()),
+  reconnecting: false,
   isAdmin: false,
   isPartner: false,
   isWorker: false,
@@ -478,15 +511,54 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       return null;
     }
 
+    const activeEpoch = sessionEpoch;
+
     inFlightRefresh = (async () => {
-      try {
-        const res = await rawAuthHttp.post<{ data: SessionPayload }>('/auth/refresh', {
-          refresh_token: currentRefresh
-        });
+      const attemptRefreshOnce = async () => {
+        const tokenToUse = get().refreshToken ?? readStoredRefreshToken();
+        if (!tokenToUse || activeEpoch !== sessionEpoch) {
+          return null;
+        }
+        const res = await rawAuthHttp.post<{ data: SessionPayload }>(
+          '/auth/refresh',
+          { refresh_token: tokenToUse },
+          { timeout: AUTH_REQUEST_TIMEOUT_MS }
+        );
+        if (activeEpoch !== sessionEpoch) {
+          return null;
+        }
         applySession(set, res.data.data);
         return res.data.data.token;
-      } catch {
-        clearSession(set);
+      };
+
+      try {
+        return await attemptRefreshOnce();
+      } catch (firstErr) {
+        if (isDefinitive401(firstErr)) {
+          clearSession(set);
+          return null;
+        }
+
+        // Network error, timeout, or 5xx must not clear the session; retry with backoff
+        set({ reconnecting: true, loading: false });
+
+        for (let i = 0; i < REFRESH_RETRY_BACKOFF_MS.length; i++) {
+          await sleepMs(REFRESH_RETRY_BACKOFF_MS[i]!);
+          if (activeEpoch !== sessionEpoch || !(get().refreshToken ?? readStoredRefreshToken())) {
+            return null;
+          }
+          try {
+            return await attemptRefreshOnce();
+          } catch (retryErr) {
+            if (isDefinitive401(retryErr)) {
+              clearSession(set);
+              return null;
+            }
+          }
+        }
+
+        // Preserve refresh token and stay in Reconnecting state so the user is not logged out
+        set({ reconnecting: true, loading: false });
         return null;
       } finally {
         inFlightRefresh = null;
@@ -509,14 +581,10 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   hydrate: async () => {
     const stored = readStoredRefreshToken();
     if (!stored) {
-      set({ loading: false });
+      set({ loading: false, reconnecting: false });
       return;
     }
-    const biometric = getStoredBiometricDeviceForRefreshToken(stored);
-    if (biometric) {
-      set({ refreshToken: stored, loading: false });
-      return;
-    }
+    set({ refreshToken: stored });
     await get().refreshSession();
   }
 }));

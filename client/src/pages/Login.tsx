@@ -11,11 +11,13 @@ import {
   clearStoredBiometricDevice,
   formatBiometricShortDate,
   getStoredBiometricDevice,
+  isBiometricPromptSuppressed,
   isBiometricUnlockSupported,
   isCredentialNotFoundOrRevokedError,
   prefetchBiometricLoginOptions,
   registerBiometricCredential,
   reportWebAuthnFailure,
+  suppressBiometricPrompt,
   unlockWithBiometricCredential,
   type StoredBiometricDevice
 } from '../lib/webauthn';
@@ -51,6 +53,7 @@ export default function Login() {
   const [submitting, setSubmitting] = useState(false);
   const [holdRedirect, setHoldRedirect] = useState(false);
   const [biometricBusy, setBiometricBusy] = useState(false);
+  const [dontAskBiometric, setDontAskBiometric] = useState(false);
   const [postLoginSession, setPostLoginSession] = useState<SessionPayload | null>(null);
   const [biometricDevice, setBiometricDevice] = useState<StoredBiometricDevice | null>(() =>
     getStoredBiometricDevice()
@@ -136,7 +139,9 @@ export default function Login() {
       } else {
         const bioSupported = await isBiometricUnlockSupported();
         const existing = getStoredBiometricDevice(session.user.id);
-        if (bioSupported && !existing) {
+        const suppressed = isBiometricPromptSuppressed();
+        if (bioSupported && !existing && !suppressed) {
+          setDontAskBiometric(false);
           setPostLoginSession(session);
           setMode('offerBiometric');
           setHoldRedirect(false);
@@ -328,6 +333,9 @@ export default function Login() {
         reason,
         stage: 'registration'
       });
+      if (isCancelled && dontAskBiometric) {
+        suppressBiometricPrompt();
+      }
       if (!isCancelled) {
         notify.error(reason);
       }
@@ -338,6 +346,9 @@ export default function Login() {
   };
 
   const handleSkipBiometric = () => {
+    if (dontAskBiometric) {
+      suppressBiometricPrompt();
+    }
     const activeUser = postLoginSession?.user ?? user;
     const activeCaps = postLoginSession?.capabilities ?? capabilities;
     navigate(getFirstAccessibleRoute(activeCaps, activeUser?.role), { replace: true });
@@ -725,6 +736,13 @@ export default function Login() {
               <div className="space-y-1">
                 <h2 className="text-lg font-bold text-ink-900">{t('biometric.offerTitle')}</h2>
                 <p className="text-sm text-ink-500">{t('biometric.offerSubtitle')}</p>
+              </div>
+              <div className="text-left">
+                <Checkbox
+                  label={t('biometric.dontAskAgainLabel')}
+                  checked={dontAskBiometric}
+                  onChange={(checked) => setDontAskBiometric(checked)}
+                />
               </div>
               <button
                 type="button"

@@ -7,13 +7,14 @@ import { CapabilityGuard, LandingRedirect } from './components/CapabilityGuard';
 import { Toaster } from './components/ui';
 import { OfflinePill } from './components/domain/OfflinePill';
 import { LoadingSkeleton } from './components/common/LoadingSkeleton';
+import { SessionLoadingScreen, WakingServerPill } from './components/common/ServerStatusBanner';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { startSyncLifecycle } from './lib/syncEngine';
 import { reportPushInteraction, subscribeBrowserAndSync } from './lib/webPush';
 import { useUiStore } from './stores/uiStore';
+import Login from './pages/Login';
+import LandingPage from './pages/LandingPage';
 
-const Login = lazy(() => import('./pages/Login'));
-const LandingPage = lazy(() => import('./pages/LandingPage'));
 const DesignSystem = lazy(() => import('./pages/DesignSystem'));
 const Dashboard = lazy(() => import('./pages/Dashboard.tsx'));
 const Plots = lazy(() => import('./pages/Plots'));
@@ -52,27 +53,45 @@ const AdminStats = lazy(() => import('./pages/AdminStats'));
 import { ImpersonationBanner } from './components/layout/ImpersonationBanner';
 
 const ProtectedRoute = ({ children }) => {
-  const { user, loading } = useAuth();
-  if (loading) return <div style={{ padding: '2rem' }}><LoadingSkeleton count={5} /></div>;
+  const { user, loading, reconnecting, refreshSession } = useAuth();
+  if (loading || (reconnecting && !user)) {
+    return (
+      <SessionLoadingScreen
+        reconnecting={reconnecting}
+        onRetry={() => void refreshSession()}
+        skeletonCount={5}
+      />
+    );
+  }
   if (!user) return <Navigate to="/login" replace />;
   return children;
 };
 
 const SuperAdminGuard = ({ children }) => {
-  const { user, loading } = useAuth();
-  if (loading) return null;
+  const { user, loading, reconnecting, refreshSession } = useAuth();
+  if (loading || (reconnecting && !user)) {
+    return (
+      <SessionLoadingScreen
+        reconnecting={reconnecting}
+        onRetry={() => void refreshSession()}
+      />
+    );
+  }
   if (!user) return <Navigate to="/login" replace />;
   if (user.role !== 'superadmin') return <LandingRedirect />;
   return children;
 };
 
 const RootEntry = () => {
-  const { user, loading } = useAuth();
-  if (loading) {
+  const { user, loading, reconnecting, refreshSession } = useAuth();
+  if (loading || (reconnecting && !user)) {
     return (
-      <div style={{ padding: '2rem', height: '100vh' }}>
-        <LoadingSkeleton count={3} height="200px" />
-      </div>
+      <SessionLoadingScreen
+        reconnecting={reconnecting}
+        onRetry={() => void refreshSession()}
+        skeletonCount={3}
+        skeletonHeight="200px"
+      />
     );
   }
   if (!user) {
@@ -88,9 +107,22 @@ const RootEntry = () => {
 };
 
 const AppRoutes = () => {
-  const { loading, user, farm } = useAuth();
+  const { loading, reconnecting, user, farm, refreshSession } = useAuth();
   const queryClient = useQueryClient();
   const collapseSidebar = useUiStore((s) => s.collapseSidebar);
+
+  useEffect(() => {
+    if (!reconnecting || user || typeof window === 'undefined') return;
+    const onRecover = () => {
+      void refreshSession();
+    };
+    window.addEventListener('online', onRecover);
+    window.addEventListener('focus', onRecover);
+    return () => {
+      window.removeEventListener('online', onRecover);
+      window.removeEventListener('focus', onRecover);
+    };
+  }, [reconnecting, user, refreshSession]);
 
   useEffect(() => {
     collapseSidebar();
@@ -124,10 +156,20 @@ const AppRoutes = () => {
     return undefined;
   }, [user?.id, user?.role]);
 
-  if (loading) return <div style={{ padding: '2rem', height: '100vh' }}><LoadingSkeleton count={3} height="200px" /></div>;
+  if (loading || (reconnecting && !user)) {
+    return (
+      <SessionLoadingScreen
+        reconnecting={reconnecting}
+        onRetry={() => void refreshSession()}
+        skeletonCount={3}
+        skeletonHeight="200px"
+      />
+    );
+  }
 
   return (
     <>
+      <WakingServerPill />
       <ImpersonationBanner />
       {user ? <OfflinePill /> : null}
       <Suspense fallback={<div className="p-6"><LoadingSkeleton count={3} height="160px" /></div>}>

@@ -7,10 +7,13 @@ import { registerSW } from 'virtual:pwa-register';
 import { toast } from 'sonner';
 import i18n from './lib/i18n';
 import { applyMoneyQueryDefaults, shouldDehydrateMoneyAwareQuery } from './lib/queryCachePolicy';
-import { registerSessionResetHandler } from './stores/authStore';
+import { registerSessionResetHandler, warmupServerHealth } from './stores/authStore';
 import App from './App.jsx';
 import './index.css';
 import './globals.css';
+
+// Wake the API server immediately while the user reads or enters credentials
+warmupServerHealth();
 
 const TWENTY_FOUR_HOURS_MS = 24 * 60 * 60 * 1000;
 const QUERY_CACHE_KEY = 'krishios_query_cache_v1';

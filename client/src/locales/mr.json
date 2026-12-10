@@ -1546,6 +1546,7 @@
     "enableBtn": "फिंगरप्रिंटने अनलॉक सुरू करा",
     "unlockWithFingerprint": "फिंगरप्रिंटने अनलॉक करा",
     "registeredAccountLine": "{{name}} - नोंदणी {{date}}",
+    "dontAskAgainLabel": "या डिव्हाइसवर पुन्हा विचारू नका",
     "enablingBtn": "सुरू होत आहे...",
     "skipBtn": "सध्या राहू द्या",
     "enabledToast": "या डिव्हाइसवर फिंगरप्रिंट अनलॉक सुरू झाले",
@@ -1579,5 +1580,11 @@
     "testSentToast": "चाचणी सूचना पाठवली ({{count}} डिव्हाइस)",
     "prefsSavedToast": "सूचना प्राधान्य जतन केले",
     "badgeOff": "बंद"
+  },
+  "serverStatus": {
+    "wakingMessage": "सर्व्हर सुरू होत आहे - फ्री प्लॅनवर याला एक मिनिट लागू शकतो",
+    "reconnectingTitle": "पुन्हा जोडले जात आहे...",
+    "reconnectingSubtitle": "तुमचे सत्र तपासले जात आहे. कृपया थोडा वेळ थांबा.",
+    "retryNowBtn": "आता पुन्हा प्रयत्न करा"
   }
 }

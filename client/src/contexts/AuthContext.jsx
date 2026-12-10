@@ -18,6 +18,7 @@ export const useAuth = () => {
   const token = useAuthStore((s) => s.accessToken);
   const refreshToken = useAuthStore((s) => s.refreshToken);
   const loading = useAuthStore((s) => s.loading);
+  const reconnecting = useAuthStore((s) => s.reconnecting);
   const isAdmin = useAuthStore((s) => s.isAdmin);
   const isPartner = useAuthStore((s) => s.isPartner);
   const isWorker = useAuthStore((s) => s.isWorker);
@@ -33,6 +34,7 @@ export const useAuth = () => {
     token,
     refreshToken,
     loading,
+    reconnecting,
     isAdmin,
     isPartner,
     isWorker,

@@ -1546,6 +1546,7 @@
     "enableBtn": "Unlock with fingerprint",
     "unlockWithFingerprint": "Unlock with fingerprint",
     "registeredAccountLine": "{{name}} - registered {{date}}",
+    "dontAskAgainLabel": "Don't ask me again on this device",
     "enablingBtn": "Setting up...",
     "skipBtn": "Skip for now",
     "enabledToast": "Fingerprint unlock enabled for this device",
@@ -1579,5 +1580,11 @@
     "testSentToast": "Test notification sent ({{count}} device)",
     "prefsSavedToast": "Reminder preference updated",
     "badgeOff": "Off"
+  },
+  "serverStatus": {
+    "wakingMessage": "Waking the server - this can take up to a minute on the free plan",
+    "reconnectingTitle": "Reconnecting...",
+    "reconnectingSubtitle": "Checking your session. Please wait a moment.",
+    "retryNowBtn": "Retry now"
   }
 }
