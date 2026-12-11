@@ -1028,6 +1028,8 @@ export async function settlePartnership(
         : currentBalance + input.amountPaise;
 
     if (input.amountPaise > 0) {
+      const ownerMethod =
+        input.method === 'webauthn' || input.method === 'otp' ? input.method : 'session';
       partnership.settlements.push({
         amount_paise: input.amountPaise,
         mode: input.mode,
@@ -1038,7 +1040,9 @@ export async function settlePartnership(
         balance_after_paise: balanceAfterPaise,
         settlement_status: 'pending',
         owner_attested_at: now,
-        partner_attested_at: null
+        owner_attested_method: ownerMethod,
+        partner_attested_at: null,
+        partner_attested_method: ''
       });
     }
     if (isFullSettlement) {
@@ -1046,6 +1050,8 @@ export async function settlePartnership(
       partnership.end_date = settleDate;
       partnership.settled_at = settleDate;
     }
+    const resolvedOwnerMethod =
+      input.method === 'webauthn' || input.method === 'otp' ? input.method : 'session';
     partnership.settled_paise = (partnership.settled_paise ?? 0) + input.amountPaise;
     partnership.settlement_note = input.note?.trim() ?? '';
     partnership.settlement_status = 'pending';
@@ -1058,7 +1064,7 @@ export async function settlePartnership(
     partnership.settlement_disputed_by = null;
     partnership.owner_attested_at = now;
     partnership.owner_attested_by = new mongoose.Types.ObjectId(actor.userId);
-    partnership.owner_attested_method = input.method?.trim() || 'in_app';
+    partnership.owner_attested_method = resolvedOwnerMethod;
     partnership.partner_attested_at = null;
     partnership.partner_attested_by = null;
     partnership.partner_attested_method = '';
@@ -1125,7 +1131,15 @@ export async function confirmPartnershipSettlement(
   }
 
   const now = new Date();
-  const method = input.method?.trim() || 'in_app';
+  const rawMethod = input.method?.trim();
+  if (rawMethod !== 'webauthn' && rawMethod !== 'otp') {
+    throw new AppError(
+      403,
+      'WEBAUTHN_ASSERTION_REQUIRED',
+      'Settlement confirmation requires a verified WebAuthn fingerprint assertion from the partner. A login session alone is insufficient.'
+    );
+  }
+  const method = rawMethod;
   partnership.settlement_status = 'attested';
   partnership.partner_attested_at = now;
   partnership.partner_attested_by = new mongoose.Types.ObjectId(actor.userId);
@@ -1134,6 +1148,7 @@ export async function confirmPartnershipSettlement(
     if (s.settlement_status === 'pending') {
       s.settlement_status = 'attested';
       s.partner_attested_at = now;
+      s.partner_attested_method = method;
     }
   }
   await partnership.save();

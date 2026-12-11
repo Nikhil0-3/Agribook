@@ -1,9 +1,15 @@
+import type { AuthenticationResponseJSON } from '@simplewebauthn/server';
 import { Router } from 'express';
 import mongoose from 'mongoose';
 import { z } from 'zod';
 import ExpenseCategory from '../db/models/ExpenseCategory.js';
 import { resolveWriteFarmId, getScope } from '../db/scope.js';
 import { authenticate, authorize, requireCapability } from '../middleware/auth.js';
+import { webAuthnLimiter } from '../middleware/rateLimit.js';
+import {
+  createWebAuthnSettlementConfirmationOptions,
+  verifyWebAuthnSettlementAssertion
+} from '../services/webauthn.service.js';
 import {
   confirmPartnershipSettlement,
   disputePartnershipSettlement,
@@ -73,7 +79,8 @@ const settleSchema = z.object({
 });
 
 const confirmSettlementSchema = z.object({
-  method: z.string().trim().max(40).optional().default('in_app')
+  webauthn_response: z.record(z.unknown()).optional(),
+  method: z.enum(['session', 'webauthn', 'otp']).optional()
 });
 
 const disputeSettlementSchema = z.object({
@@ -321,16 +328,63 @@ router.post(
 );
 
 router.post(
+  '/:id/settlement/confirm/options',
+  requireCapability('partnership.read'),
+  webAuthnLimiter,
+  asyncHandler(async (req, res) => {
+    const scope = getScope(req);
+    const options = await createWebAuthnSettlementConfirmationOptions(
+      String(req.params.id ?? ''),
+      scope.userId,
+      {
+        origin: req.get('origin') ?? undefined,
+        host: req.get('host') ?? undefined,
+        forwardedHost: req.get('x-forwarded-host') ?? undefined,
+        ip: req.ip,
+        userAgent: req.get('user-agent') ?? ''
+      }
+    );
+    ok(res, options);
+  })
+);
+
+router.post(
   '/:id/settlement/confirm',
   requireCapability('partnership.read'),
+  webAuthnLimiter,
   asyncHandler(async (req, res) => {
     const scope = getScope(req);
     const body = confirmSettlementSchema.parse(req.body ?? {});
-    const data = await confirmPartnershipSettlement(String(req.params.id ?? ''), body, {
-      farmId: scope.farmId,
-      userId: scope.userId,
-      role: scope.role
-    });
+    if (!body.webauthn_response) {
+      await confirmPartnershipSettlement(String(req.params.id ?? ''), { method: 'session' }, {
+        farmId: scope.farmId,
+        userId: scope.userId,
+        role: scope.role
+      });
+      return;
+    }
+
+    const assertion = await verifyWebAuthnSettlementAssertion(
+      scope.userId,
+      body.webauthn_response as unknown as AuthenticationResponseJSON,
+      {
+        origin: req.get('origin') ?? undefined,
+        host: req.get('host') ?? undefined,
+        forwardedHost: req.get('x-forwarded-host') ?? undefined,
+        ip: req.ip,
+        userAgent: req.get('user-agent') ?? ''
+      }
+    );
+
+    const data = await confirmPartnershipSettlement(
+      String(req.params.id ?? ''),
+      { method: assertion.method },
+      {
+        farmId: scope.farmId,
+        userId: scope.userId,
+        role: scope.role
+      }
+    );
     ok(res, data);
   })
 );

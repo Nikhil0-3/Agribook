@@ -5,7 +5,9 @@ import { authenticate, authorize, requireCapability } from '../middleware/auth.j
 import { closeCropYear, listCropYearClosings } from '../services/cycle.service.js';
 import {
   exportCurrentFarmArchive,
+  exportFarmAuditCsv,
   getCurrentFarm,
+  searchFarmAudit,
   updateCurrentFarm
 } from '../services/farm.service.js';
 import {
@@ -139,6 +141,27 @@ router.post(
       userAgent: req.get('user-agent') ?? ''
     });
     ok(res, unlocked);
+  })
+);
+
+router.get(
+  '/current/audit',
+  requireCapability('audit.read'),
+  asyncHandler(async (req, res) => {
+    const result = await searchFarmAudit(req);
+    ok(res, result.items, result.meta);
+  })
+);
+
+router.get(
+  '/current/audit/export',
+  requireCapability('audit.read'),
+  asyncHandler(async (req, res) => {
+    const exported = await exportFarmAuditCsv(req);
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${exported.filename}"`);
+    res.setHeader('X-Audit-Export-Count', String(exported.count));
+    res.send(exported.csv);
   })
 );
 

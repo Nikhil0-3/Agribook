@@ -4,6 +4,7 @@ import type { Request } from 'express';
 import mongoose from 'mongoose';
 import { z } from 'zod';
 import Attendance from '../db/models/Attendance.js';
+import AuditLog from '../db/models/AuditLog.js';
 import CropCycle from '../db/models/CropCycle.js';
 import Expense from '../db/models/Expense.js';
 import ExpenseCategory from '../db/models/ExpenseCategory.js';
@@ -16,8 +17,9 @@ import UserPlace from '../db/models/UserPlace.js';
 import WorkerPayment from '../db/models/WorkerPayment.js';
 import { resolveMaharashtraCoords } from '../db/maharashtraPlaces.js';
 import { GLOBAL_EXPENSE_CATEGORIES } from '../db/templates.js';
-import { getScope, scoped } from '../db/scope.js';
+import { getFarmFilter, getScope, scoped } from '../db/scope.js';
 import { AppError } from '../utils/errors.js';
+import { buildMeta, parseDateInput, parsePagination } from '../utils/pagination.js';
 import { createZipBuffer } from '../utils/zip.js';
 import { recordAudit } from './auditService.js';
 
@@ -423,5 +425,154 @@ export async function exportCurrentFarmArchive(req: Request, format: 'json' | 'c
     filename,
     counts,
     total_records: totalRecords
+  };
+}
+
+function buildFarmAuditFilter(req: Request): Record<string, unknown> {
+  const filter: Record<string, unknown> = { ...getFarmFilter(req) };
+  if (typeof req.query.user_id === 'string' && req.query.user_id.trim()) {
+    const uid = req.query.user_id.trim();
+    if (mongoose.Types.ObjectId.isValid(uid)) {
+      const obj = new mongoose.Types.ObjectId(uid);
+      filter.$or = [{ user_id: obj }, { impersonated_by: obj }];
+    }
+  }
+  if (typeof req.query.entity === 'string' && req.query.entity.trim()) {
+    filter.entity = req.query.entity.trim();
+  }
+  if (typeof req.query.action === 'string' && req.query.action.trim()) {
+    filter.action = new RegExp(req.query.action.trim(), 'i');
+  }
+  if (typeof req.query.search === 'string' && req.query.search.trim()) {
+    const q = req.query.search.trim();
+    const regex = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+    filter.$and = [
+      ...(Array.isArray(filter.$and) ? filter.$and : []),
+      {
+        $or: [{ entity_id: q }, { entity_id: regex }, { action: regex }, { entity: regex }]
+      }
+    ];
+  }
+  if (req.query.date_from || req.query.date_to) {
+    const range: Record<string, Date> = {};
+    if (req.query.date_from) range.$gte = parseDateInput(String(req.query.date_from));
+    if (req.query.date_to) {
+      const end = parseDateInput(String(req.query.date_to));
+      end.setUTCHours(23, 59, 59, 999);
+      range.$lte = end;
+    }
+    filter.created_at = range;
+  }
+  return filter;
+}
+
+async function enrichFarmAuditRows(rows: Array<Record<string, unknown>>) {
+  const userIds = new Set<string>();
+  for (const r of rows) {
+    if (r.user_id) userIds.add(String(r.user_id));
+    if (r.impersonated_by) userIds.add(String(r.impersonated_by));
+  }
+  const users =
+    userIds.size > 0
+      ? await User.find({ _id: { $in: Array.from(userIds) } })
+          .select('name phone role')
+          .lean()
+      : [];
+  const userMap = new Map(users.map((u) => [u._id.toString(), u]));
+
+  return rows.map((r) => {
+    const uid = r.user_id ? String(r.user_id) : null;
+    const impId = r.impersonated_by ? String(r.impersonated_by) : null;
+    const u = uid ? userMap.get(uid) : undefined;
+    const imp = impId ? userMap.get(impId) : undefined;
+    return {
+      ...r,
+      id: String(r._id),
+      farm_id: r.farm_id ? String(r.farm_id) : null,
+      user_id: uid,
+      user_name: u?.name ?? null,
+      user_phone: u?.phone ?? null,
+      impersonated_by: impId,
+      impersonator_name: imp?.name ?? null
+    };
+  });
+}
+
+export async function searchFarmAudit(req: Request) {
+  const { page, limit, skip } = parsePagination(req);
+  const filter = buildFarmAuditFilter(req);
+
+  const [rows, total] = await Promise.all([
+    AuditLog.find(filter).sort({ created_at: -1 }).skip(skip).limit(limit).lean(),
+    AuditLog.countDocuments(filter)
+  ]);
+
+  const items = await enrichFarmAuditRows(rows as unknown as Array<Record<string, unknown>>);
+  return { items, meta: buildMeta(page, limit, total) };
+}
+
+export async function exportFarmAuditCsv(req: Request) {
+  const scope = getScope(req);
+  if (!scope.farmId) {
+    throw new AppError(404, 'NOT_FOUND', 'No farm associated with current user');
+  }
+  const filter = buildFarmAuditFilter(req);
+  const rows = await AuditLog.find(filter).sort({ created_at: -1 }).limit(5000).lean();
+  const enriched = await enrichFarmAuditRows(rows as unknown as Array<Record<string, unknown>>);
+
+  const headers = [
+    'timestamp',
+    'action',
+    'entity',
+    'entity_id',
+    'actor_name',
+    'actor_role',
+    'impersonator_name',
+    'ip',
+    'user_agent',
+    'after'
+  ];
+  const csvLines = [headers.join(',')];
+  for (const row of enriched as Array<Record<string, unknown>>) {
+    csvLines.push(
+      [
+        row.created_at instanceof Date
+          ? row.created_at.toISOString()
+          : String(row.created_at ?? ''),
+        row.action,
+        row.entity,
+        row.entity_id ?? '',
+        row.user_name ?? row.user_id ?? 'System',
+        row.source ?? '',
+        row.impersonator_name ?? row.impersonated_by ?? '',
+        row.ip ?? '',
+        row.user_agent ?? '',
+        row.after ?? ''
+      ]
+        .map((val) => escapeCsvCell(val))
+        .join(',')
+    );
+  }
+
+  const fromStr = typeof req.query.date_from === 'string' && req.query.date_from.trim() ? req.query.date_from.trim() : 'all';
+  const toStr = typeof req.query.date_to === 'string' && req.query.date_to.trim() ? req.query.date_to.trim() : 'all';
+  const filename = `audit-log-${fromStr}-to-${toStr}.csv`;
+
+  await recordAudit({
+    farmId: scope.farmId,
+    userId: scope.userId,
+    action: 'EXPORT_AUDIT_LOG',
+    entity: 'audit_logs',
+    entityId: scope.farmId,
+    after: { date_from: fromStr, date_to: toStr, row_count: enriched.length },
+    source: scope.role,
+    ip: req.ip,
+    userAgent: req.get('user-agent') ?? ''
+  });
+
+  return {
+    csv: `${csvLines.join('\n')}\n`,
+    filename,
+    count: enriched.length
   };
 }

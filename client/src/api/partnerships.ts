@@ -26,6 +26,13 @@ export interface PartnershipRuleItem extends SplitRuleTemplateItem {
   reason: string;
 }
 
+export interface PartnerInviteInfo {
+  code: string;
+  expires_at: string;
+  partner_name: string;
+  partner_phone: string;
+}
+
 export interface PartnershipListItem {
   id: string;
   farm_id: string;
@@ -41,6 +48,7 @@ export interface PartnershipListItem {
   settled_at: string | null;
   settled_paise: number;
   settlement_note: string;
+  invite?: PartnerInviteInfo;
   balance_paise?: number;
   opening_balance_set?: boolean;
   opening_balance_paise?: number;
@@ -130,7 +138,7 @@ export interface CreatePartnershipPayload {
   new_partner?: {
     name: string;
     phone: string;
-    pin: string;
+    birth_year?: number | null;
   };
   revenue_share_pct: number;
   approval_required?: boolean;

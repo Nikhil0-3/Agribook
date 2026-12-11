@@ -11,6 +11,7 @@ import { APP_NAME } from '../config/brand.js';
 import { env } from '../config/env.js';
 import { logger } from '../config/logger.js';
 import User from '../db/models/User.js';
+import Partnership from '../db/models/Partnership.js';
 import WebAuthnChallenge from '../db/models/WebAuthnChallenge.js';
 import WebAuthnCredential from '../db/models/WebAuthnCredential.js';
 import { AppError } from '../utils/errors.js';
@@ -479,7 +480,12 @@ export async function verifyWebAuthnAuthentication(
   credential.last_used_at = new Date();
   await credential.save();
 
-  const session = await issueSessionForUser(userId, { rememberMe: effectiveRememberMe });
+  const session = await issueSessionForUser(userId, {
+    rememberMe: effectiveRememberMe,
+    loginMethod: 'webauthn',
+    ip: meta.ip,
+    userAgent: meta.userAgent
+  });
 
   logger.info(
     {
@@ -550,4 +556,124 @@ export async function logClientWebAuthnFailure(
     },
     'WebAuthn client prompt failed'
   );
+}
+
+export async function createWebAuthnSettlementConfirmationOptions(
+  partnershipId: string,
+  userId: string,
+  meta: WebAuthnRequestMeta
+) {
+  if (!mongoose.Types.ObjectId.isValid(partnershipId)) {
+    throw new AppError(404, 'NOT_FOUND', 'Partnership not found');
+  }
+
+  const partnership = await Partnership.findById(partnershipId).lean();
+  if (!partnership) {
+    throw new AppError(404, 'NOT_FOUND', 'Partnership not found');
+  }
+  if (partnership.partner_user_id.toString() !== userId) {
+    throw new AppError(403, 'FORBIDDEN', 'Only the named partner can attest this settlement');
+  }
+  if (
+    partnership.settlement_status !== 'pending' &&
+    partnership.settled_at === null &&
+    partnership.settled_paise <= 0
+  ) {
+    throw new AppError(409, 'NO_PENDING_SETTLEMENT', 'No proposed settlement is awaiting confirmation');
+  }
+
+  const credentials = await WebAuthnCredential.find({ user_id: userId }).lean();
+  if (credentials.length === 0) {
+    throw new AppError(
+      403,
+      'WEBAUTHN_CREDENTIAL_REQUIRED',
+      'Fingerprint registration is required before confirming this settlement. Settlement remains awaiting partner confirmation.'
+    );
+  }
+
+  const { rpID } = resolveWebAuthnContext(meta, { requireMatchingHost: true });
+  const options = await generateAuthenticationOptions({
+    rpID,
+    userVerification: 'preferred',
+    allowCredentials: credentials.map((cred) => ({
+      id: cred.credential_id,
+      transports: cred.transports
+    }))
+  });
+
+  await WebAuthnChallenge.create({
+    user_id: userId,
+    challenge: options.challenge,
+    type: 'settlement_confirm',
+    expires_at: new Date(Date.now() + CHALLENGE_TTL_MS)
+  });
+
+  return options;
+}
+
+export async function verifyWebAuthnSettlementAssertion(
+  userId: string,
+  response: AuthenticationResponseJSON,
+  meta: WebAuthnRequestMeta
+): Promise<{ verified: true; method: 'webauthn'; credential_id: string }> {
+  const credential = await WebAuthnCredential.findOne({
+    credential_id: response.id,
+    user_id: userId
+  });
+  if (!credential) {
+    throw new AppError(
+      403,
+      'WEBAUTHN_CREDENTIAL_REQUIRED',
+      'Settlement attestation must come from a fingerprint credential registered to the confirming partner.'
+    );
+  }
+
+  const clientChallenge = extractChallengeFromClientData(response.response?.clientDataJSON);
+  const challengeDoc = await WebAuthnChallenge.findOneAndDelete(
+    {
+      user_id: userId,
+      type: 'settlement_confirm',
+      ...(clientChallenge ? { challenge: clientChallenge } : {}),
+      expires_at: { $gt: new Date() }
+    },
+    { sort: { created_at: -1 } }
+  ).lean();
+
+  if (!challengeDoc) {
+    throw new AppError(401, 'WEBAUTHN_FAILED', 'Settlement attestation challenge missing or expired');
+  }
+
+  const { origin, rpID } = resolveWebAuthnContext(meta, { requireMatchingHost: true });
+  let verification;
+  try {
+    verification = await verifyAuthenticationResponse({
+      response,
+      expectedChallenge: challengeDoc.challenge,
+      expectedOrigin: origin,
+      expectedRPID: rpID,
+      credential: {
+        id: credential.credential_id,
+        publicKey: new Uint8Array(Buffer.from(credential.public_key, 'base64url')),
+        counter: credential.counter,
+        transports: credential.transports
+      },
+      requireUserVerification: false
+    });
+  } catch {
+    throw new AppError(401, 'WEBAUTHN_FAILED', 'Biometric settlement verification failed');
+  }
+
+  if (!verification.verified) {
+    throw new AppError(401, 'WEBAUTHN_FAILED', 'Biometric settlement verification failed');
+  }
+
+  credential.counter = verification.authenticationInfo.newCounter;
+  credential.last_used_at = new Date();
+  await credential.save();
+
+  return {
+    verified: true,
+    method: 'webauthn',
+    credential_id: credential.credential_id
+  };
 }

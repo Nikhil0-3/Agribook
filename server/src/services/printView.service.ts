@@ -327,12 +327,21 @@ export function renderPartnerStatementPrintHtml(
       : labels.allDatesLabel;
 
   const closingText = lang === 'mr' ? report.summary_sentence_mr : report.summary_sentence;
+  const methodSummaryParts = [
+    report.partnership.owner_attested_method
+      ? `${labels.farmerShareLabel}: ${report.partnership.owner_attested_method}`
+      : '',
+    report.partnership.partner_attested_method
+      ? `${labels.partnerShareLabel}: ${report.partnership.partner_attested_method}`
+      : ''
+  ].filter(Boolean);
+  const methodSuffix = methodSummaryParts.length > 0 ? ` (${methodSummaryParts.join(' | ')})` : '';
   const attestationLine =
     report.partnership.settlement_status === 'attested'
-      ? labels.attestedBothPartiesLabel
+      ? `${labels.attestedBothPartiesLabel}${methodSuffix}`
       : report.partnership.settlement_status === 'disputed'
-        ? `${labels.disputedSettlementLabel}: ${report.partnership.settlement_dispute_reason}`
-        : labels.awaitingPartnerConfirmationLabel;
+        ? `${labels.disputedSettlementLabel}: ${report.partnership.settlement_dispute_reason}${methodSuffix}`
+        : `${labels.awaitingPartnerConfirmationLabel}${methodSuffix}`;
   const integrityLine = report.integrity.ok
     ? `Integrity: ${report.integrity.verified_count} entries verified, chain intact | Head: ${report.integrity.head_hash}`
     : `Integrity alert: chain broken at entry ${(report.integrity.broken_entry?.index ?? 0) + 1}`;
@@ -888,6 +897,16 @@ export function renderSettlementReceiptPrintHtml(
 
   const directionText = lang === 'mr' ? receipt.summary_sentence_mr : receipt.summary_sentence;
 
+  const methodParts = [
+    receipt.owner_attested_method
+      ? `${labels.farmerShareLabel}: ${receipt.owner_attested_method}`
+      : '',
+    receipt.partner_attested_method
+      ? `${labels.partnerShareLabel}: ${receipt.partner_attested_method}`
+      : ''
+  ].filter(Boolean);
+  const attestationMethodText = methodParts.join(' | ') || 'session';
+
   const bodyHtml = [
     renderBannerHtml({
       farmName: receipt.farm?.name ?? APP_NAME,
@@ -913,6 +932,7 @@ export function renderSettlementReceiptPrintHtml(
         [labels.periodLabel, periodStr],
         [labels.modeLabel, receipt.mode],
         [labels.attestationStateLabel, attestationText],
+        [labels.attestationMethodLabel, attestationMethodText],
         [labels.noteLabel, receipt.note || '-']
       ]
     ),

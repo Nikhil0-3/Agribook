@@ -409,3 +409,18 @@ export async function forgetCurrentBiometricDevice(
 
   clearStoredBiometricDevice(userId);
 }
+
+export async function confirmSettlementWithBiometrics(
+  accessToken: string,
+  partnershipId: string
+) {
+  const optRes = await webAuthnHttp.post<{ data: PublicKeyCredentialRequestOptionsJSON }>(
+    `/partnerships/${partnershipId}/settlement/confirm/options`,
+    {},
+    { headers: { Authorization: `Bearer ${accessToken}` } }
+  );
+  const assertionResponse = await startAuthentication({
+    optionsJSON: optRes.data.data
+  });
+  return assertionResponse;
+}

@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 import type { Request } from 'express';
 import mongoose from 'mongoose';
@@ -26,7 +27,7 @@ export interface CreatePartnershipInput {
   new_partner?: {
     name: string;
     phone: string;
-    pin: string;
+    birth_year?: number | null;
   };
   revenue_share_pct: number;
   approval_required?: boolean;
@@ -343,6 +344,12 @@ export async function createPartnership(
   let partnerUserId: string;
   let partnerName: string;
   let partnerPhone: string;
+  let generatedInvite: {
+    code: string;
+    expires_at: string;
+    partner_name: string;
+    partner_phone: string;
+  } | null = null;
 
   if (input.partner_user_id) {
     if (!mongoose.Types.ObjectId.isValid(input.partner_user_id)) {
@@ -376,13 +383,19 @@ export async function createPartnership(
       );
     }
 
-    const pinHash = await bcrypt.hash(input.new_partner.pin, 10);
+    // Hostile-owner rule: Partner accounts are created with a one-time invite code, not an owner-set PIN.
+    const inviteCode = String(crypto.randomInt(100000, 1000000));
+    const inviteCodeHash = await bcrypt.hash(inviteCode, 10);
+    const inviteExpiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
     const createdUser = await User.create({
       farm_id: farmId,
       name: input.new_partner.name,
       phone: input.new_partner.phone,
       role: 'partner',
-      pin_hash: pinHash,
+      pin_hash: '',
+      invite_code_hash: inviteCodeHash,
+      invite_expires_at: inviteExpiresAt,
+      birth_year: input.new_partner.birth_year ?? null,
       language: 'mr',
       is_active: true,
       created_by: scope.userId
@@ -390,6 +403,12 @@ export async function createPartnership(
     partnerUserId = createdUser._id.toString();
     partnerName = createdUser.name;
     partnerPhone = createdUser.phone;
+    generatedInvite = {
+      code: inviteCode,
+      expires_at: inviteExpiresAt.toISOString(),
+      partner_name: createdUser.name,
+      partner_phone: createdUser.phone
+    };
   } else {
     throw new AppError(
       400,
@@ -484,6 +503,7 @@ export async function createPartnership(
     end_date: partnership.end_date,
     status: partnership.status,
     approval_required: partnership.approval_required,
+    ...(generatedInvite ? { invite: generatedInvite } : {}),
     rules: insertedRules.map((r) => ({
       id: r._id?.toString() ?? '',
       category_id: r.category_id.toString(),

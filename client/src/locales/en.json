@@ -28,7 +28,18 @@
     "superadminLink": "Superadmin password login",
     "passwordLabel": "Password",
     "passwordPlaceholder": "Enter password",
-    "staySignedIn": "Stay signed in on this device"
+    "staySignedIn": "Stay signed in on this device",
+    "useInviteCodeBtn": "Invited as partner? Set PIN with invite code",
+    "backToPinLoginBtn": "Back to PIN sign in",
+    "inviteModeTitle": "Activate partner account",
+    "inviteModeSubtitle": "Enter your mobile number, the 6-digit invite code from the farm owner, and choose your own private 4-digit PIN.",
+    "inviteCodeLabel": "6-Digit Invite Code",
+    "inviteCodePlaceholder": "Enter 6-digit code",
+    "inviteCodeIncomplete": "Please enter the 6-digit invite code",
+    "choosePinLabel": "Choose Your 4-Digit PIN",
+    "weakPinHint": "Avoid 1234, 0000, repeated digits, sequences, or your birth year.",
+    "activateAndSignIn": "Activate & Sign In",
+    "inviteActivatedToast": "Your private PIN is saved"
   },
   "nav": {
     "dashboard": "Dashboard",
@@ -45,6 +56,8 @@
     "reports": "Reports",
     "requests": "Requests",
     "settings": "Settings",
+    "audit": "Audit Log",
+    "permissions": "Permissions",
     "logout": "Logout",
     "design": "Design System",
     "expandSidebar": "Expand sidebar",
@@ -280,7 +293,12 @@
     "partnershipBadge": "Partnered",
     "soloBadge": "Farmer Only",
     "allCyclesEmpty": "No crop cycles found",
-    "allCyclesEmptyHint": "Start a new crop cycle from here or pick a plot to begin."
+    "allCyclesEmptyHint": "Start a new crop cycle from here or pick a plot to begin.",
+    "deleteCycle": "Delete Cycle",
+    "deleteConfirmTitle": "Delete / void crop cycle?",
+    "deleteConfirmBody": "This voids the crop cycle and keeps the audit trail. Type the cycle expense amount ({{amount}}) in rupees below to confirm.",
+    "deletedMsg": "Crop cycle voided",
+    "closeConfirmBodyAmount": "Once settled, this cycle becomes read-only. Type the cycle expense amount ({{amount}}) in rupees below to confirm."
   },
   "createCycle": {
     "title": "New Crop Cycle",
@@ -370,6 +388,11 @@
     "partnerPin": "Initial 4-Digit PIN",
     "revenueShare": "Partner Revenue Share (%)",
     "approvalRequired": "Require farmer approval on partner entries",
+    "inviteCodeHint": "Partner accounts use a one-time 6-digit invite code. The partner chooses their own private PIN on first login—the owner never sees it.",
+    "inviteCreatedTitle": "Partner Invite Code Ready",
+    "inviteCreatedHint": "Share this one-time code with {{name}} ({{phone}}). It expires in 72 hours. They will choose their own private PIN.",
+    "inviteCodeField": "One-time invite code",
+    "inviteWhatsappShare": "Namaste {{name}}, open {{url}} and tap 'Set PIN with invite code'. Mobile: {{phone}}, Invite Code: {{code}}.",
     "startDate": "Start Date",
     "statusActive": "Active",
     "statusDraft": "Draft",
@@ -564,7 +587,8 @@
     "openingNoteLabel": "Carry-forward note",
     "openingSavedMsg": "Opening balance recorded",
     "settlementHistoryTitle": "Settlement History",
-    "remainingAfterSettle": "Remaining open balance after this payment: {{amount}}"
+    "remainingAfterSettle": "Remaining open balance after this payment: {{amount}}",
+    "settleTypeAmountLabel": "Type amount in rupees ({{amount}}) to confirm settlement"
   },
   "statement": {
     "title": "Partner Settlement Statement",
@@ -598,7 +622,16 @@
     "integrityHeadLabel": "Head hash",
     "disputeWindowUntil": "7-day dispute window ends {{date}}",
     "receiptPdfBtn": "Receipt PDF",
-    "receiptPrintBtn": "Print Receipt"
+    "receiptPrintBtn": "Print Receipt",
+    "requiresBiometricTitle": "Fingerprint verification required to confirm",
+    "requiresBiometricHint": "For protection against unauthorized confirmation, partner attestation requires a registered fingerprint/device credential. Register your device first—this settlement remains Awaiting partner confirmation until then.",
+    "registerFingerprintLink": "Register fingerprint in Profile",
+    "confirmWithBiometricBtn": "Confirm settlement with fingerprint",
+    "ownerAttestedMethodLabel": "Owner attestation: {{method}}",
+    "partnerAttestedMethodLabel": "Partner attestation: {{method}}",
+    "method_webauthn": "WebAuthn biometric",
+    "method_session": "Authenticated session",
+    "method_otp": "OTP verification"
   },
   "workersPage": {
     "title": "Workers",
@@ -954,6 +987,13 @@
     },
     "impersonationBanner": "Viewing as {{farm}} - actions are recorded",
     "exitImpersonation": "Exit",
+    "impersonateModalTitle": "Start support impersonation",
+    "impersonateReasonHint": "Support impersonation is audited and automatically expires after 30 minutes.",
+    "impersonateReasonLabel": "Written reason (min 5 characters)",
+    "impersonateReasonPlaceholder": "e.g., Inspecting ledger discrepancy reported by farmer",
+    "impersonateStartBtn": "Start 30m session",
+    "impersonationCountdown": "Expires in {{time}}",
+    "impersonationExpiredToast": "Support impersonation expired after 30 minutes",
     "suspendedTitle": "Farm Account Suspended",
     "farmsTitle": "Farms Directory",
     "farmsSubtitle": "Manage tenant farms, plans, impersonation, and account status.",
@@ -1721,5 +1761,51 @@
     "reconnectingTitle": "Reconnecting...",
     "reconnectingSubtitle": "Checking your session. Please wait a moment.",
     "retryNowBtn": "Retry now"
+  },
+  "sessionsSecurity": {
+    "activeDevicesTitle": "Active Devices & Sessions",
+    "activeDevicesSubtitle": "Sign out any phone or browser session that should no longer have access.",
+    "currentDeviceBadge": "This device",
+    "revokeDeviceBtn": "Revoke",
+    "revokedDeviceToast": "Device session signed out",
+    "logoutAllBtn": "Sign out everywhere",
+    "logoutAllTitle": "Sign out from all devices?",
+    "logoutAllConsequence": "Immediately revokes every active session including this one across all phones and browsers.",
+    "logoutAllToast": "Signed out from all devices",
+    "noActiveDevices": "No active long-lived device sessions found.",
+    "loginHistoryTitle": "Last 5 Logins",
+    "loginHistorySubtitle": "Recent sign-ins with time, IP address, and device.",
+    "noLoginHistory": "No sign-in history recorded yet.",
+    "unknownDevice": "Browser session"
+  },
+  "farmAuditPage": {
+    "title": "Farm Audit Log",
+    "subtitle": "Every financial write, PIN reset, approval, and lock event on your farm.",
+    "exportCsvBtn": "Export CSV",
+    "exportedToast": "Audit log CSV downloaded",
+    "entityFilter": "Record type",
+    "emptyTitle": "No matching audit entries",
+    "emptyHint": "Try clearing the filters or widening the date range.",
+    "openAuditLink": "View Farm Audit Log",
+    "openPermissionsLink": "View Role Permission Matrix",
+    "securityLinksTitle": "Audit & Access Governance",
+    "securityLinksSubtitle": "Inspect your farm's tamper-evident audit trail or see exact permissions per role."
+  },
+  "permissionsPage": {
+    "title": "Permission Matrix",
+    "subtitle": "Generated directly from the active capability map enforced by the server and client.",
+    "capabilityCol": "Capability",
+    "roles": {
+      "owner": "Owner",
+      "partner": "Partner",
+      "worker": "Worker",
+      "superadmin": "Super Admin"
+    },
+    "allowedLabel": "Allowed",
+    "deniedLabel": "No access"
+  },
+  "changePinPage": {
+    "confirmPinLabel": "Confirm New 4-Digit PIN",
+    "mismatchError": "The two PINs do not match"
   }
 }

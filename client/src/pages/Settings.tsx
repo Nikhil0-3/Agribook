@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { CheckCircle2, Download, KeyRound, Lock, MapPin, Plus, Save, Star, Trash2, Unlock } from 'lucide-react';
+import { CheckCircle2, Download, FileSearch, KeyRound, Lock, MapPin, Plus, Save, Shield, Star, Trash2, Unlock } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useFarmUsers } from '../api/authUsers';
 import { apiClient } from '../api/client';
@@ -754,6 +755,36 @@ export default function Settings() {
           </div>
         </SectionCard>
       ) : null}
+
+      <SectionCard
+        title={t('farmAuditPage.securityLinksTitle')}
+        subtitle={t('farmAuditPage.securityLinksSubtitle')}
+      >
+        <div className="flex flex-wrap gap-3">
+          {isOwner ? (
+            <Link to="/audit">
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                leftIcon={<FileSearch className="w-4 h-4" aria-hidden="true" />}
+              >
+                {t('farmAuditPage.openAuditLink')}
+              </Button>
+            </Link>
+          ) : null}
+          <Link to="/permissions">
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              leftIcon={<Shield className="w-4 h-4" aria-hidden="true" />}
+            >
+              {t('farmAuditPage.openPermissionsLink')}
+            </Button>
+          </Link>
+        </div>
+      </SectionCard>
 
       <Modal
         open={addOpen}

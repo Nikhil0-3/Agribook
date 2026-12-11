@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import type { AuthenticationResponseJSON, RegistrationResponseJSON } from '@simplewebauthn/server';
 import { Router } from 'express';
 import bcrypt from 'bcryptjs';
@@ -5,19 +6,25 @@ import { z } from 'zod';
 import User from '../db/models/User.js';
 import { getFarmFilter, getScope, resolveWriteFarmId } from '../db/scope.js';
 import { authenticate, requireCapability } from '../middleware/auth.js';
-import { loginLimiter, resetLimiter } from '../middleware/rateLimit.js';
+import { loginLimiter, resetLimiter, webAuthnLimiter } from '../middleware/rateLimit.js';
 import { getLastResetByUserIds, recordAudit } from '../services/auditService.js';
 import {
+  acceptPartnerInvite,
   getAuthContext,
+  listUserSessionsAndHistory,
   loginWithPassword,
   loginWithPin,
+  logoutAllDevices,
   logoutUser,
   refreshAuthSession,
   requestOtp,
   resetUserPin,
+  revokeUserSession,
   setInitialPin,
   verifyOtp
 } from '../services/auth.service.js';
+import { ALL_CAPABILITIES, ROLE_PERMISSIONS } from '../utils/permissions.js';
+import { assertStrongPin } from '../utils/pinStrength.js';
 import {
   createWebAuthnAuthenticationOptions,
   createWebAuthnRegistrationOptions,
@@ -70,10 +77,19 @@ const setPinSchema = z.object({
 const createUserSchema = z.object({
   name: z.string().trim().min(1, 'Name is required'),
   phone: z.string().trim().min(4, 'Phone is required'),
-  pin: z.string().trim().regex(/^\d{4}$/, 'PIN must be 4 digits'),
+  pin: z.string().trim().regex(/^\d{4}$/, 'PIN must be 4 digits').optional(),
+  birth_year: z.coerce.number().int().min(1920).max(2020).nullable().optional(),
   role: z.enum(['superadmin', 'owner', 'partner', 'worker', 'manager']),
   language: z.enum(['mr', 'hi', 'en']).optional().default('mr'),
   farm_id: z.string().trim().nullable().optional()
+});
+
+const acceptInviteSchema = z.object({
+  phone: z.string().trim().min(4, 'Phone number is required'),
+  invite_code: z.string().trim().min(4, 'Invite code is required'),
+  pin: z.string().trim().regex(/^\d{4}$/, 'PIN must be exactly 4 digits'),
+  farmSlug: z.string().trim().optional(),
+  remember_me: z.boolean().optional().default(true)
 });
 
 const patchUserSchema = z.object({
@@ -107,7 +123,32 @@ router.post(
   loginLimiter,
   asyncHandler(async (req, res) => {
     const body = otpVerifySchema.parse(req.body);
-    const session = await verifyOtp(body.phone, body.code, body.farmSlug);
+    const session = await verifyOtp(body.phone, body.code, body.farmSlug, {
+      ip: req.ip,
+      userAgent: req.get('user-agent') ?? ''
+    });
+    ok(res, session);
+  })
+);
+
+router.post(
+  '/accept-invite',
+  loginLimiter,
+  asyncHandler(async (req, res) => {
+    const body = acceptInviteSchema.parse(req.body);
+    const session = await acceptPartnerInvite(
+      {
+        phone: body.phone,
+        inviteCode: body.invite_code,
+        pin: body.pin,
+        farmSlug: body.farmSlug,
+        rememberMe: body.remember_me
+      },
+      {
+        ip: req.ip,
+        userAgent: req.get('user-agent') ?? ''
+      }
+    );
     ok(res, session);
   })
 );
@@ -117,17 +158,25 @@ router.post(
   loginLimiter,
   asyncHandler(async (req, res) => {
     const body = loginSchema.parse(req.body);
+    const meta = { ip: req.ip, userAgent: req.get('user-agent') ?? '' };
     if (body.password && !body.pin) {
       const session = await loginWithPassword(
         body.phone,
         body.password,
         body.farmSlug,
-        body.remember_me
+        body.remember_me,
+        meta
       );
       ok(res, session);
       return;
     }
-    const session = await loginWithPin(body.phone, body.pin ?? '', body.farmSlug, body.remember_me);
+    const session = await loginWithPin(
+      body.phone,
+      body.pin ?? '',
+      body.farmSlug,
+      body.remember_me,
+      meta
+    );
     ok(res, session);
   })
 );
@@ -192,6 +241,7 @@ router.get(
 router.post(
   '/webauthn/register/options',
   authenticate,
+  webAuthnLimiter,
   asyncHandler(async (req, res) => {
     const scope = getScope(req);
     const options = await createWebAuthnRegistrationOptions(
@@ -205,6 +255,7 @@ router.post(
 router.post(
   '/webauthn/register/verify',
   authenticate,
+  webAuthnLimiter,
   asyncHandler(async (req, res) => {
     const scope = getScope(req);
     const body = webAuthnRegisterVerifySchema.parse(req.body);
@@ -221,6 +272,7 @@ router.post(
 router.delete(
   '/webauthn/credentials/:id',
   authenticate,
+  webAuthnLimiter,
   asyncHandler(async (req, res) => {
     const scope = getScope(req);
     const result = await removeUserWebAuthnCredential(
@@ -234,7 +286,7 @@ router.delete(
 
 router.post(
   '/webauthn/login/options',
-  loginLimiter,
+  webAuthnLimiter,
   asyncHandler(async (req, res) => {
     const body = webAuthnLoginOptionsSchema.parse(req.body);
     const options = await createWebAuthnAuthenticationOptions(
@@ -251,7 +303,7 @@ router.post(
 
 router.post(
   '/webauthn/login/verify',
-  loginLimiter,
+  webAuthnLimiter,
   asyncHandler(async (req, res) => {
     const body = webAuthnLoginVerifySchema.parse(req.body);
     const session = await verifyWebAuthnAuthentication(
@@ -268,7 +320,7 @@ router.post(
 
 router.post(
   '/webauthn/failure-log',
-  loginLimiter,
+  webAuthnLimiter,
   asyncHandler(async (req, res) => {
     const body = webAuthnFailureLogSchema.parse(req.body);
     await logClientWebAuthnFailure(body, getWebAuthnRequestMeta(req));
@@ -280,7 +332,10 @@ router.post(
   '/refresh',
   asyncHandler(async (req, res) => {
     const { refresh_token } = refreshSchema.parse(req.body);
-    const session = await refreshAuthSession(refresh_token);
+    const session = await refreshAuthSession(refresh_token, {
+      ip: req.ip,
+      userAgent: req.get('user-agent') ?? ''
+    });
     ok(res, session);
   })
 );
@@ -290,8 +345,59 @@ router.post(
   authenticate,
   asyncHandler(async (req, res) => {
     const scope = getScope(req);
-    await logoutUser(scope.userId);
+    await logoutUser(scope.userId, scope.sessionId);
     ok(res, { logged_out: true });
+  })
+);
+
+router.post(
+  '/logout-all',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    const scope = getScope(req);
+    const result = await logoutAllDevices(scope.userId, {
+      farmId: scope.farmId,
+      role: scope.role,
+      ip: req.ip,
+      userAgent: req.get('user-agent') ?? ''
+    });
+    ok(res, result);
+  })
+);
+
+router.get(
+  '/sessions',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    const scope = getScope(req);
+    const result = await listUserSessionsAndHistory(scope.userId, scope.sessionId);
+    ok(res, result);
+  })
+);
+
+router.delete(
+  '/sessions/:sessionId',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    const scope = getScope(req);
+    const result = await revokeUserSession(scope.userId, String(req.params.sessionId ?? ''), {
+      farmId: scope.farmId,
+      role: scope.role,
+      ip: req.ip,
+      userAgent: req.get('user-agent') ?? ''
+    });
+    ok(res, result);
+  })
+);
+
+router.get(
+  '/permissions',
+  authenticate,
+  asyncHandler(async (_req, res) => {
+    ok(res, {
+      capabilities: [...ALL_CAPABILITIES],
+      roles: ROLE_PERMISSIONS
+    });
   })
 );
 
@@ -388,6 +494,51 @@ router.post(
 
     const targetFarmId =
       scope.role === 'superadmin' ? (body.farm_id ?? null) : resolveWriteFarmId(req);
+
+    // Hostile-owner defense: partners always onboard via a one-time invite code, never owner-chosen PIN.
+    if (body.role === 'partner') {
+      const inviteCode = String(crypto.randomInt(100000, 1000000));
+      const inviteHash = await bcrypt.hash(inviteCode, 10);
+      const inviteExpiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+      const created = await User.create({
+        farm_id: targetFarmId,
+        name: body.name,
+        phone: body.phone,
+        role: body.role,
+        pin_hash: '',
+        invite_code_hash: inviteHash,
+        invite_expires_at: inviteExpiresAt,
+        birth_year: body.birth_year ?? null,
+        language: body.language,
+        created_by: scope.userId
+      });
+
+      ok(
+        res,
+        {
+          id: created._id.toString(),
+          name: created.name,
+          phone: created.phone,
+          role: created.role,
+          language: created.language,
+          farm_id: created.farm_id ? created.farm_id.toString() : null,
+          invite: {
+            code: inviteCode,
+            expires_at: inviteExpiresAt.toISOString()
+          }
+        },
+        undefined,
+        201
+      );
+      return;
+    }
+
+    if (!body.pin) {
+      throw new AppError(400, 'VALIDATION_FAILED', 'PIN must be 4 digits', {
+        pin: '4-digit PIN is required'
+      });
+    }
+    assertStrongPin(body.pin, { birthYear: body.birth_year ?? null });
     const pinHash = await bcrypt.hash(body.pin, 10);
 
     const created = await User.create({
@@ -396,6 +547,7 @@ router.post(
       phone: body.phone,
       role: body.role,
       pin_hash: pinHash,
+      birth_year: body.birth_year ?? null,
       language: body.language,
       created_by: scope.userId
     });

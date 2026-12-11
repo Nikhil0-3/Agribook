@@ -7,6 +7,7 @@ import {
   CloudSun,
   CreditCard,
   FileBarChart2,
+  FileSearch,
   Handshake,
   LayoutDashboard,
   LogOut,
@@ -60,6 +61,7 @@ const ICON_MAP: Record<NavIconKey, React.ReactNode> = {
   requests: <ClipboardCheck className="w-5 h-5 shrink-0" aria-hidden="true" />,
   profile: <UserIcon className="w-5 h-5 shrink-0" aria-hidden="true" />,
   settings: <SettingsIcon className="w-5 h-5 shrink-0" aria-hidden="true" />,
+  audit: <FileSearch className="w-5 h-5 shrink-0" aria-hidden="true" />,
   reports: <FileBarChart2 className="w-5 h-5 shrink-0" aria-hidden="true" />
 };
 

@@ -4,14 +4,19 @@ import jwt from 'jsonwebtoken';
 import mongoose from 'mongoose';
 import { env } from '../config/env.js';
 import { logger } from '../config/logger.js';
+import AuthSession from '../db/models/AuthSession.js';
 import ChangeRequest from '../db/models/ChangeRequest.js';
 import Farm from '../db/models/Farm.js';
+import LoginEvent from '../db/models/LoginEvent.js';
 import Partnership from '../db/models/Partnership.js';
 import User from '../db/models/User.js';
 import type { AuthTokenPayload, RequestScope, UserRole } from '../types/express.js';
 import { AppError } from '../utils/errors.js';
 import { getCapabilitiesForRole, type Capability } from '../utils/permissions.js';
+import { assertStrongPin } from '../utils/pinStrength.js';
 import { getLastResetByUserIds, recordAudit, type LastResetInfo } from './auditService.js';
+import { notify } from './notification.service.js';
+import { sendPushAlertToUser } from './push.service.js';
 
 const OTP_TTL_MS = 10 * 60 * 1000;
 const OTP_WINDOW_MS = 60 * 60 * 1000;
@@ -20,6 +25,31 @@ const OTP_MAX_PER_HOUR = 3;
 function digestRefreshToken(token: string): string {
   // Hash full JWT with SHA-256 (64 hex chars) before bcrypt so bcrypt's 72-byte limit never ignores jti/exp/sig.
   return crypto.createHash('sha256').update(token, 'utf8').digest('hex');
+}
+
+export function parseDeviceLabel(userAgent?: string): string {
+  const ua = (userAgent ?? '').trim();
+  if (!ua) return 'Unknown device';
+  let browser = 'Browser';
+  if (/Edg/i.test(ua)) browser = 'Edge';
+  else if (/Chrome/i.test(ua) && !/Chromium/i.test(ua)) browser = 'Chrome';
+  else if (/Firefox/i.test(ua)) browser = 'Firefox';
+  else if (/Safari/i.test(ua) && !/Chrome/i.test(ua)) browser = 'Safari';
+  else if (/node|curl|postman|insomnia/i.test(ua)) browser = 'API Client';
+
+  let os = 'Device';
+  if (/Android/i.test(ua)) os = 'Android';
+  else if (/iPhone|iPad|iPod/i.test(ua)) os = 'iOS';
+  else if (/Windows/i.test(ua)) os = 'Windows';
+  else if (/Mac OS|Macintosh/i.test(ua)) os = 'macOS';
+  else if (/Linux/i.test(ua)) os = 'Linux';
+
+  return `${browser} on ${os}`;
+}
+
+export function getRefreshTtlMs(role: UserRole, rememberMe = true): number {
+  if (!rememberMe) return 12 * 60 * 60 * 1000;
+  return (role === 'superadmin' ? 7 : 30) * 24 * 60 * 60 * 1000;
 }
 
 export interface SessionResponse {
@@ -90,7 +120,13 @@ export function getRefreshTokenExpiresIn(role: UserRole, rememberMe = true): '12
 
 export async function issueSessionForUser(
   userId: string,
-  options: { rememberMe?: boolean } = {}
+  options: {
+    rememberMe?: boolean;
+    sessionId?: string;
+    loginMethod?: 'pin' | 'password' | 'webauthn' | 'otp' | 'invite';
+    ip?: string;
+    userAgent?: string;
+  } = {}
 ): Promise<SessionResponse> {
   const user = await User.findOne({ _id: userId, is_active: true });
   if (!user) {
@@ -114,6 +150,15 @@ export async function issueSessionForUser(
     farmId
   );
 
+  const rememberMe = options.rememberMe !== false;
+  const refreshExpiresIn = getRefreshTokenExpiresIn(role, rememberMe);
+  const expiresAt = new Date(Date.now() + getRefreshTtlMs(role, rememberMe));
+  const sessionObjectId =
+    options.sessionId && mongoose.Types.ObjectId.isValid(options.sessionId)
+      ? new mongoose.Types.ObjectId(options.sessionId)
+      : new mongoose.Types.ObjectId();
+  const sid = sessionObjectId.toString();
+
   const payload: AuthTokenPayload = {
     id: user._id.toString(),
     phone: user.phone,
@@ -121,20 +166,61 @@ export async function issueSessionForUser(
     name: user.name,
     farm_id: farmId,
     partnership_ids: partnershipIds,
-    worker_id: workerId
+    worker_id: workerId,
+    sid
   };
-
-  const rememberMe = options.rememberMe !== false;
-  const refreshExpiresIn = getRefreshTokenExpiresIn(role, rememberMe);
 
   const token = jwt.sign(payload, env.JWT_SECRET, { expiresIn: '15m' });
   const refreshToken = jwt.sign(
-    { id: payload.id, type: 'refresh', jti: crypto.randomUUID(), remember_me: rememberMe },
+    { id: payload.id, sid, type: 'refresh', jti: crypto.randomUUID(), remember_me: rememberMe },
     env.JWT_REFRESH_SECRET,
     { expiresIn: refreshExpiresIn }
   );
 
-  user.refresh_token_hash = await bcrypt.hash(digestRefreshToken(refreshToken), 10);
+  const refreshHash = await bcrypt.hash(digestRefreshToken(refreshToken), 10);
+  const deviceLabel = parseDeviceLabel(options.userAgent);
+  const ip = (options.ip ?? '').slice(0, 100);
+  const ua = (options.userAgent ?? '').slice(0, 300);
+
+  if (options.sessionId) {
+    await AuthSession.updateOne(
+      { _id: sessionObjectId, user_id: user._id, revoked_at: null },
+      {
+        $set: {
+          token_hash: refreshHash,
+          last_active_at: new Date(),
+          expires_at: expiresAt,
+          ...(ip ? { ip } : {}),
+          ...(ua ? { user_agent: ua, device_label: deviceLabel } : {})
+        }
+      }
+    );
+  } else {
+    await AuthSession.create({
+      _id: sessionObjectId,
+      user_id: user._id,
+      farm_id: user.farm_id ?? null,
+      token_hash: refreshHash,
+      device_label: deviceLabel,
+      user_agent: ua,
+      ip,
+      remember_me: rememberMe,
+      last_active_at: new Date(),
+      expires_at: expiresAt,
+      revoked_at: null
+    });
+
+    await LoginEvent.create({
+      user_id: user._id,
+      farm_id: user.farm_id ?? null,
+      method: options.loginMethod ?? 'pin',
+      device_label: deviceLabel,
+      user_agent: ua,
+      ip
+    });
+  }
+
+  user.refresh_token_hash = refreshHash;
   user.last_login_at = new Date();
   await user.save();
 
@@ -200,7 +286,8 @@ export async function loginWithPin(
   phone: string,
   pin: string,
   farmSlug?: string,
-  rememberMe = true
+  rememberMe = true,
+  meta: { ip?: string; userAgent?: string } = {}
 ): Promise<SessionResponse> {
   const user = await findActiveUserByPhone(phone, farmSlug);
   if (!user || !user.pin_hash) {
@@ -212,14 +299,20 @@ export async function loginWithPin(
     throw new AppError(401, 'INVALID_CREDENTIALS', 'Invalid phone or PIN');
   }
 
-  return issueSessionForUser(user._id.toString(), { rememberMe });
+  return issueSessionForUser(user._id.toString(), {
+    rememberMe,
+    loginMethod: 'pin',
+    ip: meta.ip,
+    userAgent: meta.userAgent
+  });
 }
 
 export async function loginWithPassword(
   phone: string,
   password: string,
   farmSlug?: string,
-  rememberMe = true
+  rememberMe = true,
+  meta: { ip?: string; userAgent?: string } = {}
 ): Promise<SessionResponse> {
   const cleanPhone = phone.trim();
   let user = await User.findOne({ phone: cleanPhone, role: 'superadmin', is_active: true });
@@ -249,7 +342,64 @@ export async function loginWithPassword(
     throw new AppError(401, 'INVALID_CREDENTIALS', 'Invalid credentials');
   }
 
-  return issueSessionForUser(user._id.toString(), { rememberMe });
+  return issueSessionForUser(user._id.toString(), {
+    rememberMe,
+    loginMethod: 'password',
+    ip: meta.ip,
+    userAgent: meta.userAgent
+  });
+}
+
+export async function acceptPartnerInvite(
+  input: {
+    phone: string;
+    inviteCode: string;
+    pin: string;
+    farmSlug?: string;
+    rememberMe?: boolean;
+  },
+  meta: { ip?: string; userAgent?: string } = {}
+): Promise<SessionResponse> {
+  const user = await findActiveUserByPhone(input.phone, input.farmSlug);
+  if (!user || !user.invite_code_hash || user.invite_used_at) {
+    throw new AppError(401, 'INVALID_INVITE', 'Invalid or already used invite code');
+  }
+
+  if (user.invite_expires_at && user.invite_expires_at.getTime() < Date.now()) {
+    throw new AppError(401, 'INVITE_EXPIRED', 'Invite code has expired. Ask the owner to re-issue it.');
+  }
+
+  const matches = await bcrypt.compare(input.inviteCode.trim(), user.invite_code_hash);
+  if (!matches) {
+    throw new AppError(401, 'INVALID_INVITE', 'Invalid or expired invite code');
+  }
+
+  assertStrongPin(input.pin, { birthYear: user.birth_year ?? null });
+
+  user.pin_hash = await bcrypt.hash(input.pin.trim(), 10);
+  user.must_change_pin = false;
+  user.invite_code_hash = '';
+  user.invite_used_at = new Date();
+  await user.save();
+
+  await recordAudit({
+    farmId: user.farm_id ? user.farm_id.toString() : null,
+    userId: user._id.toString(),
+    action: 'ACCEPT_INVITE',
+    entity: 'users',
+    entityId: user._id.toString(),
+    after: { role: user.role, invite_accepted: true },
+    source: user.role,
+    ip: meta.ip,
+    userAgent: meta.userAgent
+  });
+
+  return issueSessionForUser(user._id.toString(), {
+    rememberMe: input.rememberMe !== false,
+    loginMethod: 'invite',
+    ip: meta.ip,
+    userAgent: meta.userAgent
+  });
 }
 
 export async function requestOtp(
@@ -287,7 +437,8 @@ export async function requestOtp(
 export async function verifyOtp(
   phone: string,
   code: string,
-  farmSlug?: string
+  farmSlug?: string,
+  meta: { ip?: string; userAgent?: string } = {}
 ): Promise<SessionResponse> {
   const user = await findActiveUserByPhone(phone, farmSlug);
   if (!user || !user.otp_hash || !user.otp_expires_at) {
@@ -307,12 +458,17 @@ export async function verifyOtp(
   user.otp_expires_at = null;
   await user.save();
 
-  return issueSessionForUser(user._id.toString());
+  return issueSessionForUser(user._id.toString(), {
+    loginMethod: 'otp',
+    ip: meta.ip,
+    userAgent: meta.userAgent
+  });
 }
 
 export async function verifyRefreshTokenForUser(refreshToken: string): Promise<{
   userId: string;
   rememberMe: boolean;
+  sessionId?: string;
 }> {
   let decoded: unknown;
   try {
@@ -332,12 +488,44 @@ export async function verifyRefreshTokenForUser(refreshToken: string): Promise<{
 
   const userId = String((decoded as Record<string, unknown>).id);
   const rememberMe = (decoded as Record<string, unknown>).remember_me !== false;
+  const sidRaw = (decoded as Record<string, unknown>).sid;
+  const sessionId = typeof sidRaw === 'string' && sidRaw ? sidRaw : undefined;
+
   const user = await User.findOne({ _id: userId, is_active: true });
-  if (!user || !user.refresh_token_hash) {
+  if (!user) {
     throw new AppError(401, 'UNAUTHENTICATED', 'Refresh session revoked or inactive');
   }
 
-  const matches = await bcrypt.compare(digestRefreshToken(refreshToken), user.refresh_token_hash);
+  const digest = digestRefreshToken(refreshToken);
+
+  if (sessionId && mongoose.Types.ObjectId.isValid(sessionId)) {
+    const sessionDoc = await AuthSession.findOne({
+      _id: sessionId,
+      user_id: userId,
+      revoked_at: null,
+      expires_at: { $gt: new Date() }
+    });
+    if (!sessionDoc) {
+      throw new AppError(401, 'UNAUTHENTICATED', 'Refresh session revoked or expired');
+    }
+    const matches = await bcrypt.compare(digest, sessionDoc.token_hash);
+    if (!matches) {
+      await AuthSession.updateMany(
+        { user_id: userId, revoked_at: null },
+        { $set: { revoked_at: new Date() } }
+      );
+      user.refresh_token_hash = '';
+      await user.save();
+      throw new AppError(401, 'UNAUTHENTICATED', 'Refresh token reuse detected');
+    }
+    return { userId: user._id.toString(), rememberMe, sessionId };
+  }
+
+  if (!user.refresh_token_hash) {
+    throw new AppError(401, 'UNAUTHENTICATED', 'Refresh session revoked or inactive');
+  }
+
+  const matches = await bcrypt.compare(digest, user.refresh_token_hash);
   if (!matches) {
     user.refresh_token_hash = '';
     await user.save();
@@ -347,13 +535,129 @@ export async function verifyRefreshTokenForUser(refreshToken: string): Promise<{
   return { userId: user._id.toString(), rememberMe };
 }
 
-export async function refreshAuthSession(refreshToken: string): Promise<SessionResponse> {
-  const { userId, rememberMe } = await verifyRefreshTokenForUser(refreshToken);
-  return issueSessionForUser(userId, { rememberMe });
+export async function refreshAuthSession(
+  refreshToken: string,
+  meta: { ip?: string; userAgent?: string } = {}
+): Promise<SessionResponse> {
+  const { userId, rememberMe, sessionId } = await verifyRefreshTokenForUser(refreshToken);
+  return issueSessionForUser(userId, {
+    rememberMe,
+    sessionId,
+    ip: meta.ip,
+    userAgent: meta.userAgent
+  });
 }
 
-export async function logoutUser(userId: string): Promise<void> {
+export async function logoutUser(userId: string, sessionId?: string | null): Promise<void> {
+  if (sessionId && mongoose.Types.ObjectId.isValid(sessionId)) {
+    await AuthSession.updateOne(
+      { _id: sessionId, user_id: userId, revoked_at: null },
+      { $set: { revoked_at: new Date() } }
+    );
+  } else {
+    await AuthSession.updateMany(
+      { user_id: userId, revoked_at: null },
+      { $set: { revoked_at: new Date() } }
+    );
+  }
   await User.updateOne({ _id: userId }, { $set: { refresh_token_hash: '' } });
+}
+
+export async function logoutAllDevices(
+  userId: string,
+  meta: { farmId?: string | null; role?: string; ip?: string; userAgent?: string } = {}
+): Promise<{ revoked_count: number }> {
+  const res = await AuthSession.updateMany(
+    { user_id: userId, revoked_at: null },
+    { $set: { revoked_at: new Date() } }
+  );
+  await User.updateOne({ _id: userId }, { $set: { refresh_token_hash: '' } });
+
+  await recordAudit({
+    farmId: meta.farmId ?? null,
+    userId,
+    action: 'FORCE_LOGOUT_ALL',
+    entity: 'auth_sessions',
+    entityId: userId,
+    after: { revoked_count: res.modifiedCount },
+    source: meta.role ?? '',
+    ip: meta.ip,
+    userAgent: meta.userAgent
+  });
+
+  return { revoked_count: res.modifiedCount };
+}
+
+export async function listUserSessionsAndHistory(
+  userId: string,
+  currentSessionId?: string | null
+) {
+  const now = new Date();
+  const [sessions, events] = await Promise.all([
+    AuthSession.find({
+      user_id: userId,
+      revoked_at: null,
+      expires_at: { $gt: now }
+    })
+      .sort({ last_active_at: -1 })
+      .limit(20)
+      .lean(),
+    LoginEvent.find({ user_id: userId }).sort({ created_at: -1 }).limit(5).lean()
+  ]);
+
+  return {
+    sessions: sessions.map((s) => ({
+      id: s._id.toString(),
+      device_label: s.device_label || parseDeviceLabel(s.user_agent),
+      ip: s.ip || '-',
+      remember_me: s.remember_me,
+      last_active_at: s.last_active_at,
+      expires_at: s.expires_at,
+      created_at: s.created_at,
+      is_current: Boolean(currentSessionId && s._id.toString() === currentSessionId)
+    })),
+    login_history: events.map((ev) => ({
+      id: ev._id.toString(),
+      method: ev.method,
+      device_label: ev.device_label || parseDeviceLabel(ev.user_agent),
+      ip: ev.ip || '-',
+      at: ev.created_at
+    }))
+  };
+}
+
+export async function revokeUserSession(
+  userId: string,
+  sessionId: string,
+  meta: { farmId?: string | null; role?: string; ip?: string; userAgent?: string } = {}
+): Promise<{ revoked: boolean }> {
+  if (!mongoose.Types.ObjectId.isValid(sessionId)) {
+    throw new AppError(404, 'NOT_FOUND', 'Device session not found');
+  }
+  const sessionDoc = await AuthSession.findOneAndUpdate(
+    { _id: sessionId, user_id: userId, revoked_at: null },
+    { $set: { revoked_at: new Date() } },
+    { new: true }
+  ).lean();
+
+  if (!sessionDoc) {
+    throw new AppError(404, 'NOT_FOUND', 'Active device session not found');
+  }
+
+  await recordAudit({
+    farmId: meta.farmId ?? null,
+    userId,
+    action: 'REVOKE_DEVICE_SESSION',
+    entity: 'auth_sessions',
+    entityId: sessionId,
+    before: { device_label: sessionDoc.device_label, ip: sessionDoc.ip },
+    after: { revoked_at: sessionDoc.revoked_at },
+    source: meta.role ?? '',
+    ip: meta.ip,
+    userAgent: meta.userAgent
+  });
+
+  return { revoked: true };
 }
 
 export async function setInitialPin(
@@ -365,6 +669,7 @@ export async function setInitialPin(
   if (!user) {
     throw new AppError(404, 'NOT_FOUND', 'User not found');
   }
+  assertStrongPin(pin, { birthYear: user.birth_year ?? null });
   const hadResetFlag = Boolean(user.must_change_pin);
   user.pin_hash = await bcrypt.hash(pin, 10);
   user.must_change_pin = false;
@@ -426,6 +731,7 @@ async function performCredentialReset(
         throw new AppError(403, 'FORBIDDEN', 'You can only reset your own PIN');
       }
     }
+    assertStrongPin(secret, { birthYear: target.birth_year ?? null });
   }
 
   const hashed = await bcrypt.hash(secret, 10);
@@ -437,6 +743,10 @@ async function performCredentialReset(
   }
   target.refresh_token_hash = '';
   await target.save();
+  await AuthSession.updateMany(
+    { user_id: targetId, revoked_at: null },
+    { $set: { revoked_at: new Date() } }
+  );
 
   const action = kind === 'pin' ? 'RESET_PIN' : 'RESET_PASSWORD';
   const effectiveActorId = actorScope.impersonatedBy ?? actorScope.userId;
@@ -463,6 +773,26 @@ async function performCredentialReset(
   });
 
   const actorDoc = await User.findById(effectiveActorId).select('name role').lean();
+
+  // Hostile-owner defense: silent PIN resets on another account are never allowed.
+  if (kind === 'pin' && targetId !== actorScope.userId) {
+    const actorLabel = actorDoc?.name ? `${actorDoc.name} (${actorScope.role})` : actorScope.role;
+    const alertTitle = 'Security alert: Your PIN was reset';
+    const alertBody = `Your AgriBook PIN was reset by ${actorLabel}. Sign in and choose your own new PIN immediately.`;
+    await notify(targetId, {
+      farmId: targetFarmId,
+      type: 'pin_reset_alert',
+      title: alertTitle,
+      body: alertBody,
+      link: '/change-pin'
+    });
+    await sendPushAlertToUser(targetId, {
+      title: alertTitle,
+      body: alertBody,
+      url: '/change-pin',
+      tag: `pin-reset-${targetId}`
+    });
+  }
 
   return {
     id: targetId,

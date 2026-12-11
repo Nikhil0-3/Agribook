@@ -6,6 +6,13 @@ import { fail } from '../utils/respond.js';
 const FIFTEEN_MINUTES_MS = 15 * 60 * 1000;
 const ONE_HOUR_MS = 60 * 60 * 1000;
 const RESET_MAX_PER_HOUR = 10;
+const WEBAUTHN_MAX_PER_WINDOW = 20;
+
+function computeRemainingSeconds(req: Request, fallbackMs: number): number {
+  const resetTime = (req as Request & { rateLimit?: { resetTime?: Date } }).rateLimit?.resetTime;
+  const remainingMs = resetTime ? Math.max(1000, resetTime.getTime() - Date.now()) : fallbackMs;
+  return Math.max(1, Math.ceil(remainingMs / 1000));
+}
 
 export const globalLimiter = rateLimit({
   windowMs: FIFTEEN_MINUTES_MS,
@@ -17,20 +24,69 @@ export const globalLimiter = rateLimit({
   }
 });
 
-export const loginLimiter = rateLimit({
+export function createTimedLoginLimiter(options?: {
+  limit?: number;
+  windowMs?: number;
+}) {
+  const windowMs = options?.windowMs ?? env.rateLimitLoginWindowMs;
+  const maxAttempts = options?.limit ?? env.rateLimitLogin;
+  return rateLimit({
+    windowMs,
+    limit: maxAttempts,
+    skipSuccessfulRequests: true,
+    standardHeaders: 'draft-7',
+    legacyHeaders: false,
+    keyGenerator: (req: Request) => {
+      const ip = ipKeyGenerator(req.ip ?? 'unknown');
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const identifier = String(body.phone ?? body.username ?? '').trim().toLowerCase();
+      return `${ip}:${identifier}`;
+    },
+    handler: (req: Request, res: Response) => {
+      const remainingSeconds = computeRemainingSeconds(req, windowMs);
+      const unlockAt = new Date(Date.now() + remainingSeconds * 1000).toISOString();
+      res.setHeader('Retry-After', String(remainingSeconds));
+      fail(
+        res,
+        429,
+        'RATE_LIMITED',
+        `Too many wrong attempts. Temporarily locked for ${remainingSeconds} seconds; auto-unlocks at ${unlockAt}.`,
+        {
+          retry_after_seconds: String(remainingSeconds),
+          unlock_at: unlockAt,
+          auto_unlock: 'true'
+        }
+      );
+    }
+  });
+}
+
+export const loginLimiter = createTimedLoginLimiter();
+
+export const webAuthnLimiter = rateLimit({
   windowMs: FIFTEEN_MINUTES_MS,
-  limit: env.rateLimitLogin,
-  skipSuccessfulRequests: true,
+  limit: WEBAUTHN_MAX_PER_WINDOW,
   standardHeaders: 'draft-7',
   legacyHeaders: false,
   keyGenerator: (req: Request) => {
+    const actorId = req.scope?.userId?.trim();
     const ip = ipKeyGenerator(req.ip ?? 'unknown');
     const body = (req.body ?? {}) as Record<string, unknown>;
-    const identifier = String(body.phone ?? body.username ?? '').trim().toLowerCase();
-    return `${ip}:${identifier}`;
+    const credId = String(body.credential_id ?? '').trim();
+    if (actorId) return `webauthn:user:${actorId}`;
+    if (credId) return `webauthn:${ip}:${credId}`;
+    return `webauthn:${ip}`;
   },
-  handler: (_req: Request, res: Response) => {
-    fail(res, 429, 'RATE_LIMITED', 'Too many wrong PIN attempts. Try again in 15 minutes.');
+  handler: (req: Request, res: Response) => {
+    const remainingSeconds = computeRemainingSeconds(req, FIFTEEN_MINUTES_MS);
+    res.setHeader('Retry-After', String(remainingSeconds));
+    fail(
+      res,
+      429,
+      'RATE_LIMITED',
+      `Too many biometric verification requests. Please try again in ${remainingSeconds} seconds.`,
+      { retry_after_seconds: String(remainingSeconds) }
+    );
   }
 });
 
@@ -45,14 +101,15 @@ export const resetLimiter = rateLimit({
     return `reset:ip:${ipKeyGenerator(req.ip ?? 'unknown')}`;
   },
   handler: (req: Request, res: Response) => {
-    const resetTime = (req as Request & { rateLimit?: { resetTime?: Date } }).rateLimit?.resetTime;
-    const waitMs = resetTime ? Math.max(60_000, resetTime.getTime() - Date.now()) : ONE_HOUR_MS;
-    const waitMinutes = Math.max(1, Math.ceil(waitMs / 60_000));
+    const remainingSeconds = computeRemainingSeconds(req, ONE_HOUR_MS);
+    const waitMinutes = Math.max(1, Math.ceil(remainingSeconds / 60));
+    res.setHeader('Retry-After', String(remainingSeconds));
     fail(
       res,
       429,
       'RATE_LIMITED',
-      `Too many credential reset attempts. Please try again in ${waitMinutes} minute${waitMinutes === 1 ? '' : 's'}.`
+      `Too many credential reset attempts. Please try again in ${waitMinutes} minute${waitMinutes === 1 ? '' : 's'}.`,
+      { retry_after_seconds: String(remainingSeconds) }
     );
   }
 });

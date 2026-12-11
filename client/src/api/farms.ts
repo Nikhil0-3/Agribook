@@ -214,3 +214,85 @@ export function useCloseCropYear() {
     }
   });
 }
+
+export interface FarmAuditRow {
+  id: string;
+  farm_id: string | null;
+  user_id: string | null;
+  user_name: string | null;
+  user_phone: string | null;
+  impersonated_by: string | null;
+  impersonator_name: string | null;
+  action: string;
+  entity: string;
+  entity_id: string | null;
+  before: unknown;
+  after: unknown;
+  source: string;
+  ip: string;
+  user_agent: string;
+  created_at: string;
+}
+
+export function useFarmAudit(filters: {
+  user_id?: string;
+  entity?: string;
+  action?: string;
+  search?: string;
+  date_from?: string;
+  date_to?: string;
+}) {
+  return useQuery({
+    queryKey: ['farm-audit', filters],
+    queryFn: async () => {
+      const res = await apiClient.get<ApiEnvelope<FarmAuditRow[]>>('/farms/current/audit', {
+        params: {
+          limit: 100,
+          ...(filters.user_id ? { user_id: filters.user_id } : {}),
+          ...(filters.entity ? { entity: filters.entity } : {}),
+          ...(filters.action ? { action: filters.action } : {}),
+          ...(filters.search ? { search: filters.search } : {}),
+          ...(filters.date_from ? { date_from: filters.date_from } : {}),
+          ...(filters.date_to ? { date_to: filters.date_to } : {})
+        }
+      });
+      return res.data;
+    }
+  });
+}
+
+export async function downloadFarmAuditCsv(filters: {
+  user_id?: string;
+  entity?: string;
+  action?: string;
+  search?: string;
+  date_from?: string;
+  date_to?: string;
+}): Promise<string> {
+  const res = await apiClient.get<Blob>('/farms/current/audit/export', {
+    responseType: 'blob',
+    params: {
+      ...(filters.user_id ? { user_id: filters.user_id } : {}),
+      ...(filters.entity ? { entity: filters.entity } : {}),
+      ...(filters.action ? { action: filters.action } : {}),
+      ...(filters.search ? { search: filters.search } : {}),
+      ...(filters.date_from ? { date_from: filters.date_from } : {}),
+      ...(filters.date_to ? { date_to: filters.date_to } : {})
+    }
+  });
+  const headers = res.headers as Record<string, unknown>;
+  const rawDisp = headers['content-disposition'];
+  const match = typeof rawDisp === 'string' ? rawDisp.match(/filename="?([^";\n]+)"?/i) : null;
+  const filename = match?.[1]?.trim() || 'audit-log.csv';
+  if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+    const url = window.URL.createObjectURL(res.data);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => window.URL.revokeObjectURL(url), 1000);
+  }
+  return filename;
+}

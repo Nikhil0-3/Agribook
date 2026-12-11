@@ -643,12 +643,21 @@ export async function generatePartnerStatementPdfBuffer(
   const isNegative = report.balance_paise < 0;
   doc.rect(MARGIN_PT, y, CONTENT_WIDTH, 58).fill(isNegative ? '#FDF1EE' : '#F4EFE6');
   const closingText = lang === 'mr' ? report.summary_sentence_mr : report.summary_sentence;
+  const methodSummaryParts = [
+    report.partnership.owner_attested_method
+      ? `${labels.farmerShareLabel}: ${report.partnership.owner_attested_method}`
+      : '',
+    report.partnership.partner_attested_method
+      ? `${labels.partnerShareLabel}: ${report.partnership.partner_attested_method}`
+      : ''
+  ].filter(Boolean);
+  const methodSuffix = methodSummaryParts.length > 0 ? ` (${methodSummaryParts.join(' | ')})` : '';
   const attestationLine =
     report.partnership.settlement_status === 'attested'
-      ? labels.attestedBothPartiesLabel
+      ? `${labels.attestedBothPartiesLabel}${methodSuffix}`
       : report.partnership.settlement_status === 'disputed'
-        ? `${labels.disputedSettlementLabel}: ${report.partnership.settlement_dispute_reason}`
-        : labels.awaitingPartnerConfirmationLabel;
+        ? `${labels.disputedSettlementLabel}: ${report.partnership.settlement_dispute_reason}${methodSuffix}`
+        : `${labels.awaitingPartnerConfirmationLabel}${methodSuffix}`;
 
   drawMixedText(doc, labels.closingStatementLabel, MARGIN_PT + 10, y + 7, {
     size: 8.5,
@@ -1180,6 +1189,16 @@ export async function generateSettlementReceiptPdfBuffer(
       ? `${receipt.partner_name} -> ${receipt.farmer_name}`
       : `${receipt.farmer_name} -> ${receipt.partner_name}`;
 
+  const methodParts = [
+    receipt.owner_attested_method
+      ? `${labels.farmerShareLabel}: ${receipt.owner_attested_method}`
+      : '',
+    receipt.partner_attested_method
+      ? `${labels.partnerShareLabel}: ${receipt.partner_attested_method}`
+      : 'pending'
+  ].filter(Boolean);
+  const attestationMethodText = methodParts.join(' | ') || 'session';
+
   y = drawTable(
     doc,
     y,
@@ -1195,6 +1214,7 @@ export async function generateSettlementReceiptPdfBuffer(
       [labels.periodLabel, periodStr],
       [labels.modeLabel, receipt.mode],
       [labels.attestationStateLabel, attestationText],
+      [labels.attestationMethodLabel, attestationMethodText],
       [labels.noteLabel, receipt.note || '-']
     ]
   );

@@ -13,6 +13,7 @@ export interface RequestScope {
   plotIds: string[];
   workerId: string | null;
   impersonatedBy?: string | null;
+  sessionId?: string | null;
 }
 
 export interface AuthTokenPayload {
@@ -23,7 +24,9 @@ export interface AuthTokenPayload {
   farm_id: string | null;
   partnership_ids: string[];
   worker_id: string | null;
+  sid?: string;
   impersonated_by?: string | null;
+  impersonation_expires_at?: number;
 }
 
 declare global {

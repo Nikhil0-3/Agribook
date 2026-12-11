@@ -15,6 +15,7 @@ export type NavIconKey =
   | 'requests'
   | 'profile'
   | 'settings'
+  | 'audit'
   | 'reports';
 
 export interface NavItemConfig {
@@ -131,6 +132,14 @@ export const NAV_CONFIG: readonly NavItemConfig[] = [
     labelKey: 'nav.settings',
     icon: 'settings',
     capability: 'settings.manage',
+    mobilePrimary: false
+  },
+  {
+    id: 'audit',
+    to: '/audit',
+    labelKey: 'nav.audit',
+    icon: 'audit',
+    capability: 'audit.read',
     mobilePrimary: false
   }
 ];

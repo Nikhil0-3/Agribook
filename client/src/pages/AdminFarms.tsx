@@ -37,6 +37,7 @@ import {
   SectionCard,
   Select,
   Table,
+  Textarea,
   notify,
   type TableColumn
 } from '../components/ui';
@@ -71,6 +72,11 @@ export default function AdminFarms() {
 
   // Suspend confirm
   const [suspendTarget, setSuspendTarget] = useState<AdminFarmListItem | null>(null);
+  const [impersonateTarget, setImpersonateTarget] = useState<{
+    userId: string;
+    label: string;
+  } | null>(null);
+  const [impersonateReason, setImpersonateReason] = useState('');
 
   const { data: farmsResp, isLoading, isError, refetch } = useAdminFarms({
     search: search.trim() || undefined,
@@ -136,13 +142,25 @@ export default function AdminFarms() {
     }
   };
 
-  const handleImpersonate = async (row: AdminFarmListItem) => {
+  const handleImpersonate = (row: AdminFarmListItem) => {
     if (!row.owner_user_id) {
       notify.error('No owner user found for this farm');
       return;
     }
+    setImpersonateReason('');
+    setImpersonateTarget({ userId: row.owner_user_id, label: row.name });
+  };
+
+  const handleConfirmImpersonate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!impersonateTarget || impersonateReason.trim().length < 5) return;
     try {
-      const session = await impersonateMutation.mutateAsync(row.owner_user_id);
+      const session = await impersonateMutation.mutateAsync({
+        userId: impersonateTarget.userId,
+        reason: impersonateReason.trim()
+      });
+      setImpersonateTarget(null);
+      setImpersonateReason('');
       startImpersonation(session);
       navigate(getFirstAccessibleRoute(session.capabilities, session.user.role), {
         replace: true
@@ -650,6 +668,38 @@ export default function AdminFarms() {
         mode={resetState?.mode ?? 'pin'}
         endpointMode="admin"
       />
+
+      <Modal
+        open={Boolean(impersonateTarget)}
+        onClose={() => setImpersonateTarget(null)}
+        title={t('adminApp.impersonateModalTitle')}
+        size="sm"
+      >
+        <form onSubmit={(e) => void handleConfirmImpersonate(e)} className="space-y-4">
+          <p className="text-sm text-ink-600">{t('adminApp.impersonateReasonHint')}</p>
+          <Textarea
+            label={t('adminApp.impersonateReasonLabel')}
+            value={impersonateReason}
+            onChange={(e) => setImpersonateReason(e.target.value)}
+            placeholder={t('adminApp.impersonateReasonPlaceholder')}
+            rows={3}
+            required
+          />
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="ghost" onClick={() => setImpersonateTarget(null)}>
+              {t('ui.cancel')}
+            </Button>
+            <Button
+              type="submit"
+              variant="primary"
+              loading={impersonateMutation.isPending}
+              disabled={impersonateReason.trim().length < 5}
+            >
+              {t('adminApp.impersonateStartBtn')}
+            </Button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 }

@@ -73,6 +73,10 @@ const envSchema = z.object({
     (val) => (val === '' ? undefined : val),
     z.coerce.number().int().positive().optional()
   ),
+  RATE_LIMIT_LOGIN_WINDOW_MS: z.preprocess(
+    (val) => (val === '' ? undefined : val),
+    z.coerce.number().int().positive().optional()
+  ),
   VAPID_PUBLIC_KEY: z.string().trim().optional().default(''),
   VAPID_PRIVATE_KEY: z.string().trim().optional().default(''),
   VAPID_SUBJECT: z.string().trim().optional().default(`mailto:${APP_SUPPORT_EMAIL}`),
@@ -160,6 +164,7 @@ function parseEnv() {
   const trustProxy = data.TRUST_PROXY;
   const rateLimitGlobal = data.RATE_LIMIT_GLOBAL ?? (isProduction ? 300 : 5000);
   const rateLimitLogin = data.RATE_LIMIT_LOGIN ?? (isProduction ? 5 : 50);
+  const rateLimitLoginWindowMs = data.RATE_LIMIT_LOGIN_WINDOW_MS ?? 15 * 60 * 1000;
   const allowedOrigins = data.CLIENT_ORIGIN.split(',')
     .map((origin) => origin.trim())
     .filter(Boolean);
@@ -195,9 +200,11 @@ function parseEnv() {
     disableCron,
     RATE_LIMIT_GLOBAL: rateLimitGlobal,
     RATE_LIMIT_LOGIN: rateLimitLogin,
+    RATE_LIMIT_LOGIN_WINDOW_MS: rateLimitLoginWindowMs,
     trustProxy,
     rateLimitGlobal,
     rateLimitLogin,
+    rateLimitLoginWindowMs,
     allowedOrigins
   } as const;
 }

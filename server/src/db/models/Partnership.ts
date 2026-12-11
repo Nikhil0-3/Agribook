@@ -15,7 +15,9 @@ const partnershipSettlementEntrySchema = new Schema(
       default: 'pending'
     },
     owner_attested_at: { type: Date, default: null },
-    partner_attested_at: { type: Date, default: null }
+    owner_attested_method: { type: String, enum: ['', 'session', 'webauthn', 'otp'], default: 'session' },
+    partner_attested_at: { type: Date, default: null },
+    partner_attested_method: { type: String, enum: ['', 'session', 'webauthn', 'otp'], default: '' }
   },
   { _id: true }
 );
@@ -47,10 +49,10 @@ const partnershipSchema = new Schema(
     settlement_disputed_by: { type: Schema.Types.ObjectId, ref: 'User', default: null },
     owner_attested_at: { type: Date, default: null },
     owner_attested_by: { type: Schema.Types.ObjectId, ref: 'User', default: null },
-    owner_attested_method: { type: String, default: '' },
+    owner_attested_method: { type: String, enum: ['', 'session', 'webauthn', 'otp'], default: '' },
     partner_attested_at: { type: Date, default: null },
     partner_attested_by: { type: Schema.Types.ObjectId, ref: 'User', default: null },
-    partner_attested_method: { type: String, default: '' },
+    partner_attested_method: { type: String, enum: ['', 'session', 'webauthn', 'otp'], default: '' },
     opening_balance_set: { type: Boolean, default: false },
     opening_balance_paise: { type: Number, default: 0 },
     opening_balance_note: { type: String, default: '' },

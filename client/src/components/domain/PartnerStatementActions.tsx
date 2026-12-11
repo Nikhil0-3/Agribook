@@ -1,5 +1,7 @@
 import React, { useState } from 'react';
-import { AlertTriangle, CheckCircle2, ShieldCheck } from 'lucide-react';
+import { useQuery } from '@tanstack/react-query';
+import { AlertTriangle, CheckCircle2, Fingerprint, ShieldCheck } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import {
   useConfirmPartnershipSettlement,
@@ -8,6 +10,7 @@ import {
   type LedgerIntegrityReport,
   type PartnerStatementData
 } from '../../api/expensesAndLedger';
+import { listServerWebAuthnCredentials } from '../../lib/webauthn';
 import { extractNormalizedError, useAuthStore } from '../../stores/authStore';
 import { Badge, Button, Modal, Textarea, notify } from '../ui';
 
@@ -18,6 +21,7 @@ export interface PartnerStatementActionsProps {
 export function PartnerStatementActions({ statement }: PartnerStatementActionsProps) {
   const { t } = useTranslation();
   const user = useAuthStore((s) => s.user);
+  const accessToken = useAuthStore((s) => s.accessToken);
   const { partnership } = statement;
 
   const confirmMutation = useConfirmPartnershipSettlement(partnership.id, partnership.cycle_id);
@@ -37,6 +41,13 @@ export function PartnerStatementActions({ statement }: PartnerStatementActionsPr
     settlementStatus || partnership.settled_at || partnership.settled_paise > 0
   );
 
+  const { data: partnerCreds, isLoading: loadingCreds } = useQuery({
+    queryKey: ['webauthn', 'credentials', user?.id],
+    enabled: Boolean(accessToken && isPartnerUser && settlementStatus === 'pending'),
+    queryFn: () => listServerWebAuthnCredentials(accessToken!)
+  });
+  const hasRegisteredCred = (partnerCreds?.length ?? 0) > 0;
+
   const deadlineDate = partnership.settlement_dispute_deadline_at
     ? new Date(partnership.settlement_dispute_deadline_at)
     : null;
@@ -46,12 +57,25 @@ export function PartnerStatementActions({ statement }: PartnerStatementActionsPr
 
   const displayIntegrity = integrityResult ?? statement.integrity ?? null;
 
+  const formatAttestationMethod = (method?: string) => {
+    if (!method) return '—';
+    const key =
+      method === 'webauthn' || method === 'session' || method === 'otp'
+        ? `statement.method_${method}`
+        : null;
+    return key ? t(key) : method;
+  };
+
   const handleConfirm = async () => {
     try {
-      await confirmMutation.mutateAsync({ method: 'in_app' });
+      await confirmMutation.mutateAsync();
       notify.success(t('statement.confirmedToast'));
     } catch (err) {
-      notify.error(extractNormalizedError(err).message);
+      const isCancelled =
+        err instanceof Error && (err.name === 'NotAllowedError' || err.name === 'AbortError');
+      if (!isCancelled) {
+        notify.error(extractNormalizedError(err).message);
+      }
     }
   };
 
@@ -114,10 +138,46 @@ export function PartnerStatementActions({ statement }: PartnerStatementActionsPr
             ) : null}
           </div>
 
+          {(partnership.owner_attested_method || partnership.partner_attested_method) ? (
+            <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-ink-600">
+              {partnership.owner_attested_method ? (
+                <span>
+                  {t('statement.ownerAttestedMethodLabel', {
+                    method: formatAttestationMethod(partnership.owner_attested_method)
+                  })}
+                </span>
+              ) : null}
+              {partnership.partner_attested_method ? (
+                <span>
+                  {t('statement.partnerAttestedMethodLabel', {
+                    method: formatAttestationMethod(partnership.partner_attested_method)
+                  })}
+                </span>
+              ) : null}
+            </div>
+          ) : null}
+
           {partnership.settlement_dispute_reason ? (
             <p className="text-xs text-red-700 font-medium">
               {partnership.settlement_dispute_reason}
             </p>
+          ) : null}
+
+          {isPartnerUser && settlementStatus === 'pending' && !loadingCreds && !hasRegisteredCred ? (
+            <div className="rounded-[10px] border border-amber-600/30 bg-amber-50 p-3 text-xs text-ink-800 space-y-2">
+              <div className="flex items-start gap-2 font-semibold text-amber-800">
+                <Fingerprint className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                <span>{t('statement.requiresBiometricTitle')}</span>
+              </div>
+              <p className="text-ink-700">{t('statement.requiresBiometricHint')}</p>
+              <Link
+                to="/partner/profile"
+                className="inline-flex items-center gap-1.5 font-semibold text-brand-800 hover:underline"
+              >
+                <Fingerprint className="w-3.5 h-3.5" aria-hidden="true" />
+                {t('statement.registerFingerprintLink')}
+              </Link>
+            </div>
           ) : null}
 
           {isPartnerUser && settlementStatus === 'pending' ? (
@@ -127,9 +187,11 @@ export function PartnerStatementActions({ statement }: PartnerStatementActionsPr
                 variant="primary"
                 size="sm"
                 loading={confirmMutation.isPending}
+                disabled={loadingCreds || !hasRegisteredCred}
+                leftIcon={<Fingerprint className="w-4 h-4" aria-hidden="true" />}
                 onClick={() => void handleConfirm()}
               >
-                {t('statement.confirmSettlementBtn')}
+                {t('statement.confirmWithBiometricBtn')}
               </Button>
               {canDisputeWindow ? (
                 <Button

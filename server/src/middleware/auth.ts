@@ -1,9 +1,11 @@
 import type { NextFunction, Request, Response } from 'express';
 import jwt from 'jsonwebtoken';
+import mongoose from 'mongoose';
 import { env } from '../config/env.js';
 import Farm from '../db/models/Farm.js';
 import CropCycle from '../db/models/CropCycle.js';
 import Partnership from '../db/models/Partnership.js';
+import AuthSession from '../db/models/AuthSession.js';
 import User from '../db/models/User.js';
 import { runWithAuditContext } from '../services/auditService.js';
 import type { AuthTokenPayload, UserRole } from '../types/express.js';
@@ -77,6 +79,34 @@ export const authenticate = asyncHandler(
       typeof decoded.impersonated_by === 'string' && decoded.impersonated_by
         ? decoded.impersonated_by
         : null;
+
+    if (impersonatedBy) {
+      const impExp =
+        typeof decoded.impersonation_expires_at === 'number' ? decoded.impersonation_expires_at : 0;
+      if (!impExp || Date.now() > impExp) {
+        throw new AppError(
+          401,
+          'IMPERSONATION_EXPIRED',
+          'Support impersonation session expired after 30 minutes'
+        );
+      }
+    }
+
+    const sessionId = typeof decoded.sid === 'string' && decoded.sid ? decoded.sid : null;
+    if (sessionId && mongoose.isValidObjectId(sessionId)) {
+      const activeSession = await AuthSession.findOne({
+        _id: sessionId,
+        user_id: userId,
+        revoked_at: null,
+        expires_at: { $gt: new Date() }
+      })
+        .select('_id')
+        .lean();
+      if (!activeSession) {
+        throw new AppError(401, 'SESSION_REVOKED', 'This device session has been revoked');
+      }
+    }
+
     const capabilities = getCapabilitiesForRole(role);
 
     const isLogoutRoute = req.method === 'POST' && req.originalUrl.split('?')[0]?.endsWith('/auth/logout');
@@ -131,7 +161,8 @@ export const authenticate = asyncHandler(
       cycleIds,
       plotIds,
       workerId: role === 'worker' ? userId : null,
-      impersonatedBy
+      impersonatedBy,
+      sessionId
     };
 
     runWithAuditContext(impersonatedBy, () => {

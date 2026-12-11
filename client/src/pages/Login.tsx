@@ -23,7 +23,7 @@ import {
 } from '../lib/webauthn';
 import { ApiClientError, useAuthStore, type SessionPayload } from '../stores/authStore';
 
-type LoginMode = 'pin' | 'setPin' | 'password' | 'offerBiometric';
+type LoginMode = 'pin' | 'setPin' | 'password' | 'offerBiometric' | 'acceptInvite';
 
 const KEYPAD_DIGITS = ['1', '2', '3', '4', '5', '6', '7', '8', '9'] as const;
 
@@ -37,11 +37,13 @@ export default function Login({ adminOnly = false }: { adminOnly?: boolean } = {
   const needsPin = useAuthStore((s) => s.needsPin);
   const login = useAuthStore((s) => s.login);
   const loginWithPassword = useAuthStore((s) => s.loginWithPassword);
+  const acceptPartnerInvite = useAuthStore((s) => s.acceptPartnerInvite);
   const applyBiometricSession = useAuthStore((s) => s.applyBiometricSession);
   const setInitialPin = useAuthStore((s) => s.setInitialPin);
 
   const [mode, setMode] = useState<LoginMode>(adminOnly ? 'password' : 'pin');
   const [phone, setPhone] = useState('');
+  const [inviteCode, setInviteCode] = useState('');
   const [pin, setPin] = useState('');
   const [staySignedIn, setStaySignedIn] = useState(true);
   const [password, setPassword] = useState('');
@@ -55,6 +57,7 @@ export default function Login({ adminOnly = false }: { adminOnly?: boolean } = {
   );
 
   const [phoneError, setPhoneError] = useState('');
+  const [inviteCodeError, setInviteCodeError] = useState('');
   const [pinError, setPinError] = useState('');
   const [passwordError, setPasswordError] = useState('');
 
@@ -77,6 +80,7 @@ export default function Login({ adminOnly = false }: { adminOnly?: boolean } = {
 
   const clearErrors = () => {
     setPhoneError('');
+    setInviteCodeError('');
     setPinError('');
     setPasswordError('');
   };
@@ -99,9 +103,10 @@ export default function Login({ adminOnly = false }: { adminOnly?: boolean } = {
   const applyApiErrors = (err: unknown, fallbackTarget: 'pin' | 'password') => {
     if (err instanceof ApiClientError) {
       if (err.fields.phone) setPhoneError(err.fields.phone);
+      if (err.fields.invite_code) setInviteCodeError(err.fields.invite_code);
       if (err.fields.pin) setPinError(err.fields.pin);
       if (err.fields.password) setPasswordError(err.fields.password);
-      if (!err.fields.phone && !err.fields.pin && !err.fields.password) {
+      if (!err.fields.phone && !err.fields.invite_code && !err.fields.pin && !err.fields.password) {
         if (fallbackTarget === 'pin') setPinError(err.message);
         if (fallbackTarget === 'password') setPasswordError(err.message);
       }
@@ -172,6 +177,54 @@ export default function Login({ adminOnly = false }: { adminOnly?: boolean } = {
       const currentUser = useAuthStore.getState().user;
       navigate(getFirstAccessibleRoute(capabilities, currentUser?.role), { replace: true });
     } catch (err) {
+      applyApiErrors(err, 'pin');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleInviteSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    clearErrors();
+    if (!phone.trim()) {
+      setPhoneError(t('auth.phoneRequired'));
+      return;
+    }
+    if (!/^\d{6}$/.test(inviteCode.trim())) {
+      setInviteCodeError(t('auth.inviteCodeIncomplete'));
+      return;
+    }
+    if (pin.length !== 4) {
+      setPinError(t('auth.pinIncomplete'));
+      return;
+    }
+
+    setSubmitting(true);
+    setHoldRedirect(true);
+    try {
+      const session = await acceptPartnerInvite({
+        phone,
+        inviteCode: inviteCode.trim(),
+        pin,
+        staySignedIn
+      });
+      notify.success(t('auth.inviteActivatedToast'));
+      const bioSupported = await isBiometricUnlockSupported();
+      const existing = getStoredBiometricDevice(session.user.id);
+      const suppressed = isBiometricPromptSuppressed();
+      if (bioSupported && !existing && !suppressed) {
+        setDontAskBiometric(false);
+        setPostLoginSession(session);
+        setMode('offerBiometric');
+        setHoldRedirect(false);
+      } else {
+        setHoldRedirect(false);
+        navigate(getFirstAccessibleRoute(session.capabilities, session.user.role), {
+          replace: true
+        });
+      }
+    } catch (err) {
+      setHoldRedirect(false);
       applyApiErrors(err, 'pin');
     } finally {
       setSubmitting(false);
@@ -357,12 +410,17 @@ export default function Login({ adminOnly = false }: { adminOnly?: boolean } = {
             <p className="text-sm text-ink-500 mt-1">
               {mode === 'setPin'
                 ? t('resetCredentials.mustChangePinTitle')
-                : adminOnly
-                  ? t('adminApp.consoleLabel')
-                  : t('auth.title')}
+                : mode === 'acceptInvite'
+                  ? t('auth.inviteModeTitle')
+                  : adminOnly
+                    ? t('adminApp.consoleLabel')
+                    : t('auth.title')}
             </p>
             {mode === 'setPin' && (
               <p className="text-xs text-ink-500 mt-1">{t('resetCredentials.mustChangePinSubtitle')}</p>
+            )}
+            {mode === 'acceptInvite' && (
+              <p className="text-xs text-ink-500 mt-1">{t('auth.inviteModeSubtitle')}</p>
             )}
           </div>
 
@@ -422,12 +480,46 @@ export default function Login({ adminOnly = false }: { adminOnly?: boolean } = {
             </div>
           )}
 
-          {(mode === 'pin' || mode === 'setPin') && (
-            <form onSubmit={mode === 'setPin' ? handleSetPinSubmit : handlePinSubmit}>
+          {(mode === 'pin' || mode === 'setPin' || mode === 'acceptInvite') && (
+            <form
+              onSubmit={
+                mode === 'setPin'
+                  ? handleSetPinSubmit
+                  : mode === 'acceptInvite'
+                    ? handleInviteSubmit
+                    : handlePinSubmit
+              }
+            >
+              {mode === 'acceptInvite' && (
+                <div className="mb-4">
+                  <label htmlFor="invite-code" className="block text-sm font-semibold text-ink-800 mb-1.5">
+                    {t('auth.inviteCodeLabel')}
+                  </label>
+                  <input
+                    id="invite-code"
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={6}
+                    value={inviteCode}
+                    onChange={(e) => {
+                      setInviteCode(e.target.value.replace(/\D/g, '').slice(0, 6));
+                      setInviteCodeError('');
+                    }}
+                    placeholder={t('auth.inviteCodePlaceholder')}
+                    className="w-full min-h-[46px] px-3.5 rounded-[12px] border border-sand-200 bg-sand-50 text-base font-bold tracking-[0.25em] text-ink-900 placeholder:text-ink-300 placeholder:tracking-normal placeholder:font-normal tabular-nums focus:outline-none focus:border-brand-600 focus:ring-2 focus:ring-brand-600/20"
+                  />
+                  {inviteCodeError && (
+                    <p className="mt-1.5 text-sm font-medium text-red-600" role="alert">
+                      {inviteCodeError}
+                    </p>
+                  )}
+                </div>
+              )}
+
               <div className="mb-3">
                 <div className="flex items-center justify-between mb-2">
                   <label htmlFor="pin-hidden-input" className="text-sm font-semibold text-ink-800">
-                    {t('auth.pinLabel')}
+                    {mode === 'acceptInvite' ? t('auth.choosePinLabel') : t('auth.pinLabel')}
                   </label>
                   <KeyRound className="w-4 h-4 text-ink-500" aria-hidden="true" />
                 </div>
@@ -469,6 +561,9 @@ export default function Login({ adminOnly = false }: { adminOnly?: boolean } = {
                     {pinError}
                   </p>
                 )}
+                {(mode === 'setPin' || mode === 'acceptInvite') && (
+                  <p className="mt-1.5 text-xs text-ink-500">{t('auth.weakPinHint')}</p>
+                )}
               </div>
 
               <div className="grid grid-cols-3 gap-2.5 my-4">
@@ -506,7 +601,7 @@ export default function Login({ adminOnly = false }: { adminOnly?: boolean } = {
                 </button>
               </div>
 
-              {mode === 'pin' && (
+              {(mode === 'pin' || mode === 'acceptInvite') && (
                 <div className="my-3">
                   <Checkbox
                     label={t('auth.staySignedIn')}
@@ -525,8 +620,39 @@ export default function Login({ adminOnly = false }: { adminOnly?: boolean } = {
                   ? t('auth.signingIn')
                   : mode === 'setPin'
                     ? t('auth.savePin')
-                    : t('auth.signIn')}
+                    : mode === 'acceptInvite'
+                      ? t('auth.activateAndSignIn')
+                      : t('auth.signIn')}
               </button>
+
+              {!adminOnly && mode === 'pin' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    clearErrors();
+                    setPin('');
+                    setInviteCode('');
+                    setMode('acceptInvite');
+                  }}
+                  className="mt-3 w-full min-h-[44px] text-xs font-semibold text-brand-800 hover:underline"
+                >
+                  {t('auth.useInviteCodeBtn')}
+                </button>
+              )}
+
+              {!adminOnly && mode === 'acceptInvite' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    clearErrors();
+                    setPin('');
+                    setMode('pin');
+                  }}
+                  className="mt-3 w-full min-h-[44px] text-xs font-semibold text-ink-600 hover:text-ink-900"
+                >
+                  {t('auth.backToPinLoginBtn')}
+                </button>
+              )}
             </form>
           )}
 

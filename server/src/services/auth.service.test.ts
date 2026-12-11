@@ -293,7 +293,7 @@ describe('auth service & login rate-limiting integration', () => {
     const resetRes = await postJson(
       baseUrl,
       `/auth/users/${partnerId}/reset-pin`,
-      { pin: '5678' },
+      { pin: '5924' },
       ownerToken
     );
     expect(resetRes.status).toBe(200);
@@ -307,7 +307,7 @@ describe('auth service & login rate-limiting integration', () => {
 
     const newPinLogin = await postJson(baseUrl, '/auth/login', {
       phone: partnerPhone,
-      pin: '5678',
+      pin: '5924',
       farmSlug: farmASlug
     });
     expect(newPinLogin.status).toBe(200);
@@ -333,7 +333,7 @@ describe('auth service & login rate-limiting integration', () => {
     const resetRes = await postJson(
       baseUrl,
       `/auth/users/${workerId}/reset-pin`,
-      { pin: '4321' },
+      { pin: '4927' },
       ownerToken
     );
     expect(resetRes.status).toBe(200);
@@ -356,7 +356,7 @@ describe('auth service & login rate-limiting integration', () => {
 
     const newLogin = await postJson(baseUrl, '/auth/login', {
       phone: workerPhone,
-      pin: '4321',
+      pin: '4927',
       farmSlug: farmASlug
     });
     expect(newLogin.status).toBe(200);
@@ -380,7 +380,7 @@ describe('auth service & login rate-limiting integration', () => {
     expect(auditRow?.user_id?.toString()).toBe(ownerId);
     expect(auditRow?.farm_id?.toString()).toBe(farmAId);
     expect(auditRow?.source).toBe('owner');
-    expect(JSON.stringify(auditRow)).not.toContain('4321');
+    expect(JSON.stringify(auditRow)).not.toContain('4927');
   });
 
   it('returns 404 (not 403) when owner attempts to reset a user belonging to another farm', async () => {
@@ -410,7 +410,7 @@ describe('auth service & login rate-limiting integration', () => {
 
     const partnerLogin = await postJson(baseUrl, '/auth/login', {
       phone: partnerPhone,
-      pin: '5678',
+      pin: '5924',
       farmSlug: farmASlug
     });
     const partnerToken = String(partnerLogin.body.data?.token ?? '');
@@ -454,7 +454,7 @@ describe('auth service & login rate-limiting integration', () => {
     const saResetPin = await postJson(
       baseUrl,
       `/admin/users/${otherFarmUserId}/reset-pin`,
-      { pin: '6543' },
+      { pin: '6938' },
       saToken
     );
     expect(saResetPin.status).toBe(200);

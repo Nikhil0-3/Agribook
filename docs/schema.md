@@ -41,6 +41,10 @@ Generated from Mongoose models in `server/src/db/models/`. Every collection uses
 | `pin_hash` | String | default: "" |
 | `password_hash` | String | default: "" |
 | `refresh_token_hash` | String | default: "" |
+| `invite_code_hash` | String | One-time partner invite code hash; default: "" |
+| `invite_expires_at` | Date | Invite code expiration; default: null |
+| `invite_used_at` | Date | Timestamp when invite code was redeemed; default: null |
+| `birth_year` | Number | Optional 4-digit birth year excluded by weak-PIN check; default: null |
 | `otp_hash` | String | default: "" |
 | `otp_expires_at` | Date | default: null |
 | `otp_sent_count` | Number | default: 0 |
@@ -969,3 +973,45 @@ Generated from Mongoose models in `server/src/db/models/`. Every collection uses
 
 **Indexes:**
 - `{"farm_id":1,"cycle_id":1,"crop_year":1}` ({"background":true})
+
+## 34. `auth_sessions`
+
+**Purpose:** Active refreshable device sessions per user supporting per-device listing, individual revocation, and force logout everywhere.
+
+| Field | Type | Constraints / Default |
+| --- | --- | --- |
+| `user_id` | ObjectId | required; ref: User; indexed |
+| `farm_id` | ObjectId | ref: Farm; default: null |
+| `token_hash` | String | required (SHA-256 + bcrypt hash of active refresh JWT) |
+| `device_label` | String | Parsed browser/OS label; default: "" |
+| `user_agent` | String | default: "" |
+| `ip` | String | default: "" |
+| `remember_me` | Boolean | default: true |
+| `last_active_at` | Date | required |
+| `expires_at` | Date | required; TTL index (`expireAfterSeconds: 0`) |
+| `revoked_at` | Date | default: null |
+| `_id` | ObjectId | - |
+| `created_at` | Date | - |
+| `updated_at` | Date | - |
+
+**Indexes:**
+- `{"user_id":1,"revoked_at":1,"last_active_at":-1}` ({"background":true})
+- `{"expires_at":1}` ({"expireAfterSeconds":0,"background":true})
+
+## 35. `login_events`
+
+**Purpose:** Login history entries tracking time, IP, authentication method, and device for each user.
+
+| Field | Type | Constraints / Default |
+| --- | --- | --- |
+| `user_id` | ObjectId | required; ref: User; indexed |
+| `farm_id` | ObjectId | ref: Farm; default: null |
+| `method` | String | required; enum: [pin, password, webauthn, otp, invite] |
+| `device_label` | String | default: "" |
+| `user_agent` | String | default: "" |
+| `ip` | String | default: "" |
+| `created_at` | Date | TTL index (365 days) |
+
+**Indexes:**
+- `{"user_id":1,"created_at":-1}` ({"background":true})
+- `{"created_at":1}` ({"expireAfterSeconds":31536000,"background":true})

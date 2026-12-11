@@ -225,17 +225,19 @@ export function useUpdateAdminFarm() {
 
 export function useImpersonateUser() {
   return useMutation({
-    mutationFn: async (userId: string) => {
+    mutationFn: async (payload: { userId: string; reason: string }) => {
       const res = await apiClient.post<
         ApiEnvelope<{
           token: string;
           expires_in_seconds: number;
+          expires_at?: string;
+          reason?: string;
           impersonated_by: string;
           user: AuthUser;
           farm: AuthFarm | null;
           capabilities: Capability[];
         }>
-      >(`/admin/impersonate/${userId}`);
+      >(`/admin/impersonate/${payload.userId}`, { reason: payload.reason });
       return res.data.data;
     }
   });

@@ -6,6 +6,7 @@ import {
   Coins,
   ReceiptIndianRupee,
   Sprout,
+  Trash2,
   TrendingUp,
   Users,
   Wallet
@@ -13,7 +14,13 @@ import {
 import { Cell, Pie, PieChart, ResponsiveContainer, Tooltip } from 'recharts';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { useCloseCycle, useCycleDetail, useCycleYears, useHarvestCycle } from '../api/plotsAndCycles';
+import {
+  useCloseCycle,
+  useCycleDetail,
+  useCycleYears,
+  useDeleteCycle,
+  useHarvestCycle
+} from '../api/plotsAndCycles';
 import { useAttendanceList } from '../api/workersAndAttendance';
 import { CycleExpensesSection } from '../components/domain/CycleExpensesSection';
 import { CycleHealthTab } from '../components/domain/CycleHealthTab';
@@ -70,6 +77,7 @@ export default function CycleDetail() {
     refetch
   } = useCycleDetail(id);
   const closeCycle = useCloseCycle(id ?? '');
+  const deleteCycle = useDeleteCycle(id ?? '');
   const harvestCycle = useHarvestCycle(id ?? '');
   const isOrchard = cycle?.mode === 'orchard';
   const { data: orchardYears = [] } = useCycleYears(id, Boolean(isOrchard));
@@ -94,6 +102,7 @@ export default function CycleDetail() {
 
   const [activeTab, setActiveTab] = useState('overview');
   const [closeDialogOpen, setCloseDialogOpen] = useState(false);
+  const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [closeBlockerMsg, setCloseBlockerMsg] = useState('');
 
   const { data: orchardLabourRows = [], isLoading: orchardLabourLoading } = useAttendanceList({
@@ -160,6 +169,22 @@ export default function CycleDetail() {
           ? String((err as { message: unknown }).message)
           : t('plots.loadError');
       setCloseBlockerMsg(msg);
+      notify.error(msg);
+    }
+  };
+
+  const handleDeleteCycle = async () => {
+    try {
+      await deleteCycle.mutateAsync('Owner cycle deletion confirmed');
+      setDeleteDialogOpen(false);
+      notify.success(t('cycles.deletedMsg'));
+      navigate(withSeason('/crops'), { replace: true });
+    } catch (err) {
+      setDeleteDialogOpen(false);
+      const msg =
+        err && typeof err === 'object' && 'message' in err
+          ? String((err as { message: unknown }).message)
+          : t('plots.loadError');
       notify.error(msg);
     }
   };
@@ -277,6 +302,16 @@ export default function CycleDetail() {
                 onClick={() => setCloseDialogOpen(true)}
               >
                 {t('cycles.closeCycle')}
+              </Button>
+            ) : null}
+            {canWriteCycle && canClose && cycle.status !== 'settled' ? (
+              <Button
+                variant="ghost"
+                size="sm"
+                leftIcon={<Trash2 className="w-4 h-4 text-red-600" aria-hidden="true" />}
+                onClick={() => setDeleteDialogOpen(true)}
+              >
+                {t('cycles.deleteCycle')}
               </Button>
             ) : null}
           </div>
@@ -594,11 +629,27 @@ export default function CycleDetail() {
         onClose={() => setCloseDialogOpen(false)}
         onConfirm={() => void handleCloseCycle()}
         title={t('cycles.closeConfirmTitle')}
-        consequence={t('cycles.closeConfirmBody')}
+        consequence={t('cycles.closeConfirmBodyAmount', {
+          amount: String(Math.round((cycle.summary.total_expense_paise ?? 0) / 100))
+        })}
         confirmLabel={t('cycles.closeCycle')}
         destructive
-        requireTypedText={t('cycles.closeConfirmWord')}
+        requireTypedText={String(Math.round((cycle.summary.total_expense_paise ?? 0) / 100))}
         loading={closeCycle.isPending}
+      />
+
+      <ConfirmDialog
+        open={deleteDialogOpen}
+        onClose={() => setDeleteDialogOpen(false)}
+        onConfirm={() => void handleDeleteCycle()}
+        title={t('cycles.deleteConfirmTitle')}
+        consequence={t('cycles.deleteConfirmBody', {
+          amount: String(Math.round((cycle.summary.total_expense_paise ?? 0) / 100))
+        })}
+        confirmLabel={t('cycles.deleteCycle')}
+        destructive
+        requireTypedText={String(Math.round((cycle.summary.total_expense_paise ?? 0) / 100))}
+        loading={deleteCycle.isPending}
       />
     </div>
   );

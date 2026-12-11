@@ -367,8 +367,18 @@ export async function updateAdminFarm(
 export async function impersonateUser(
   superadminId: string,
   targetUserId: string,
+  input: { reason: string },
   meta: { ip?: string; userAgent?: string } = {}
 ) {
+  const cleanReason = input.reason.trim();
+  if (cleanReason.length < 5) {
+    throw new AppError(
+      400,
+      'VALIDATION_FAILED',
+      'A written reason (at least 5 characters) is required to start impersonation',
+      { reason: 'Reason must be at least 5 characters' }
+    );
+  }
   if (!mongoose.Types.ObjectId.isValid(targetUserId)) {
     throw new AppError(404, 'NOT_FOUND', 'User not found');
   }
@@ -391,6 +401,8 @@ export async function impersonateUser(
     partnershipIds = partnerships.map((p) => p._id.toString());
   }
 
+  const expiresInSeconds = 30 * 60;
+  const expiresAtMs = Date.now() + expiresInSeconds * 1000;
   const payload: AuthTokenPayload = {
     id: user._id.toString(),
     phone: user.phone,
@@ -399,10 +411,11 @@ export async function impersonateUser(
     farm_id: farmId,
     partnership_ids: partnershipIds,
     worker_id: role === 'worker' ? user._id.toString() : null,
-    impersonated_by: superadminId
+    impersonated_by: superadminId,
+    impersonation_expires_at: expiresAtMs
   };
 
-  const token = jwt.sign(payload, env.JWT_SECRET, { expiresIn: '15m' });
+  const token = jwt.sign(payload, env.JWT_SECRET, { expiresIn: '30m' });
   const farmDoc = farmId ? await Farm.findById(farmId).lean() : null;
   const farm = farmDoc ? { ...farmDoc, id: farmDoc._id.toString() } : null;
   const capabilities = getCapabilitiesForRole(role);
@@ -419,7 +432,9 @@ export async function impersonateUser(
       impersonated_user_id: user._id.toString(),
       impersonated_user_name: user.name,
       role,
-      farm_id: farmId
+      farm_id: farmId,
+      reason: cleanReason,
+      expires_at: new Date(expiresAtMs).toISOString()
     },
     source: 'superadmin',
     ip: meta.ip,
@@ -428,7 +443,9 @@ export async function impersonateUser(
 
   return {
     token,
-    expires_in_seconds: 900,
+    expires_in_seconds: expiresInSeconds,
+    expires_at: new Date(expiresAtMs).toISOString(),
+    reason: cleanReason,
     impersonated_by: superadminId,
     user: {
       id: user._id.toString(),

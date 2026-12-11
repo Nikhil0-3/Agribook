@@ -36,6 +36,9 @@ const Weather = lazy(() => import('./pages/Weather'));
 const Reports = lazy(() => import('./pages/Reports'));
 const CyclePnl = lazy(() => import('./pages/CyclePnl'));
 const Settings = lazy(() => import('./pages/Settings'));
+const FarmAudit = lazy(() => import('./pages/FarmAudit'));
+const PermissionMatrix = lazy(() => import('./pages/PermissionMatrix'));
+const ChangePin = lazy(() => import('./pages/ChangePin'));
 const SyncQueue = lazy(() => import('./pages/SyncQueue'));
 const PartnerHome = lazy(() => import('./pages/PartnerHome'));
 const PartnerCycleView = lazy(() => import('./pages/PartnerCycleView'));
@@ -178,6 +181,7 @@ const AppRoutes = () => {
       {import.meta.env.DEV ? <Route path="/design" element={<DesignSystem />} /> : null}
       <Route path="/login" element={<Login />} />
       <Route path="/admin/login" element={<Login adminOnly />} />
+      <Route path="/change-pin" element={<ProtectedRoute><ChangePin /></ProtectedRoute>} />
       <Route path="/" element={<RootEntry />} />
       <Route element={<ProtectedRoute><RoleShell /></ProtectedRoute>}>
         <Route
@@ -396,6 +400,15 @@ const AppRoutes = () => {
             </CapabilityGuard>
           }
         />
+        <Route
+          path="audit"
+          element={
+            <CapabilityGuard capability="audit.read">
+              <FarmAudit />
+            </CapabilityGuard>
+          }
+        />
+        <Route path="permissions" element={<PermissionMatrix />} />
         <Route path="sync" element={<SyncQueue />} />
         <Route
           path="worker"

@@ -794,6 +794,8 @@ export interface SettlementReceiptReport {
   settlement_status: '' | 'pending' | 'attested' | 'disputed';
   owner_attested_at: Date | null;
   partner_attested_at: Date | null;
+  owner_attested_method: string;
+  partner_attested_method: string;
   direction: 'farmer_pays_partner' | 'partner_pays_farmer';
   summary_sentence: string;
   summary_sentence_mr: string;
@@ -896,6 +898,10 @@ export async function settlementReceipt(
     owner_attested_at: chosenSettlement?.owner_attested_at ?? partnership.owner_attested_at ?? null,
     partner_attested_at:
       chosenSettlement?.partner_attested_at ?? partnership.partner_attested_at ?? null,
+    owner_attested_method:
+      chosenSettlement?.owner_attested_method || partnership.owner_attested_method || 'session',
+    partner_attested_method:
+      chosenSettlement?.partner_attested_method || partnership.partner_attested_method || '',
     direction,
     summary_sentence: formatBalanceSentence(partnerName, signedSentenceInput),
     summary_sentence_mr: formatMarathiBalanceSentence(partnerName, signedSentenceInput)

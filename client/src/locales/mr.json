@@ -28,7 +28,18 @@
     "superadminLink": "सुपरअॅडमिन पासवर्ड लॉगिन",
     "passwordLabel": "पासवर्ड",
     "passwordPlaceholder": "पासवर्ड टाका",
-    "staySignedIn": "या डिव्हाइसवर लॉगिन कायम ठेवा"
+    "staySignedIn": "या डिव्हाइसवर लॉगिन कायम ठेवा",
+    "useInviteCodeBtn": "भागीदार म्हणून निमंत्रण मिळाले? आमंत्रण कोडने पिन सेट करा",
+    "backToPinLoginBtn": "पिन लॉगिनवर परत जा",
+    "inviteModeTitle": "भागीदार खाते सक्रिय करा",
+    "inviteModeSubtitle": "तुमचा मोबाईल नंबर, शेतमालकाकडून मिळालेला ६ अंकी आमंत्रण कोड टाका आणि तुमचा खाजगी ४ अंकी पिन निवडा.",
+    "inviteCodeLabel": "६ अंकी आमंत्रण कोड",
+    "inviteCodePlaceholder": "६ अंकी कोड टाका",
+    "inviteCodeIncomplete": "कृपया ६ अंकी आमंत्रण कोड टाका",
+    "choosePinLabel": "तुमचा नवीन ४ अंकी पिन निवडा",
+    "weakPinHint": "1234, 0000, सारखे किंवा क्रमाने येणारे अंक आणि जन्मवर्ष टाळा.",
+    "activateAndSignIn": "खाते सक्रिय करून लॉगिन करा",
+    "inviteActivatedToast": "तुमचा खाजगी पिन सुरक्षितपणे जतन झाला"
   },
   "nav": {
     "dashboard": "डॅशबोर्ड",
@@ -45,6 +56,8 @@
     "reports": "अहवाल",
     "requests": "विनंत्या",
     "settings": "सेटिंग्ज",
+    "audit": "ऑडिट लॉग",
+    "permissions": "परवानग्या मॅट्रिक्स",
     "logout": "बाहेर पडा",
     "design": "डिझाईन प्रणाली",
     "expandSidebar": "मेनू मोठा करा",
@@ -280,7 +293,12 @@
     "partnershipBadge": "भागीदारी",
     "soloBadge": "फक्त शेतकरी",
     "allCyclesEmpty": "कोणतेही पीक हंगाम आढळले नाहीत",
-    "allCyclesEmptyHint": "येथून नवीन पीक हंगाम सुरू करा किंवा प्लॉट निवडा."
+    "allCyclesEmptyHint": "येथून नवीन पीक हंगाम सुरू करा किंवा प्लॉट निवडा.",
+    "deleteCycle": "हंगाम हटवा",
+    "deleteConfirmTitle": "पीक हंगाम हटवायचा/रद्द करायचा का?",
+    "deleteConfirmBody": "हा पीक हंगाम रद्द होईल आणि ऑडिट नोंद राहील. पुष्टीसाठी खालील एकूण खर्च रक्कम ({{amount}}) रुपयांमध्ये टाइप करा.",
+    "deletedMsg": "पीक हंगाम रद्द केला",
+    "closeConfirmBodyAmount": "एकदा हिशोब पूर्ण झाल्यावर या हंगामात थेट बदल करता येणार नाहीत. पुष्टीसाठी एकूण खर्च रक्कम ({{amount}}) रुपयांमध्ये टाइप करा."
   },
   "createCycle": {
     "title": "नवीन पीक हंगाम",
@@ -370,6 +388,11 @@
     "partnerPin": "सुरुवातीचा ४ अंकी पिन",
     "revenueShare": "भागीदाराचा उत्पन्न वाटा (%)",
     "approvalRequired": "भागीदाराच्या नोंदींसाठी शेतकऱ्याची मंजुरी आवश्यक ठेवा",
+    "inviteCodeHint": "भागीदार खात्यासाठी एकवेळचा ६ अंकी आमंत्रण कोड तयार होतो. भागीदार पहिल्या लॉगिनला स्वतःचा पिन सेट करतो—मालकाला तो दिसत नाही.",
+    "inviteCreatedTitle": "भागीदार आमंत्रण कोड तयार आहे",
+    "inviteCreatedHint": "हा एकवेळचा कोड {{name}} ({{phone}}) यांना पाठवा. हा ७२ तासांत संपेल. ते स्वतःचा खाजगी पिन निवडतील.",
+    "inviteCodeField": "एकवेळचा आमंत्रण कोड",
+    "inviteWhatsappShare": "नमस्कार {{name}}, {{url}} उघडून 'आमंत्रण कोडने पिन सेट करा' वर क्लिक करा. मोबाईल: {{phone}}, आमंत्रण कोड: {{code}}.",
     "startDate": "सुरुवात तारीख",
     "statusActive": "सक्रिय",
     "statusDraft": "मसुदा",
@@ -564,7 +587,8 @@
     "openingNoteLabel": "मागील शिल्लक टीप",
     "openingSavedMsg": "प्रारंभिक शिल्लक नोंदवली",
     "settlementHistoryTitle": "हिशोब सेटलमेंट इतिहास",
-    "remainingAfterSettle": "या पेमेंटनंतर शिल्लक रक्कम: {{amount}}"
+    "remainingAfterSettle": "या पेमेंटनंतर शिल्लक रक्कम: {{amount}}",
+    "settleTypeAmountLabel": "हिशोब निश्चित करण्यासाठी रुपयांमधील रक्कम ({{amount}}) टाइप करा"
   },
   "statement": {
     "title": "भागीदार हिशोब पत्रक",
@@ -598,7 +622,16 @@
     "integrityHeadLabel": "हेड हॅश",
     "disputeWindowUntil": "७ दिवसांची आक्षेप मुदत: {{date}}",
     "receiptPdfBtn": "पावती PDF",
-    "receiptPrintBtn": "पावती प्रिंट करा"
+    "receiptPrintBtn": "पावती प्रिंट करा",
+    "requiresBiometricTitle": "हिशोब निश्चित करण्यासाठी फिंगरप्रिंट पडताळणी आवश्यक आहे",
+    "requiresBiometricHint": "अनधिकृत पुष्टी रोखण्यासाठी भागीदार स्वाक्षरीसाठी डिव्हाइस फिंगरप्रिंट नोंदणी आवश्यक आहे. आधी डिव्हाइस नोंदवा—तोपर्यंत हा हिशोब 'भागीदाराच्या पुष्टीची प्रतीक्षा' स्थितीत राहील.",
+    "registerFingerprintLink": "प्रोफाइलमध्ये फिंगरप्रिंट नोंदवा",
+    "confirmWithBiometricBtn": "फिंगरप्रिंटने हिशोब निश्चित करा",
+    "ownerAttestedMethodLabel": "शेतमालक पुष्टी पद्धत: {{method}}",
+    "partnerAttestedMethodLabel": "भागीदार पुष्टी पद्धत: {{method}}",
+    "method_webauthn": "WebAuthn बायोमेट्रिक",
+    "method_session": "प्रमाणित लॉगिन सत्र",
+    "method_otp": "OTP पडताळणी"
   },
   "workersPage": {
     "title": "मजूर (Workers)",
@@ -954,6 +987,13 @@
     },
     "impersonationBanner": "Viewing as {{farm}} - actions are recorded",
     "exitImpersonation": "बाहेर पडा",
+    "impersonateModalTitle": "सपोर्ट इम्परसोनेशन सुरू करा",
+    "impersonateReasonHint": "सपोर्ट इम्परसोनेशनची ऑडिट नोंद होते आणि ३० मिनिटांनंतर ते आपोआप बंद होते.",
+    "impersonateReasonLabel": "स्पष्ट कारण लिहा (किमान ५ अक्षरे)",
+    "impersonateReasonPlaceholder": "उदा. शेतकऱ्याने सांगितलेली हिशोब तफावत तपासण्यासाठी",
+    "impersonateStartBtn": "३० मिनिटांचे सत्र सुरू करा",
+    "impersonationCountdown": "{{time}} मध्ये सत्र संपेल",
+    "impersonationExpiredToast": "३० मिनिटांनंतर सपोर्ट सत्र आपोआप बंद झाले",
     "suspendedTitle": "शेत खाते निलंबित",
     "farmsTitle": "शेतांची यादी",
     "farmsSubtitle": "नोंदणीकृत शेते, प्लॅन, इम्पर्सोनेशन आणि स्थिती व्यवस्थापित करा.",
@@ -1721,5 +1761,51 @@
     "reconnectingTitle": "पुन्हा जोडले जात आहे...",
     "reconnectingSubtitle": "तुमचे सत्र तपासले जात आहे. कृपया थोडा वेळ थांबा.",
     "retryNowBtn": "आता पुन्हा प्रयत्न करा"
+  },
+  "sessionsSecurity": {
+    "activeDevicesTitle": "सक्रिय डिव्हाइस आणि सत्रे",
+    "activeDevicesSubtitle": "ज्या फोन किंवा ब्राउझरवरून प्रवेश काढायचा आहे ते सत्र बंद करा.",
+    "currentDeviceBadge": "हे डिव्हाइस",
+    "revokeDeviceBtn": "रद्द करा",
+    "revokedDeviceToast": "डिव्हाइस सत्र लॉगआउट केले",
+    "logoutAllBtn": "सर्व डिव्हाइसवरून बाहेर पडा",
+    "logoutAllTitle": "सर्व डिव्हाइसवरून लॉगआउट करायचे का?",
+    "logoutAllConsequence": "या डिव्हाइससह सर्व फोन आणि ब्राउझरवरील सक्रिय सत्रे त्वरित बंद होतील.",
+    "logoutAllToast": "सर्व डिव्हाइसवरून लॉगआउट केले",
+    "noActiveDevices": "कोणतीही दीर्घकाळ सत्रे सापडली नाहीत.",
+    "loginHistoryTitle": "शेवटचे ५ लॉगिन",
+    "loginHistorySubtitle": "वेळ, IP पत्ता आणि डिव्हाइससह अलीकडील प्रवेश नोंदी.",
+    "noLoginHistory": "अजून कोणतीही लॉगिन नोंद नाही.",
+    "unknownDevice": "ब्राउझर सत्र"
+  },
+  "farmAuditPage": {
+    "title": "शेत ऑडिट लॉग",
+    "subtitle": "तुमच्या शेतावरील प्रत्येक आर्थिक नोंद, पिन रीसेट, मंजुरी आणि लॉकची नोंद.",
+    "exportCsvBtn": "CSV डाउनलोड करा",
+    "exportedToast": "ऑडिट लॉग CSV डाउनलोड झाले",
+    "entityFilter": "नोंदीचा प्रकार",
+    "emptyTitle": "जुळणाऱ्या ऑडिट नोंदी नाहीत",
+    "emptyHint": "फिल्टर काढून किंवा तारखेची श्रेणी वाढवून पुन्हा पहा.",
+    "openAuditLink": "शेत ऑडिट लॉग पहा",
+    "openPermissionsLink": "परवानगी मॅट्रिक्स पहा",
+    "securityLinksTitle": "ऑडिट व प्रवेश नियम",
+    "securityLinksSubtitle": "तुमच्या शेताचा ऑडिट लॉग पहा किंवा प्रत्येक भूमिकेचे नेमके अधिकार तपासा."
+  },
+  "permissionsPage": {
+    "title": "परवानग्या मॅट्रिक्स",
+    "subtitle": "सर्व्हर आणि अॅपमध्ये वापरल्या जाणाऱ्या थेट अधिकार तक्त्यानुसार तयार केलेली यादी.",
+    "capabilityCol": "अधिकार (Capability)",
+    "roles": {
+      "owner": "शेतमालक",
+      "partner": "भागीदार",
+      "worker": "मजूर",
+      "superadmin": "सुपर अॅडमिन"
+    },
+    "allowedLabel": "परवानगी आहे",
+    "deniedLabel": "परवानगी नाही"
+  },
+  "changePinPage": {
+    "confirmPinLabel": "नवीन ४ अंकी पिन पुन्हा टाका",
+    "mismatchError": "दोन्ही पिन जुळत नाहीत"
   }
 }

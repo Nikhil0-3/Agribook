@@ -92,14 +92,24 @@ router.patch(
   })
 );
 
+const impersonateBodySchema = z.object({
+  reason: z.string().trim().min(5, 'Reason (at least 5 characters) is required').max(500)
+});
+
 router.post(
   '/impersonate/:userId',
   asyncHandler(async (req, res) => {
     const scope = getScope(req);
-    const data = await impersonateUser(scope.userId, String(req.params.userId ?? ''), {
-      ip: req.ip,
-      userAgent: req.get('user-agent') ?? ''
-    });
+    const body = impersonateBodySchema.parse(req.body ?? {});
+    const data = await impersonateUser(
+      scope.userId,
+      String(req.params.userId ?? ''),
+      { reason: body.reason },
+      {
+        ip: req.ip,
+        userAgent: req.get('user-agent') ?? ''
+      }
+    );
     ok(res, data);
   })
 );

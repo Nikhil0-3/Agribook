@@ -80,6 +80,7 @@ function PartnershipLedgerView({ statement, cycleId, isSettled }: PartnershipLed
   const [settleAmountPaise, setSettleAmountPaise] = useState<number | null>(
     Math.abs(statement.balance_paise)
   );
+  const [settleTypedAmount, setSettleTypedAmount] = useState('');
   const [settleMode, setSettleMode] = useState<'cash' | 'upi' | 'bank'>('cash');
   const [settleDate, setSettleDate] = useState(todayYmd);
   const [settleNote, setSettleNote] = useState('');
@@ -98,6 +99,9 @@ function PartnershipLedgerView({ statement, cycleId, isSettled }: PartnershipLed
   const isPartialSettle =
     !settleExceedsBalance && typedSettlePaise > 0 && typedSettlePaise < maxSettlePaise;
   const remainingAfterSettle = Math.max(0, maxSettlePaise - typedSettlePaise);
+  const expectedSettleRupees = String(Math.round(typedSettlePaise / 100));
+  const settleAmountConfirmed =
+    typedSettlePaise > 0 && settleTypedAmount.trim() === expectedSettleRupees;
   const isNegativeBalance = statement.balance_paise < 0;
   const settleDirectionText =
     statement.balance_paise > 0
@@ -203,6 +207,7 @@ function PartnershipLedgerView({ statement, cycleId, isSettled }: PartnershipLed
         note: settleNote.trim()
       });
       notify.success(isPartialSettle ? t('ledger.partialSettledMsg') : t('ledger.settledMsg'));
+      setSettleTypedAmount('');
       setSettleOpen(false);
     } catch (err) {
       const msg =
@@ -641,17 +646,26 @@ function PartnershipLedgerView({ statement, cycleId, isSettled }: PartnershipLed
       {/* Settle Modal */}
       <Modal
         open={settleOpen}
-        onClose={() => setSettleOpen(false)}
+        onClose={() => {
+          setSettleTypedAmount('');
+          setSettleOpen(false);
+        }}
         title={t('ledger.settleTitle')}
         footer={
           <div className="flex justify-end gap-2">
-            <Button variant="ghost" onClick={() => setSettleOpen(false)}>
+            <Button
+              variant="ghost"
+              onClick={() => {
+                setSettleTypedAmount('');
+                setSettleOpen(false);
+              }}
+            >
               {t('common.cancel')}
             </Button>
             <Button
               variant="primary"
               loading={settleMutation.isPending}
-              disabled={settleExceedsBalance || settleMissingPositive}
+              disabled={settleExceedsBalance || settleMissingPositive || !settleAmountConfirmed}
               onClick={() => void handleSettleConfirm()}
             >
               {isPartialSettle ? t('ledger.settlePartialAction') : t('ledger.settleConfirmAction')}
@@ -701,6 +715,16 @@ function PartnershipLedgerView({ statement, cycleId, isSettled }: PartnershipLed
             value={settleNote}
             onChange={(e) => setSettleNote(e.target.value)}
           />
+          {typedSettlePaise > 0 ? (
+            <Input
+              label={t('ledger.settleTypeAmountLabel', { amount: expectedSettleRupees })}
+              inputMode="numeric"
+              value={settleTypedAmount}
+              onChange={(e) => setSettleTypedAmount(e.target.value.replace(/[^\d]/g, ''))}
+              placeholder={expectedSettleRupees}
+              className="tabular-nums font-semibold"
+            />
+          ) : null}
         </div>
       </Modal>
     </div>

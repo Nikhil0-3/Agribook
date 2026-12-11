@@ -17,6 +17,8 @@ export interface ImpersonationSessionInfo {
   superadminCapabilities: Capability[];
   farmName: string;
   targetUserName: string;
+  expiresAt?: string;
+  reason?: string;
 }
 
 export interface LastResetSummary {
@@ -207,6 +209,13 @@ export interface AuthState {
   isSuperAdmin: boolean;
   login: (phone: string, pin: string, farmSlug?: string, staySignedIn?: boolean) => Promise<SessionPayload>;
   loginWithPassword: (phone: string, password: string, staySignedIn?: boolean) => Promise<SessionPayload>;
+  acceptPartnerInvite: (payload: {
+    phone: string;
+    inviteCode: string;
+    pin: string;
+    farmSlug?: string;
+    staySignedIn?: boolean;
+  }) => Promise<SessionPayload>;
   applyBiometricSession: (session: SessionPayload, staySignedIn?: boolean) => void;
   clearBiometricLockToken: () => void;
   requestOtp: (
@@ -217,11 +226,14 @@ export interface AuthState {
   setInitialPin: (pin: string) => Promise<void>;
   startImpersonation: (payload: {
     token: string;
+    expires_at?: string;
+    reason?: string;
     user: AuthUser;
     farm: AuthFarm | null;
     capabilities: Capability[];
   }) => void;
   exitImpersonation: () => void;
+  forceClearLocalSession: () => void;
   setFarmSuspendedMessage: (msg: string | null) => void;
   refreshAuthContext: () => Promise<void>;
   refreshSession: () => Promise<string | null>;
@@ -350,6 +362,22 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     }
   },
 
+  acceptPartnerInvite: async ({ phone, inviteCode, pin, farmSlug, staySignedIn = true }) => {
+    try {
+      const res = await rawAuthHttp.post<{ data: SessionPayload }>('/auth/accept-invite', {
+        phone: phone.trim(),
+        invite_code: inviteCode.trim(),
+        pin: pin.trim(),
+        remember_me: staySignedIn,
+        ...(farmSlug ? { farmSlug: farmSlug.trim() } : {})
+      });
+      applySession(set, res.data.data, staySignedIn);
+      return res.data.data;
+    } catch (err) {
+      throw extractNormalizedError(err);
+    }
+  },
+
   applyBiometricSession: (session: SessionPayload, staySignedIn?: boolean) => {
     const storedDevice = getStoredBiometricDevice(session.user.id);
     const effectiveStaySignedIn =
@@ -429,7 +457,9 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     const nextInfo: ImpersonationSessionInfo = {
       ...saved,
       farmName: payload.farm?.name ?? payload.user.name,
-      targetUserName: payload.user.name
+      targetUserName: payload.user.name,
+      expiresAt: payload.expires_at ?? saved.expiresAt,
+      reason: payload.reason ?? saved.reason
     };
     if (typeof window !== 'undefined') {
       window.sessionStorage.setItem(IMPERSONATION_STORAGE_KEY, JSON.stringify(nextInfo));
@@ -473,6 +503,10 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       isWorker: false,
       isSuperAdmin: true
     });
+  },
+
+  forceClearLocalSession: () => {
+    clearSession(set);
   },
 
   refreshAuthContext: async () => {

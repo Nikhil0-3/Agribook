@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiClient } from './client';
 import type { ApiEnvelope } from './plotsAndCycles';
+import type { Capability, UserRole } from '../lib/permissions';
 import { useAuthStore, type LastResetSummary } from '../stores/authStore';
 
 export interface FarmUserItem {
@@ -58,6 +59,89 @@ export function useResetUserPin() {
       if (variables.userId === currentUserId) {
         void refreshAuthContext();
       }
+    }
+  });
+}
+
+export interface AuthDeviceSessionItem {
+  id: string;
+  device_label: string;
+  ip: string;
+  remember_me: boolean;
+  last_active_at: string;
+  expires_at: string;
+  created_at: string;
+  is_current: boolean;
+}
+
+export interface LoginHistoryItem {
+  id: string;
+  method: string;
+  device_label: string;
+  ip: string;
+  at: string;
+}
+
+export interface SessionsOverviewData {
+  sessions: AuthDeviceSessionItem[];
+  login_history: LoginHistoryItem[];
+}
+
+export function useUserSessions(enabled = true) {
+  return useQuery({
+    queryKey: ['auth-sessions'],
+    enabled,
+    queryFn: async () => {
+      const res = await apiClient.get<ApiEnvelope<SessionsOverviewData>>('/auth/sessions');
+      return res.data.data;
+    }
+  });
+}
+
+export function useRevokeUserSession() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (sessionId: string) => {
+      const res = await apiClient.delete<ApiEnvelope<{ revoked: boolean }>>(
+        `/auth/sessions/${encodeURIComponent(sessionId)}`
+      );
+      return res.data.data;
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['auth-sessions'] });
+    }
+  });
+}
+
+export function useLogoutAllDevices() {
+  const queryClient = useQueryClient();
+  const forceClearLocalSession = useAuthStore((s) => s.forceClearLocalSession);
+  return useMutation({
+    mutationFn: async () => {
+      const res = await apiClient.post<ApiEnvelope<{ revoked_count: number }>>(
+        '/auth/logout-all',
+        {}
+      );
+      return res.data.data;
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['auth-sessions'] });
+      forceClearLocalSession();
+    }
+  });
+}
+
+export function usePermissionMatrix() {
+  return useQuery({
+    queryKey: ['auth-permissions'],
+    queryFn: async () => {
+      const res = await apiClient.get<
+        ApiEnvelope<{
+          capabilities: Capability[];
+          roles: Record<UserRole, Capability[]>;
+        }>
+      >('/auth/permissions');
+      return res.data.data;
     }
   });
 }

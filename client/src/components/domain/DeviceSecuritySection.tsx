@@ -1,7 +1,22 @@
 import React, { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Bell, BellOff, Fingerprint, Send, Smartphone, Trash2 } from 'lucide-react';
+import {
+  Bell,
+  BellOff,
+  Clock,
+  Fingerprint,
+  Laptop,
+  LogOut,
+  Send,
+  Smartphone,
+  Trash2
+} from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import {
+  useLogoutAllDevices,
+  useRevokeUserSession,
+  useUserSessions
+} from '../../api/authUsers';
 import { extractNormalizedError, useAuthStore } from '../../stores/authStore';
 import {
   clearStoredBiometricDevice,
@@ -47,6 +62,11 @@ export function DeviceSecuritySection({ showPush = true }: { showPush?: boolean 
   const [togglingPush, setTogglingPush] = useState(false);
   const [enablingBrowserPush, setEnablingBrowserPush] = useState(false);
   const [sendingTestPush, setSendingTestPush] = useState(false);
+  const [logoutAllOpen, setLogoutAllOpen] = useState(false);
+
+  const { data: sessionOverview } = useUserSessions(Boolean(accessToken && user?.id));
+  const revokeSession = useRevokeUserSession();
+  const logoutAllDevices = useLogoutAllDevices();
 
   const { data: serverCreds } = useQuery({
     queryKey: ['webauthn', 'credentials', user?.id],
@@ -373,6 +393,126 @@ export function DeviceSecuritySection({ showPush = true }: { showPush?: boolean 
         loading={forgettingBio}
         title={t('biometric.forgetTitle')}
         consequence={t('biometric.forgetConsequence')}
+        destructive
+      />
+
+      <SectionCard
+        title={t('sessionsSecurity.activeDevicesTitle')}
+        subtitle={t('sessionsSecurity.activeDevicesSubtitle')}
+        action={
+          <Button
+            type="button"
+            variant="danger"
+            size="sm"
+            leftIcon={<LogOut className="w-4 h-4" aria-hidden="true" />}
+            onClick={() => setLogoutAllOpen(true)}
+          >
+            {t('sessionsSecurity.logoutAllBtn')}
+          </Button>
+        }
+      >
+        <div className="space-y-3">
+          {!sessionOverview?.sessions?.length ? (
+            <p className="text-sm text-ink-500">{t('sessionsSecurity.noActiveDevices')}</p>
+          ) : (
+            <div className="divide-y divide-sand-200 rounded-card border border-sand-200 bg-surface">
+              {sessionOverview.sessions.map((sess) => (
+                <div
+                  key={sess.id}
+                  className="p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+                >
+                  <div className="min-w-0 flex items-start gap-3">
+                    <span className="w-9 h-9 rounded-full bg-sand-100 text-ink-700 flex items-center justify-center shrink-0">
+                      <Laptop className="w-4 h-4" aria-hidden="true" />
+                    </span>
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-sm font-semibold text-ink-900">
+                          {sess.device_label || t('sessionsSecurity.unknownDevice')}
+                        </span>
+                        {sess.is_current ? (
+                          <Badge tone="success">{t('sessionsSecurity.currentDeviceBadge')}</Badge>
+                        ) : null}
+                      </div>
+                      <div className="text-xs text-ink-500 tabular-nums">
+                        {sess.ip || '—'} ·{' '}
+                        {new Date(sess.last_active_at || sess.created_at).toLocaleString('en-IN')}
+                      </div>
+                    </div>
+                  </div>
+                  {!sess.is_current ? (
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      loading={revokeSession.isPending}
+                      onClick={() => {
+                        void revokeSession.mutateAsync(sess.id).then(
+                          () => notify.success(t('sessionsSecurity.revokedDeviceToast')),
+                          (err) => notify.error(extractNormalizedError(err).message)
+                        );
+                      }}
+                    >
+                      {t('sessionsSecurity.revokeDeviceBtn')}
+                    </Button>
+                  ) : null}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </SectionCard>
+
+      <SectionCard
+        title={t('sessionsSecurity.loginHistoryTitle')}
+        subtitle={t('sessionsSecurity.loginHistorySubtitle')}
+      >
+        {!sessionOverview?.login_history?.length ? (
+          <p className="text-sm text-ink-500">{t('sessionsSecurity.noLoginHistory')}</p>
+        ) : (
+          <div className="divide-y divide-sand-200 rounded-card border border-sand-200 bg-surface">
+            {sessionOverview.login_history.map((evt) => (
+              <div
+                key={evt.id}
+                className="p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <Clock className="w-4 h-4 text-ink-400 shrink-0" aria-hidden="true" />
+                  <div className="min-w-0">
+                    <div className="font-medium text-ink-900 truncate">
+                      {evt.device_label || t('sessionsSecurity.unknownDevice')}
+                    </div>
+                    <div className="text-ink-500 tabular-nums">{evt.ip || '—'}</div>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <Badge tone="neutral">{evt.method.toUpperCase()}</Badge>
+                  <span className="text-ink-600 tabular-nums">
+                    {new Date(evt.at).toLocaleString('en-IN')}
+                  </span>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </SectionCard>
+
+      <ConfirmDialog
+        open={logoutAllOpen}
+        onClose={() => setLogoutAllOpen(false)}
+        onConfirm={() => {
+          void logoutAllDevices.mutateAsync().then(
+            () => {
+              setLogoutAllOpen(false);
+              notify.success(t('sessionsSecurity.logoutAllToast'));
+            },
+            (err) => notify.error(extractNormalizedError(err).message)
+          );
+        }}
+        loading={logoutAllDevices.isPending}
+        title={t('sessionsSecurity.logoutAllTitle')}
+        consequence={t('sessionsSecurity.logoutAllConsequence')}
+        confirmLabel={t('sessionsSecurity.logoutAllBtn')}
         destructive
       />
     </div>

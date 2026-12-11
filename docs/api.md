@@ -471,3 +471,24 @@ All `/api/v1/market/*` mandi endpoints return `503 MARKET_NOT_CONFIGURED` when `
   - Readiness probe pinging MongoDB; returns `200` `{ status: "ready", db: "connected", version, uptime }` when reachable or `503 SERVICE_UNAVAILABLE` when MongoDB is unreachable.
 - `GET /api/v1/brand/logo.png` (Public)
   - Serves the `512 × 512` brand PNG (`image/png`) with `Cache-Control: public, max-age=31536000, immutable`.
+
+## Security, Invites, Sessions & Audit Extensions (Part 3)
+
+- `POST /api/v1/auth/accept-invite` (Public, `loginLimiter`)
+  - Body `{ phone, invite_code, pin, farmSlug?, remember_me? }`: lets an invited partner set their own strong PIN on first login using the one-time invite code without the owner ever knowing their PIN.
+- `GET /api/v1/auth/sessions` (`authenticated`)
+  - Returns `{ sessions, login_history }` listing active devices (`id`, `device_label`, `ip`, `last_active_at`, `expires_at`, `is_current`) and the last 5 logins (`method`, `device_label`, `ip`, `at`).
+- `DELETE /api/v1/auth/sessions/:sessionId` (`authenticated`)
+  - Revokes a single device session immediately (`REVOKE_DEVICE_SESSION` audit row).
+- `POST /api/v1/auth/logout-all` (`authenticated`)
+  - Force-logs out everywhere by revoking all active `AuthSession` records and clearing refresh tokens (`FORCE_LOGOUT_ALL` audit row).
+- `GET /api/v1/auth/permissions` (`authenticated`)
+  - Returns `{ capabilities, roles }` from the authoritative server role capability matrix.
+- `POST /api/v1/partnerships/:id/settlement/confirm/options` & `POST /api/v1/partnerships/:id/settlement/confirm` (`authenticated`, `webAuthnLimiter`)
+  - Settlement confirmation requires a WebAuthn assertion belonging to the confirming partner (`WEBAUTHN_CREDENTIAL_REQUIRED` / `WEBAUTHN_ASSERTION_REQUIRED` on session-only attempts); records `partner_attested_method` (`'webauthn' | 'otp' | 'session'`) and prints attestation methods on statement and receipt PDFs.
+- `POST /api/v1/admin/impersonate/:userId` (`superadmin`)
+  - Requires `{ reason }` (>= 5 chars) and issues a 30-minute auto-expiring impersonation token (`impersonation_expires_at`).
+- `GET /api/v1/farms/current/audit` & `GET /api/v1/farms/current/audit/export?date_from=&date_to=` (`audit.read`)
+  - Owner farm-scoped audit viewer and formula-safe CSV audit export (`EXPORT_AUDIT_LOG` audit row).
+- `DELETE /api/v1/cycles/:id` (`owner`)
+  - Archives an unused crop cycle (`VOID_CYCLE` audit row); refuses cycles with active transactions (`409 CYCLE_HAS_TRANSACTIONS`).

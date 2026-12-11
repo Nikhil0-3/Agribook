@@ -4,7 +4,11 @@ const webAuthnChallengeSchema = new Schema(
   {
     user_id: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
     challenge: { type: String, required: true },
-    type: { type: String, enum: ['registration', 'authentication'], required: true },
+    type: {
+      type: String,
+      enum: ['registration', 'authentication', 'settlement_confirm'],
+      required: true
+    },
     expires_at: { type: Date, required: true }
   },
   {

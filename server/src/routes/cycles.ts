@@ -6,6 +6,7 @@ import {
   closeCycle,
   closeCropYear,
   createCycle,
+  deleteOrVoidCycle,
   getCycleDetail,
   getCycleYears,
   getOrchardSummary,
@@ -121,7 +122,7 @@ const addPartnerSchema = z
       .object({
         name: z.string().trim().min(1, 'Partner name is required'),
         phone: z.string().trim().min(4, 'Valid phone number is required'),
-        pin: z.string().trim().regex(/^\d{4}$/, '4-digit PIN is required').default('1234')
+        birth_year: z.coerce.number().int().min(1920).max(2020).nullable().optional()
       })
       .optional(),
     revenue_share_pct: z.coerce.number().min(0).max(100),
@@ -157,6 +158,16 @@ router.post(
   requireCapability('cycle.close'),
   asyncHandler(async (req, res) => {
     const cycle = await closeCycle(req, String(req.params.id ?? ''));
+    ok(res, cycle);
+  })
+);
+
+router.delete(
+  '/:id',
+  authorize('owner'),
+  asyncHandler(async (req, res) => {
+    const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : '';
+    const cycle = await deleteOrVoidCycle(req, String(req.params.id ?? ''), reason);
     ok(res, cycle);
   })
 );

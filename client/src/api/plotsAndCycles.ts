@@ -399,3 +399,23 @@ export function useHarvestCycle(cycleId: string) {
     }
   });
 }
+
+export function useDeleteCycle(cycleId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (reason?: string) => {
+      const res = await apiClient.delete<ApiEnvelope<CycleListItem>>(`/cycles/${cycleId}`, {
+        data: reason ? { reason } : {}
+      });
+      return res.data.data;
+    },
+    onSuccess: (updated) => {
+      void queryClient.invalidateQueries({ queryKey: ['cycle', cycleId] });
+      void queryClient.invalidateQueries({ queryKey: ['cycles'] });
+      void queryClient.invalidateQueries({ queryKey: ['plots'] });
+      void queryClient.invalidateQueries({ queryKey: ['plot', updated.plot_id] });
+      void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      void queryClient.invalidateQueries({ queryKey: ['reports'] });
+    }
+  });
+}

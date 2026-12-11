@@ -1,9 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
+  Copy,
   Edit3,
   KeyRound,
   Lock,
+  MessageCircle,
   Phone,
   Plus,
   SlidersHorizontal,
@@ -210,7 +212,12 @@ export function CyclePartnerTab({ cycleId, isSettled }: CyclePartnerTabProps) {
   const [selectedUserId, setSelectedUserId] = useState('');
   const [newName, setNewName] = useState('');
   const [newPhone, setNewPhone] = useState('');
-  const [newPin, setNewPin] = useState('1234');
+  const [inviteModal, setInviteModal] = useState<{
+    code: string;
+    expires_at: string;
+    partner_name: string;
+    partner_phone: string;
+  } | null>(null);
   const [revenueSharePct, setRevenueSharePct] = useState<number>(50);
   const [approvalRequired, setApprovalRequired] = useState(true);
   const [draftRules, setDraftRules] = useState<EditableRuleRow[]>([]);
@@ -280,7 +287,6 @@ export function CyclePartnerTab({ cycleId, isSettled }: CyclePartnerTabProps) {
     setSelectedUserId(farmPartners?.[0]?.id ?? '');
     setNewName('');
     setNewPhone('');
-    setNewPin('1234');
     const usedShare = (partnerships ?? [])
       .filter((p) => p.status !== 'closed')
       .reduce((acc, p) => acc + p.revenue_share_pct, 0);
@@ -304,14 +310,13 @@ export function CyclePartnerTab({ cycleId, isSettled }: CyclePartnerTabProps) {
   const handleCreatePartner = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      await createPartnership.mutateAsync({
+      const created = await createPartnership.mutateAsync({
         ...(partnerMode === 'existing'
           ? { partner_user_id: selectedUserId }
           : {
               new_partner: {
                 name: newName.trim(),
-                phone: newPhone.trim(),
-                pin: newPin.trim() || '1234'
+                phone: newPhone.trim()
               }
             }),
         revenue_share_pct: revenueSharePct,
@@ -326,6 +331,9 @@ export function CyclePartnerTab({ cycleId, isSettled }: CyclePartnerTabProps) {
       });
       notify.success(t('partnership.createdMsg'));
       setAddOpen(false);
+      if (created.invite) {
+        setInviteModal(created.invite);
+      }
     } catch (err) {
       notify.error(extractErrMessage(err, t('plots.loadError')));
     }
@@ -520,29 +528,26 @@ export function CyclePartnerTab({ cycleId, isSettled }: CyclePartnerTabProps) {
               }))}
             />
           ) : (
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-              <Input
-                label={t('partnership.partnerName')}
-                placeholder={t('partnership.partnerNamePlaceholder')}
-                value={newName}
-                onChange={(e) => setNewName(e.target.value)}
-                required
-              />
-              <Input
-                label={t('partnership.partnerPhone')}
-                placeholder={t('partnership.partnerPhonePlaceholder')}
-                value={newPhone}
-                onChange={(e) => setNewPhone(e.target.value)}
-                required
-              />
-              <Input
-                label={t('partnership.partnerPin')}
-                maxLength={4}
-                inputMode="numeric"
-                value={newPin}
-                onChange={(e) => setNewPin(e.target.value)}
-                required
-              />
+            <div className="space-y-3">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <Input
+                  label={t('partnership.partnerName')}
+                  placeholder={t('partnership.partnerNamePlaceholder')}
+                  value={newName}
+                  onChange={(e) => setNewName(e.target.value)}
+                  required
+                />
+                <Input
+                  label={t('partnership.partnerPhone')}
+                  placeholder={t('partnership.partnerPhonePlaceholder')}
+                  value={newPhone}
+                  onChange={(e) => setNewPhone(e.target.value)}
+                  required
+                />
+              </div>
+              <div className="rounded-lg border border-brand-100 bg-brand-50/70 p-3 text-xs text-brand-900">
+                {t('partnership.inviteCodeHint')}
+              </div>
             </div>
           )}
 
@@ -717,6 +722,79 @@ export function CyclePartnerTab({ cycleId, isSettled }: CyclePartnerTabProps) {
         mode="pin"
         endpointMode="auth"
       />
+
+      <Modal
+        open={Boolean(inviteModal)}
+        onClose={() => setInviteModal(null)}
+        title={t('partnership.inviteCreatedTitle')}
+        size="sm"
+        footer={
+          <div className="flex justify-end">
+            <Button variant="primary" onClick={() => setInviteModal(null)}>
+              {t('ui.close')}
+            </Button>
+          </div>
+        }
+      >
+        {inviteModal ? (
+          <div className="space-y-4">
+            <p className="text-sm text-ink-600">
+              {t('partnership.inviteCreatedHint', {
+                name: inviteModal.partner_name,
+                phone: inviteModal.partner_phone
+              })}
+            </p>
+            <div className="rounded-card border border-brand-200 bg-brand-50/60 p-4 text-center space-y-1">
+              <div className="text-caption uppercase tracking-wide text-ink-500">
+                {t('partnership.inviteCodeField')}
+              </div>
+              <div
+                className="text-3xl font-bold tracking-[0.28em] text-brand-800 tabular-nums"
+                data-testid="partner-invite-code"
+              >
+                {inviteModal.code}
+              </div>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                leftIcon={<Copy className="w-4 h-4" aria-hidden="true" />}
+                onClick={() => {
+                  const text = t('partnership.inviteWhatsappShare', {
+                    name: inviteModal.partner_name,
+                    url: `${window.location.origin}/login`,
+                    phone: inviteModal.partner_phone,
+                    code: inviteModal.code
+                  });
+                  void navigator.clipboard.writeText(text).then(() => {
+                    notify.success(t('resetCredentials.copiedMsg'));
+                  });
+                }}
+              >
+                {t('resetCredentials.copyBtn')}
+              </Button>
+              <a
+                href={`https://wa.me/91${inviteModal.partner_phone.replace(/\D/g, '').slice(-10)}?text=${encodeURIComponent(
+                  t('partnership.inviteWhatsappShare', {
+                    name: inviteModal.partner_name,
+                    url: `${window.location.origin}/login`,
+                    phone: inviteModal.partner_phone,
+                    code: inviteModal.code
+                  })
+                )}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 min-h-[36px] px-3 rounded-[10px] border border-brand-600/30 bg-brand-50 text-brand-800 text-xs font-semibold hover:bg-brand-100"
+              >
+                <MessageCircle className="w-4 h-4" aria-hidden="true" />
+                {t('resetCredentials.whatsappShareBtn')}
+              </a>
+            </div>
+          </div>
+        ) : null}
+      </Modal>
     </div>
   );
 }

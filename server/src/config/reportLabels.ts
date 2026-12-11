@@ -100,7 +100,8 @@ export const REPORT_LABEL_KEYS = [
   'modeLabel',
   'noteLabel',
   'directionLabel',
-  'attestationStateLabel'
+  'attestationStateLabel',
+  'attestationMethodLabel'
 ] as const;
 
 export type ReportLabelKey = (typeof REPORT_LABEL_KEYS)[number];
@@ -204,7 +205,8 @@ export const DEFAULT_REPORT_LABELS: Record<ReportLang, ReportLabels> = {
     modeLabel: 'Payment Mode',
     noteLabel: 'Settlement Note',
     directionLabel: 'Settlement Parties',
-    attestationStateLabel: 'Attestation Status'
+    attestationStateLabel: 'Attestation Status',
+    attestationMethodLabel: 'Attestation Method'
   },
   mr: {
     farmHeaderSubtitle: `${APP_NAME} शेती हिशोब अहवाल`,
@@ -303,7 +305,8 @@ export const DEFAULT_REPORT_LABELS: Record<ReportLang, ReportLabels> = {
     modeLabel: 'पेमेंट पद्धत',
     noteLabel: 'शेरा / तपशील',
     directionLabel: 'हिशोब देवाणघेवाण',
-    attestationStateLabel: 'प्रमाणित स्थिती'
+    attestationStateLabel: 'प्रमाणित स्थिती',
+    attestationMethodLabel: 'पुष्टी माध्यम'
   }
 };
 

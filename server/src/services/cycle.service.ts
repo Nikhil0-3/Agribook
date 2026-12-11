@@ -908,6 +908,55 @@ export async function closeCycle(req: Request, cycleId: string) {
   };
 }
 
+export async function deleteOrVoidCycle(req: Request, cycleId: string, reason?: string) {
+  if (!mongoose.Types.ObjectId.isValid(cycleId)) {
+    throw new AppError(404, 'NOT_FOUND', 'Cycle not found');
+  }
+  const scope = getScope(req);
+  const cycle = await scopedOne(CropCycle, req, { _id: cycleId });
+  if (!cycle) {
+    throw new AppError(404, 'NOT_FOUND', 'Cycle not found');
+  }
+  if (cycle.status === 'settled') {
+    throw new AppError(409, 'CYCLE_SETTLED', 'A settled cycle is read-only and cannot be removed');
+  }
+
+  const [expenseCount, saleCount, attendanceCount] = await Promise.all([
+    Expense.countDocuments({ farm_id: cycle.farm_id, cycle_id: cycle._id, status: { $ne: 'void' } }),
+    Sale.countDocuments({ farm_id: cycle.farm_id, cycle_id: cycle._id, status: { $ne: 'void' } }),
+    Attendance.countDocuments({ farm_id: cycle.farm_id, cycle_id: cycle._id, status: { $ne: 'void' } })
+  ]);
+
+  if (expenseCount > 0 || saleCount > 0 || attendanceCount > 0) {
+    throw new AppError(
+      409,
+      'CYCLE_HAS_TRANSACTIONS',
+      'Cannot delete a cycle that still has active expenses, sales, or attendance rows. Reverse them or close the cycle instead.'
+    );
+  }
+
+  const before = cycle.toObject();
+  cycle.status = 'settled';
+  cycle.notes = [cycle.notes, reason ? `Archived: ${reason}` : 'Archived cleanly'].filter(Boolean).join(' | ');
+  cycle.end_date = cycle.end_date ?? new Date();
+  await cycle.save();
+
+  await recordAudit({
+    farmId: cycle.farm_id.toString(),
+    userId: scope.userId,
+    action: 'VOID_CYCLE',
+    entity: 'crop_cycles',
+    entityId: cycle._id.toString(),
+    before,
+    after: { status: cycle.status, reason: reason ?? '' },
+    source: scope.role,
+    ip: req.ip,
+    userAgent: req.get('user-agent') ?? ''
+  });
+
+  return serializeCycleBase(cycle.toObject() as unknown as Record<string, unknown>);
+}
+
 interface RawYearAggRow {
   _id: number | null;
   expense_count: number;

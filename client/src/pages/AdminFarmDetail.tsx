@@ -19,10 +19,12 @@ import {
   Button,
   Card,
   ConfirmDialog,
+  Modal,
   Select,
   Sheet,
   StatCard,
   Table,
+  Textarea,
   notify,
   type TableColumn
 } from '../components/ui';
@@ -45,6 +47,8 @@ export default function AdminFarmDetail() {
     target: ResetTargetUser;
     mode: 'pin' | 'password';
   } | null>(null);
+  const [impersonateUserId, setImpersonateUserId] = useState<string | null>(null);
+  const [impersonateReason, setImpersonateReason] = useState('');
 
   const handlePlanChange = async (plan: string) => {
     if (!detail) return;
@@ -73,9 +77,21 @@ export default function AdminFarmDetail() {
     }
   };
 
-  const handleImpersonateUser = async (userId: string) => {
+  const handleImpersonateUser = (userId: string) => {
+    setImpersonateReason('');
+    setImpersonateUserId(userId);
+  };
+
+  const handleConfirmImpersonate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!impersonateUserId || impersonateReason.trim().length < 5) return;
     try {
-      const session = await impersonate.mutateAsync(userId);
+      const session = await impersonate.mutateAsync({
+        userId: impersonateUserId,
+        reason: impersonateReason.trim()
+      });
+      setImpersonateUserId(null);
+      setImpersonateReason('');
       startImpersonation(session);
       navigate(getFirstAccessibleRoute(session.capabilities, session.user.role), {
         replace: true
@@ -166,7 +182,6 @@ export default function AdminFarmDetail() {
         )
       }
     ],
-    // eslint-disable-next-line react-hooks/exhaustive-deps
     [t, detail?.farm.is_active]
   );
 
@@ -370,6 +385,38 @@ export default function AdminFarmDetail() {
         mode={resetState?.mode ?? 'pin'}
         endpointMode="admin"
       />
+
+      <Modal
+        open={Boolean(impersonateUserId)}
+        onClose={() => setImpersonateUserId(null)}
+        title={t('adminApp.impersonateModalTitle')}
+        size="sm"
+      >
+        <form onSubmit={(e) => void handleConfirmImpersonate(e)} className="space-y-4">
+          <p className="text-sm text-ink-600">{t('adminApp.impersonateReasonHint')}</p>
+          <Textarea
+            label={t('adminApp.impersonateReasonLabel')}
+            value={impersonateReason}
+            onChange={(e) => setImpersonateReason(e.target.value)}
+            placeholder={t('adminApp.impersonateReasonPlaceholder')}
+            rows={3}
+            required
+          />
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="ghost" onClick={() => setImpersonateUserId(null)}>
+              {t('ui.cancel')}
+            </Button>
+            <Button
+              type="submit"
+              variant="primary"
+              loading={impersonate.isPending}
+              disabled={impersonateReason.trim().length < 5}
+            >
+              {t('adminApp.impersonateStartBtn')}
+            </Button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 }

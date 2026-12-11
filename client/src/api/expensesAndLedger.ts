@@ -2,7 +2,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiClient } from './client';
 import type { ApiEnvelope } from './plotsAndCycles';
 import type { LedgerEntryType } from './typesAlias';
-import { useAuthStore } from '../stores/authStore';
+import { confirmSettlementWithBiometrics } from '../lib/webauthn';
+import { ApiClientError, useAuthStore } from '../stores/authStore';
 
 export type PartnerPendingOutcome = {
   mode: 'pending';
@@ -419,11 +420,16 @@ export function useVerifyLedgerIntegrity() {
 export function useConfirmPartnershipSettlement(partnershipId: string, cycleId?: string) {
   const queryClient = useQueryClient();
   const refreshAuthContext = useAuthStore((s) => s.refreshAuthContext);
+  const accessToken = useAuthStore((s) => s.accessToken);
   return useMutation({
-    mutationFn: async (payload: { method?: string } = {}) => {
+    mutationFn: async () => {
+      if (!accessToken) {
+        throw new ApiClientError('UNAUTHENTICATED', 'Authentication required');
+      }
+      const assertion = await confirmSettlementWithBiometrics(accessToken, partnershipId);
       const res = await apiClient.post<ApiEnvelope<PartnerStatementData>>(
         `/partnerships/${partnershipId}/settlement/confirm`,
-        payload
+        { webauthn_response: assertion, method: 'webauthn' }
       );
       return res.data.data;
     },
