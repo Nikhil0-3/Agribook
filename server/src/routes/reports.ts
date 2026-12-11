@@ -8,32 +8,45 @@ import { authenticate, requireAnyCapability } from '../middleware/auth.js';
 import { recordAudit } from '../services/auditService.js';
 import {
   generateAllOrchardsPdfBuffer,
+  generateBankIncomePdfBuffer,
+  generateBulkCyclesPdfBuffer,
   generateCyclePnlPdfBuffer,
+  generateInsuranceClaimPdfBuffer,
   generateOrchardPdfBuffer,
   generatePartnerStatementPdfBuffer,
   generateReceivablesPdfBuffer,
+  generateSeasonComparisonPdfBuffer,
   generateSettlementReceiptPdfBuffer,
   generateWorkerStatementPdfBuffer
 } from '../services/pdf.service.js';
 import {
   renderAllOrchardsPrintHtml,
+  renderBankIncomePrintHtml,
+  renderBulkCyclesPrintHtml,
   renderCyclePnlPrintHtml,
+  renderInsuranceClaimPrintHtml,
   renderOrchardPrintHtml,
   renderPartnerStatementPrintHtml,
   renderReceivablesPrintHtml,
+  renderSeasonComparisonPrintHtml,
   renderSettlementReceiptPrintHtml,
   renderWorkerStatementPrintHtml
 } from '../services/printView.service.js';
 import {
   allOrchardsReport,
+  bankIncomeStatement,
+  bulkAllCyclesReport,
   cashflow,
   categorySpend,
   cyclePnl,
+  insuranceClaimReport,
   labourByEmployer,
   orchardReport,
   partnerStatement,
   receivablesReport,
+  seasonComparisonReport,
   settlementReceipt,
+  verifyStatementByHash,
   workerStatement
 } from '../services/report.service.js';
 import { compareCyclePrices } from '../services/sale.service.js';
@@ -42,6 +55,16 @@ import { AppError } from '../utils/errors.js';
 import { ok } from '../utils/respond.js';
 
 const router = Router();
+
+// Public QR verification endpoint (before authenticate)
+router.get(
+  '/verify/:hash',
+  asyncHandler(async (req, res) => {
+    const result = await verifyStatementByHash(String(req.params.hash ?? ''));
+    ok(res, result);
+  })
+);
+
 router.use(authenticate);
 
 function queryStr(req: Request, key: string): string | undefined {
@@ -102,7 +125,11 @@ async function auditPdfGeneration(
     | 'worker_statement'
     | 'receivables'
     | 'orchard'
-    | 'orchards',
+    | 'orchards'
+    | 'bank_income'
+    | 'insurance_claim'
+    | 'season_comparison'
+    | 'bulk_cycles',
   entityId: string,
   meta: Record<string, unknown>
 ): Promise<void> {
@@ -311,7 +338,7 @@ router.get(
       to: to ?? null,
       format: 'html_print'
     });
-    sendPrintHtml(res, renderPartnerStatementPrintHtml(report, lang, labels));
+    sendPrintHtml(res, await renderPartnerStatementPrintHtml(report, lang, labels));
   })
 );
 
@@ -596,6 +623,263 @@ router.get(
       format: 'html_print'
     });
     sendPrintHtml(res, renderSettlementReceiptPrintHtml(receipt, lang, labels));
+  })
+);
+
+router.get(
+  '/bank-income.pdf',
+  requireAnyCapability('report.read', 'cycle.read'),
+  asyncHandler(async (req, res) => {
+    const scope = getScope(req);
+    const cropYearRaw = queryStr(req, 'crop_year');
+    const cropYear = cropYearRaw ? Number(cropYearRaw) : undefined;
+    const lang = parseReportLang(req.query.lang);
+    const labels = queryStr(req, 'labels');
+    const download = queryStr(req, 'download') === '1';
+
+    const report = await bankIncomeStatement(req, { crop_year: cropYear });
+    if (lang === 'mr') {
+      throwMarathiPdfUnavailable(
+        '/reports',
+        `/api/v1/reports/bank-income/print${buildQuerySuffix({ crop_year: String(report.crop_year), lang: 'mr', labels })}`
+      );
+    }
+    const pdfBuffer = await generateBankIncomePdfBuffer(report, lang, labels);
+    await auditPdfGeneration(req, 'bank_income', scope.farmId ?? 'farm', {
+      lang,
+      crop_year: report.crop_year
+    });
+    sendPdf(res, pdfBuffer, `bank-income-${report.crop_year}.pdf`, download);
+  })
+);
+
+router.get(
+  '/bank-income/print',
+  requireAnyCapability('report.read', 'cycle.read'),
+  asyncHandler(async (req, res) => {
+    const scope = getScope(req);
+    const cropYearRaw = queryStr(req, 'crop_year');
+    const cropYear = cropYearRaw ? Number(cropYearRaw) : undefined;
+    const lang = parseReportLang(req.query.lang ?? 'mr');
+    const labels = queryStr(req, 'labels');
+    const report = await bankIncomeStatement(req, { crop_year: cropYear });
+    await auditPdfGeneration(req, 'bank_income', scope.farmId ?? 'farm', {
+      lang,
+      crop_year: report.crop_year,
+      format: 'html_print'
+    });
+    sendPrintHtml(res, renderBankIncomePrintHtml(report, lang, labels));
+  })
+);
+
+router.get(
+  '/bank-income',
+  requireAnyCapability('report.read', 'cycle.read'),
+  asyncHandler(async (req, res) => {
+    const cropYearRaw = queryStr(req, 'crop_year');
+    const cropYear = cropYearRaw ? Number(cropYearRaw) : undefined;
+    const report = await bankIncomeStatement(req, { crop_year: cropYear });
+    ok(res, report);
+  })
+);
+
+router.get(
+  '/insurance-claim.pdf',
+  requireAnyCapability('report.read', 'cycle.read'),
+  asyncHandler(async (req, res) => {
+    const cycleId = queryStr(req, 'cycle_id') ?? '';
+    if (!cycleId) {
+      throw new AppError(400, 'VALIDATION_FAILED', 'cycle_id query parameter is required', {
+        cycle_id: 'cycle_id is required'
+      });
+    }
+    const lang = parseReportLang(req.query.lang);
+    const labels = queryStr(req, 'labels');
+    const download = queryStr(req, 'download') === '1';
+    const report = await insuranceClaimReport(req, {
+      cycle_id: cycleId,
+      damage_description: queryStr(req, 'damage_description'),
+      damage_date: queryStr(req, 'damage_date'),
+      expected_yield_kg: queryStr(req, 'expected_yield_kg') ? Number(queryStr(req, 'expected_yield_kg')) : undefined,
+      expected_revenue_paise: queryStr(req, 'expected_revenue_paise')
+        ? Number(queryStr(req, 'expected_revenue_paise'))
+        : undefined
+    });
+    if (lang === 'mr') {
+      throwMarathiPdfUnavailable(
+        '/reports',
+        `/api/v1/reports/insurance-claim/print${buildQuerySuffix({
+          cycle_id: cycleId,
+          lang: 'mr',
+          damage_description: queryStr(req, 'damage_description'),
+          damage_date: queryStr(req, 'damage_date'),
+          expected_revenue_paise: queryStr(req, 'expected_revenue_paise'),
+          labels
+        })}`
+      );
+    }
+    const pdfBuffer = await generateInsuranceClaimPdfBuffer(report, lang, labels);
+    await auditPdfGeneration(req, 'insurance_claim', cycleId, { lang });
+    sendPdf(res, pdfBuffer, `insurance-claim-${cycleId}.pdf`, download);
+  })
+);
+
+router.get(
+  '/insurance-claim/print',
+  requireAnyCapability('report.read', 'cycle.read'),
+  asyncHandler(async (req, res) => {
+    const cycleId = queryStr(req, 'cycle_id') ?? '';
+    if (!cycleId) {
+      throw new AppError(400, 'VALIDATION_FAILED', 'cycle_id query parameter is required', {
+        cycle_id: 'cycle_id is required'
+      });
+    }
+    const lang = parseReportLang(req.query.lang ?? 'mr');
+    const labels = queryStr(req, 'labels');
+    const report = await insuranceClaimReport(req, {
+      cycle_id: cycleId,
+      damage_description: queryStr(req, 'damage_description'),
+      damage_date: queryStr(req, 'damage_date'),
+      expected_yield_kg: queryStr(req, 'expected_yield_kg') ? Number(queryStr(req, 'expected_yield_kg')) : undefined,
+      expected_revenue_paise: queryStr(req, 'expected_revenue_paise')
+        ? Number(queryStr(req, 'expected_revenue_paise'))
+        : undefined
+    });
+    await auditPdfGeneration(req, 'insurance_claim', cycleId, { lang, format: 'html_print' });
+    sendPrintHtml(res, renderInsuranceClaimPrintHtml(report, lang, labels));
+  })
+);
+
+router.get(
+  '/insurance-claim',
+  requireAnyCapability('report.read', 'cycle.read'),
+  asyncHandler(async (req, res) => {
+    const cycleId = queryStr(req, 'cycle_id') ?? '';
+    if (!cycleId) {
+      throw new AppError(400, 'VALIDATION_FAILED', 'cycle_id query parameter is required', {
+        cycle_id: 'cycle_id is required'
+      });
+    }
+    const report = await insuranceClaimReport(req, {
+      cycle_id: cycleId,
+      damage_description: queryStr(req, 'damage_description'),
+      damage_date: queryStr(req, 'damage_date'),
+      expected_yield_kg: queryStr(req, 'expected_yield_kg') ? Number(queryStr(req, 'expected_yield_kg')) : undefined,
+      expected_revenue_paise: queryStr(req, 'expected_revenue_paise')
+        ? Number(queryStr(req, 'expected_revenue_paise'))
+        : undefined
+    });
+    ok(res, report);
+  })
+);
+
+router.get(
+  '/season-comparison.pdf',
+  requireAnyCapability('report.read', 'cycle.read'),
+  asyncHandler(async (req, res) => {
+    const scope = getScope(req);
+    const lang = parseReportLang(req.query.lang);
+    const labels = queryStr(req, 'labels');
+    const download = queryStr(req, 'download') === '1';
+    const report = await seasonComparisonReport(req, {
+      plot_id: queryStr(req, 'plot_id'),
+      crop_name: queryStr(req, 'crop_name'),
+      year_a: queryStr(req, 'year_a') ? Number(queryStr(req, 'year_a')) : undefined,
+      year_b: queryStr(req, 'year_b') ? Number(queryStr(req, 'year_b')) : undefined
+    });
+    if (lang === 'mr') {
+      throwMarathiPdfUnavailable(
+        '/reports',
+        `/api/v1/reports/season-comparison/print${buildQuerySuffix({
+          plot_id: report.plot_id ?? undefined,
+          crop_name: report.crop_name,
+          year_a: String(report.year_a),
+          year_b: String(report.year_b),
+          lang: 'mr',
+          labels
+        })}`
+      );
+    }
+    const pdfBuffer = await generateSeasonComparisonPdfBuffer(report, lang, labels);
+    await auditPdfGeneration(req, 'season_comparison', scope.farmId ?? 'farm', { lang });
+    sendPdf(res, pdfBuffer, `season-comparison-${report.year_a}-vs-${report.year_b}.pdf`, download);
+  })
+);
+
+router.get(
+  '/season-comparison/print',
+  requireAnyCapability('report.read', 'cycle.read'),
+  asyncHandler(async (req, res) => {
+    const scope = getScope(req);
+    const lang = parseReportLang(req.query.lang ?? 'mr');
+    const labels = queryStr(req, 'labels');
+    const report = await seasonComparisonReport(req, {
+      plot_id: queryStr(req, 'plot_id'),
+      crop_name: queryStr(req, 'crop_name'),
+      year_a: queryStr(req, 'year_a') ? Number(queryStr(req, 'year_a')) : undefined,
+      year_b: queryStr(req, 'year_b') ? Number(queryStr(req, 'year_b')) : undefined
+    });
+    await auditPdfGeneration(req, 'season_comparison', scope.farmId ?? 'farm', {
+      lang,
+      format: 'html_print'
+    });
+    sendPrintHtml(res, renderSeasonComparisonPrintHtml(report, lang, labels));
+  })
+);
+
+router.get(
+  '/season-comparison',
+  requireAnyCapability('report.read', 'cycle.read'),
+  asyncHandler(async (req, res) => {
+    const report = await seasonComparisonReport(req, {
+      plot_id: queryStr(req, 'plot_id'),
+      crop_name: queryStr(req, 'crop_name'),
+      year_a: queryStr(req, 'year_a') ? Number(queryStr(req, 'year_a')) : undefined,
+      year_b: queryStr(req, 'year_b') ? Number(queryStr(req, 'year_b')) : undefined
+    });
+    ok(res, report);
+  })
+);
+
+router.get(
+  '/bulk-cycles.pdf',
+  requireAnyCapability('report.read', 'cycle.read'),
+  asyncHandler(async (req, res) => {
+    const scope = getScope(req);
+    const lang = parseReportLang(req.query.lang);
+    const labels = queryStr(req, 'labels');
+    const download = queryStr(req, 'download') === '1';
+
+    const payload = await bulkAllCyclesReport(req);
+    if (lang === 'mr') {
+      throwMarathiPdfUnavailable(
+        '/reports',
+        `/api/v1/reports/bulk-cycles/print${buildQuerySuffix({ lang: 'mr', labels })}`
+      );
+    }
+    const pdfBuffer = await generateBulkCyclesPdfBuffer(payload, lang, labels);
+    await auditPdfGeneration(req, 'bulk_cycles', scope.farmId ?? 'farm', {
+      lang,
+      cycles_count: payload.cycles.length
+    });
+    sendPdf(res, pdfBuffer, 'all-crop-cycles-dossier.pdf', download);
+  })
+);
+
+router.get(
+  '/bulk-cycles/print',
+  requireAnyCapability('report.read', 'cycle.read'),
+  asyncHandler(async (req, res) => {
+    const scope = getScope(req);
+    const lang = parseReportLang(req.query.lang ?? 'mr');
+    const labels = queryStr(req, 'labels');
+    const payload = await bulkAllCyclesReport(req);
+    await auditPdfGeneration(req, 'bulk_cycles', scope.farmId ?? 'farm', {
+      lang,
+      cycles_count: payload.cycles.length,
+      format: 'html_print'
+    });
+    sendPrintHtml(res, renderBulkCyclesPrintHtml(payload, lang, labels));
   })
 );
 

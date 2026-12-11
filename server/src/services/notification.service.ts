@@ -9,6 +9,7 @@ import Notification from '../db/models/Notification.js';
 import Sale from '../db/models/Sale.js';
 import User from '../db/models/User.js';
 import { AppError } from '../utils/errors.js';
+import { sendPushAlertToUser } from './push.service.js';
 
 export type WhatsAppTemplateName = 'settlement_ready' | 'wage_paid' | 'monthly_summary';
 
@@ -368,6 +369,13 @@ export async function notify(userId: string, input: NotifyInput) {
 export async function sendMonthlyOwnerSummaries(monthYm?: string): Promise<{
   month: string;
   farms_notified: number;
+  summaries: Array<{
+    farm_id: string;
+    farm_name: string;
+    report_link: string;
+    whatsapp_share_url: string;
+    push_sent: number;
+  }>;
 }> {
   const now = new Date();
   const targetYm =
@@ -379,12 +387,24 @@ export async function sendMonthlyOwnerSummaries(monthYm?: string): Promise<{
   const end = new Date(Date.UTC(Number(yStr), Number(mStr), 1, 0, 0, 0, 0));
 
   const farms = await Farm.find({ is_active: true, owner_user_id: { $ne: null } })
-    .select('_id name owner_user_id')
+    .select('_id name owner_user_id language')
     .lean();
 
-  let count = 0;
+  const baseAppUrl = (env.allowedOrigins[0] || '').replace(/\/+$/, '');
+  const summaries: Array<{
+    farm_id: string;
+    farm_name: string;
+    report_link: string;
+    whatsapp_share_url: string;
+    push_sent: number;
+  }> = [];
+
   for (const farm of farms) {
     if (!farm.owner_user_id) continue;
+    const ownerId = farm.owner_user_id.toString();
+    const ownerDoc = await User.findById(ownerId).select('language').lean();
+    const lang = ownerDoc?.language ?? farm.language ?? 'mr';
+
     const [expAgg, saleAgg] = await Promise.all([
       Expense.aggregate<{ total: number }>([
         {
@@ -408,20 +428,50 @@ export async function sendMonthlyOwnerSummaries(monthYm?: string): Promise<{
       ])
     ]);
 
-    const expRs = Math.round((expAgg[0]?.total ?? 0) / 100).toLocaleString('en-IN');
-    const revRs = Math.round((saleAgg[0]?.total ?? 0) / 100).toLocaleString('en-IN');
+    const expPaise = expAgg[0]?.total ?? 0;
+    const revPaise = saleAgg[0]?.total ?? 0;
+    const netPaise = revPaise - expPaise;
+    const expRs = Math.round(expPaise / 100).toLocaleString('en-IN');
+    const revRs = Math.round(revPaise / 100).toLocaleString('en-IN');
+    const netRs = Math.round(netPaise / 100).toLocaleString('en-IN');
 
-    await notify(farm.owner_user_id.toString(), {
+    const reportPath = `/reports?month=${encodeURIComponent(targetYm)}&year=${yStr}&mode=monthly`;
+    const fullReportUrl = baseAppUrl ? `${baseAppUrl}${reportPath}` : reportPath;
+    const title =
+      lang === 'mr'
+        ? `${farm.name}: ${targetYm} मासिक सारांश`
+        : `${farm.name} monthly summary (${targetYm})`;
+    const body =
+      lang === 'mr'
+        ? `${targetYm} खर्च: रु. ${expRs}, उत्पन्न: रु. ${revRs}, निव्वळ: रु. ${netRs}. अहवाल उघडा: ${fullReportUrl}`
+        : `${targetYm} Expenses: Rs ${expRs}, Revenue: Rs ${revRs}, Net: Rs ${netRs}. Open report: ${fullReportUrl}`;
+    const whatsappShareUrl = `https://wa.me/?text=${encodeURIComponent(`${title}\n${body}`)}`;
+
+    await notify(ownerId, {
       farmId: farm._id.toString(),
       type: 'monthly_summary',
-      title: `${farm.name} summary (${targetYm})`,
-      body: `Monthly summary for ${targetYm}: Expenses Rs ${expRs}, Revenue Rs ${revRs}.`,
-      link: '/'
+      title,
+      body,
+      link: reportPath
     });
-    count += 1;
+
+    const pushResult = await sendPushAlertToUser(ownerId, {
+      title,
+      body,
+      url: reportPath,
+      tag: `monthly-summary-${targetYm}`
+    });
+
+    summaries.push({
+      farm_id: farm._id.toString(),
+      farm_name: farm.name,
+      report_link: reportPath,
+      whatsapp_share_url: whatsappShareUrl,
+      push_sent: pushResult.sent
+    });
   }
 
-  return { month: targetYm, farms_notified: count };
+  return { month: targetYm, farms_notified: summaries.length, summaries };
 }
 
 export async function listUserNotifications(

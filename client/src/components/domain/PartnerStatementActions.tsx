@@ -230,7 +230,13 @@ export function PartnerStatementActions({ statement }: PartnerStatementActionsPr
                 </span>
               </div>
               <div className="text-[11px] text-ink-500 font-mono truncate">
-                {t('statement.integrityHeadLabel')}: {displayIntegrity.head_hash}
+                {t('statement.integrityHeadLabel')}:{' '}
+                <Link
+                  to={`/verify/${displayIntegrity.head_hash}`}
+                  className="text-brand-800 hover:underline"
+                >
+                  {displayIntegrity.head_hash}
+                </Link>
               </div>
             </>
           ) : null}

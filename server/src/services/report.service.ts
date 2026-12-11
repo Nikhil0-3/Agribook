@@ -4,7 +4,9 @@ import Attendance from '../db/models/Attendance.js';
 import CropCycle from '../db/models/CropCycle.js';
 import Expense from '../db/models/Expense.js';
 import Farm from '../db/models/Farm.js';
+import PartnerLedger from '../db/models/PartnerLedger.js';
 import Partnership from '../db/models/Partnership.js';
+import Plot from '../db/models/Plot.js';
 import Sale from '../db/models/Sale.js';
 import User from '../db/models/User.js';
 import { assertPartnerCycleAccess, getAggregateFarmMatch, getScope } from '../db/scope.js';
@@ -512,6 +514,7 @@ export interface PartnerStatementReport {
     partner_attested_method: string;
   };
   integrity: LedgerIntegrityReport;
+  farmer_name: string;
   cycle: {
     id: string;
     crop_name: string;
@@ -709,11 +712,15 @@ export async function partnerStatement(
 
   const farmDoc = doc.farm[0] ?? null;
   const cycleDoc = doc.cycle[0] ?? null;
-  const integrity = await verifyPartnerLedgerChain(doc._id.toString(), {
-    farmId: doc.farm_id.toString()
-  });
+  const [integrity, ownerDoc] = await Promise.all([
+    verifyPartnerLedgerChain(doc._id.toString(), {
+      farmId: doc.farm_id.toString()
+    }),
+    User.findOne({ farm_id: doc.farm_id, role: 'owner', is_active: true }).select('name').lean()
+  ]);
 
   return {
+    farmer_name: ownerDoc?.name ?? farmDoc?.name ?? 'Farmer',
     partnership: {
       id: doc._id.toString(),
       cycle_id: doc.cycle_id.toString(),
@@ -2197,4 +2204,601 @@ export async function allOrchardsReport(req: Request): Promise<{
   );
 
   return { farm: farmInfo, orchards };
+}
+
+export interface StatementVerificationResult {
+  verified: boolean;
+  status: string;
+  head_hash: string;
+  entry_count: number;
+  verified_count: number;
+  farm_name: string | null;
+  crop_name: string | null;
+  partner_name: string | null;
+  settlement_status: string | null;
+  attested_at: Date | null;
+  verified_at: string;
+}
+
+export async function verifyStatementByHash(rawHash: string): Promise<StatementVerificationResult> {
+  const hash = rawHash.trim().toLowerCase();
+  const checkedAt = new Date().toISOString();
+
+  if (!/^[a-f0-9]{16,128}$/.test(hash)) {
+    return {
+      verified: false,
+      status: 'Invalid verification hash format',
+      head_hash: rawHash.trim(),
+      entry_count: 0,
+      verified_count: 0,
+      farm_name: null,
+      crop_name: null,
+      partner_name: null,
+      settlement_status: null,
+      attested_at: null,
+      verified_at: checkedAt
+    };
+  }
+
+  const matchedEntry = await PartnerLedger.findOne({ record_hash: hash })
+    .select('partnership_id farm_id')
+    .lean();
+
+  if (!matchedEntry) {
+    return {
+      verified: false,
+      status: 'Statement hash not found in ledger records',
+      head_hash: hash,
+      entry_count: 0,
+      verified_count: 0,
+      farm_name: null,
+      crop_name: null,
+      partner_name: null,
+      settlement_status: null,
+      attested_at: null,
+      verified_at: checkedAt
+    };
+  }
+
+  const integrity = await verifyPartnerLedgerChain(matchedEntry.partnership_id.toString(), {
+    farmId: matchedEntry.farm_id.toString()
+  });
+  const partnership = await Partnership.findById(matchedEntry.partnership_id)
+    .select('farm_id cycle_id partner_name settlement_status partner_attested_at owner_attested_at')
+    .lean();
+
+  const [farmDoc, cycleDoc] = await Promise.all([
+    partnership?.farm_id ? Farm.findById(partnership.farm_id).select('name').lean() : null,
+    partnership?.cycle_id ? CropCycle.findById(partnership.cycle_id).select('crop_name').lean() : null
+  ]);
+
+  const matchesCurrentHead = integrity.ok && integrity.head_hash.toLowerCase() === hash;
+  return {
+    verified: matchesCurrentHead,
+    status: matchesCurrentHead
+      ? 'Statement verified'
+      : integrity.ok
+        ? 'Superseded statement hash — newer ledger entries exist on this account'
+        : 'Statement integrity alert: hash chain broken',
+    head_hash: integrity.head_hash,
+    entry_count: integrity.total_entries,
+    verified_count: integrity.verified_count,
+    farm_name: farmDoc?.name ?? null,
+    crop_name: cycleDoc?.crop_name ?? null,
+    partner_name: partnership?.partner_name ?? null,
+    settlement_status: partnership?.settlement_status || null,
+    attested_at: partnership?.partner_attested_at ?? partnership?.owner_attested_at ?? null,
+    verified_at: checkedAt
+  };
+}
+
+export interface BankIncomeCycleRow {
+  id: string;
+  crop_name: string;
+  crop_local_name: string;
+  plot_name: string;
+  area: number;
+  area_unit: string;
+  status: string;
+  gross_revenue_paise: number;
+  net_revenue_paise: number;
+  total_cost_paise: number;
+  net_surplus_paise: number;
+  attestation_state: 'attested' | 'pending' | 'disputed' | 'farmer_only';
+}
+
+export interface BankIncomeCategoryRow {
+  category_id: string;
+  category_name: string;
+  local_name: string;
+  group: string;
+  total_paise: number;
+  share_pct: number;
+}
+
+export interface BankIncomeReport {
+  crop_year: number;
+  available_years: number[];
+  farm: {
+    id: string;
+    name: string;
+    village: string;
+    district: string;
+    farmer_name: string;
+    farmer_phone: string;
+  };
+  cycles: BankIncomeCycleRow[];
+  costs_by_category: BankIncomeCategoryRow[];
+  totals: {
+    cycles_count: number;
+    gross_revenue_paise: number;
+    net_revenue_paise: number;
+    total_cost_paise: number;
+    net_surplus_paise: number;
+  };
+  attestation_summary: {
+    state: 'attested' | 'pending' | 'disputed' | 'farmer_only';
+    attested_count: number;
+    pending_count: number;
+    disputed_count: number;
+    farmer_only_count: number;
+  };
+}
+
+export async function bankIncomeStatement(
+  req: Request,
+  options: { crop_year?: number } = {}
+): Promise<BankIncomeReport> {
+  const scope = getScope(req);
+  const farmMatch = getAggregateFarmMatch(req);
+
+  const cycleFilter: Record<string, unknown> = { ...farmMatch };
+  if (scope.role === 'partner') {
+    cycleFilter._id = { $in: scope.cycleIds.map((cid) => new mongoose.Types.ObjectId(cid)) };
+  }
+
+  const [farmDoc, ownerDoc, allCycles, allPlots] = await Promise.all([
+    scope.farmId ? Farm.findById(scope.farmId).select('name village district settings').lean() : null,
+    scope.farmId
+      ? User.findOne({ farm_id: scope.farmId, role: 'owner', is_active: true })
+          .select('name phone')
+          .lean()
+      : null,
+    CropCycle.find(cycleFilter).sort({ planting_date: -1 }).lean(),
+    Plot.find({ ...farmMatch }).select('name area area_unit').lean()
+  ]);
+
+  const startMonth = farmDoc?.settings?.orchard_year_start_month ?? 4;
+  const yearSet = new Set<number>();
+  for (const c of allCycles) {
+    if (c.planting_date) {
+      yearSet.add(resolveCropYear(c.planting_date, startMonth));
+    }
+  }
+  const availableYears = Array.from(yearSet).sort((a, b) => b - a);
+  const targetYear =
+    options.crop_year && Number.isInteger(options.crop_year)
+      ? options.crop_year
+      : (availableYears[0] ?? new Date().getUTCFullYear());
+  if (!yearSet.has(targetYear)) {
+    availableYears.unshift(targetYear);
+  }
+
+  const plotMap = new Map(allPlots.map((p) => [p._id.toString(), p]));
+  const matchingCycles = allCycles.filter((c) => {
+    if (!c.planting_date) return false;
+    const cyYear = resolveCropYear(c.planting_date, startMonth);
+    return cyYear === targetYear || c.planting_date.getUTCFullYear() === targetYear;
+  });
+
+  const cycleIds = matchingCycles.map((c) => c._id);
+  const [pnls, partnerships] = await Promise.all([
+    Promise.all(matchingCycles.map((c) => cyclePnl(req, c._id.toString()))),
+    cycleIds.length > 0
+      ? Partnership.find({ ...farmMatch, cycle_id: { $in: cycleIds } })
+          .select('cycle_id settlement_status has_partnership')
+          .lean()
+      : []
+  ]);
+
+  const partnershipMap = new Map<string, string>();
+  for (const p of partnerships) {
+    partnershipMap.set(p.cycle_id.toString(), p.settlement_status || 'pending');
+  }
+
+  const catTotals = new Map<string, BankIncomeCategoryRow>();
+  let totalGross = 0;
+  let totalNetRev = 0;
+  let totalCost = 0;
+  let attestedCount = 0;
+  let pendingCount = 0;
+  let disputedCount = 0;
+  let farmerOnlyCount = 0;
+
+  const cycleRows: BankIncomeCycleRow[] = pnls.map((pnl) => {
+    totalGross += pnl.gross_revenue_paise;
+    totalNetRev += pnl.net_revenue_paise;
+    totalCost += pnl.total_cost_paise;
+
+    for (const cat of pnl.expenses_by_category) {
+      const prev = catTotals.get(cat.category_id);
+      if (prev) {
+        prev.total_paise += cat.total_paise;
+      } else {
+        catTotals.set(cat.category_id, {
+          category_id: cat.category_id,
+          category_name: cat.category_name,
+          local_name: cat.local_name,
+          group: cat.group,
+          total_paise: cat.total_paise,
+          share_pct: 0
+        });
+      }
+    }
+
+    let attestationState: BankIncomeCycleRow['attestation_state'] = 'farmer_only';
+    if (pnl.cycle.has_partnership) {
+      const pStatus = partnershipMap.get(pnl.cycle.id) ?? 'pending';
+      if (pStatus === 'attested') {
+        attestationState = 'attested';
+        attestedCount += 1;
+      } else if (pStatus === 'disputed') {
+        attestationState = 'disputed';
+        disputedCount += 1;
+      } else {
+        attestationState = 'pending';
+        pendingCount += 1;
+      }
+    } else {
+      farmerOnlyCount += 1;
+    }
+
+    const cycleObj = matchingCycles.find((c) => c._id.toString() === pnl.cycle.id);
+    const plotObj = cycleObj?.plot_id ? plotMap.get(cycleObj.plot_id.toString()) : undefined;
+
+    return {
+      id: pnl.cycle.id,
+      crop_name: pnl.cycle.crop_name,
+      crop_local_name: pnl.cycle.crop_local_name ?? '',
+      plot_name: pnl.cycle.plot_name ?? plotObj?.name ?? '-',
+      area: pnl.cycle.area ?? plotObj?.area ?? 0,
+      area_unit: pnl.cycle.area_unit ?? plotObj?.area_unit ?? 'acre',
+      status: pnl.cycle.status,
+      gross_revenue_paise: pnl.gross_revenue_paise,
+      net_revenue_paise: pnl.net_revenue_paise,
+      total_cost_paise: pnl.total_cost_paise,
+      net_surplus_paise: pnl.net_revenue_paise - pnl.total_cost_paise,
+      attestation_state: attestationState
+    };
+  });
+
+  const costsByCategory = Array.from(catTotals.values())
+    .sort((a, b) => b.total_paise - a.total_paise)
+    .map((c) => ({
+      ...c,
+      share_pct: totalCost > 0 ? Math.round((c.total_paise / totalCost) * 1000) / 10 : 0
+    }));
+
+  const overallAttestation: BankIncomeReport['attestation_summary']['state'] =
+    disputedCount > 0
+      ? 'disputed'
+      : pendingCount > 0
+        ? 'pending'
+        : attestedCount > 0
+          ? 'attested'
+          : 'farmer_only';
+
+  return {
+    crop_year: targetYear,
+    available_years: availableYears.sort((a, b) => b - a),
+    farm: {
+      id: scope.farmId ?? '',
+      name: farmDoc?.name ?? 'Farm',
+      village: farmDoc?.village ?? '',
+      district: farmDoc?.district ?? '',
+      farmer_name: ownerDoc?.name ?? farmDoc?.name ?? 'Farmer',
+      farmer_phone: ownerDoc?.phone ?? ''
+    },
+    cycles: cycleRows,
+    costs_by_category: costsByCategory,
+    totals: {
+      cycles_count: cycleRows.length,
+      gross_revenue_paise: totalGross,
+      net_revenue_paise: totalNetRev,
+      total_cost_paise: totalCost,
+      net_surplus_paise: totalNetRev - totalCost
+    },
+    attestation_summary: {
+      state: overallAttestation,
+      attested_count: attestedCount,
+      pending_count: pendingCount,
+      disputed_count: disputedCount,
+      farmer_only_count: farmerOnlyCount
+    }
+  };
+}
+
+export interface InsuranceClaimReport {
+  cycle: CyclePnlReport['cycle'];
+  farm: {
+    id: string;
+    name: string;
+    village: string;
+    district: string;
+    farmer_name: string;
+    farmer_phone: string;
+  };
+  damage_date: string;
+  damage_description: string;
+  expected_yield_kg: number;
+  realised_yield_kg: number;
+  expected_revenue_paise: number;
+  realised_revenue_paise: number;
+  estimated_loss_paise: number;
+  costs_incurred_paise: number;
+  expenses_by_category: CyclePnlCategoryRow[];
+}
+
+export async function insuranceClaimReport(
+  req: Request,
+  options: {
+    cycle_id: string;
+    damage_description?: string;
+    damage_date?: string;
+    expected_yield_kg?: number;
+    expected_revenue_paise?: number;
+  }
+): Promise<InsuranceClaimReport> {
+  const pnl = await cyclePnl(req, options.cycle_id);
+  const scope = getScope(req);
+  const ownerDoc = scope.farmId
+    ? await User.findOne({ farm_id: scope.farmId, role: 'owner', is_active: true })
+        .select('name phone')
+        .lean()
+    : null;
+
+  const expectedYieldKg =
+    options.expected_yield_kg !== undefined && Number.isFinite(options.expected_yield_kg)
+      ? Math.max(0, options.expected_yield_kg)
+      : pnl.total_harvest_kg;
+  const expectedRevenuePaise =
+    options.expected_revenue_paise !== undefined && Number.isFinite(options.expected_revenue_paise)
+      ? Math.max(0, Math.round(options.expected_revenue_paise))
+      : Math.max(pnl.total_cost_paise, pnl.net_revenue_paise);
+  const realisedRevenuePaise = pnl.net_revenue_paise;
+  const estimatedLossPaise = Math.max(0, expectedRevenuePaise - realisedRevenuePaise);
+
+  return {
+    cycle: pnl.cycle,
+    farm: {
+      id: pnl.farm?.id ?? scope.farmId ?? '',
+      name: pnl.farm?.name ?? 'Farm',
+      village: pnl.farm?.village ?? '',
+      district: pnl.farm?.district ?? '',
+      farmer_name: ownerDoc?.name ?? pnl.farm?.name ?? 'Farmer',
+      farmer_phone: ownerDoc?.phone ?? ''
+    },
+    damage_date: options.damage_date?.trim() || new Date().toISOString().slice(0, 10),
+    damage_description:
+      options.damage_description?.trim() ||
+      'Unseasonal weather / crop damage reported during standing crop stage.',
+    expected_yield_kg: expectedYieldKg,
+    realised_yield_kg: pnl.total_harvest_kg,
+    expected_revenue_paise: expectedRevenuePaise,
+    realised_revenue_paise: realisedRevenuePaise,
+    estimated_loss_paise: estimatedLossPaise,
+    costs_incurred_paise: pnl.total_cost_paise,
+    expenses_by_category: pnl.expenses_by_category
+  };
+}
+
+export interface SeasonComparisonMetricRow {
+  key: 'harvest_kg' | 'total_cost_paise' | 'net_revenue_paise' | 'net_profit_paise' | 'cost_per_kg_paise';
+  year_a_val: number;
+  year_b_val: number;
+  delta_val: number;
+  delta_pct: number | null;
+  is_money: boolean;
+}
+
+export interface SeasonComparisonReport {
+  farm: { id: string; name: string; village: string; district: string } | null;
+  plot_id: string | null;
+  plot_name: string;
+  crop_name: string;
+  crop_local_name: string;
+  year_a: number;
+  year_b: number;
+  available_plots: Array<{ id: string; name: string }>;
+  available_crops: string[];
+  available_years: number[];
+  metrics: SeasonComparisonMetricRow[];
+  summary_sentence: string;
+  summary_sentence_mr: string;
+}
+
+export async function seasonComparisonReport(
+  req: Request,
+  options: { plot_id?: string; crop_name?: string; year_a?: number; year_b?: number } = {}
+): Promise<SeasonComparisonReport> {
+  const scope = getScope(req);
+  const farmMatch = getAggregateFarmMatch(req);
+
+  const cycleFilter: Record<string, unknown> = { ...farmMatch };
+  if (scope.role === 'partner') {
+    cycleFilter._id = { $in: scope.cycleIds.map((cid) => new mongoose.Types.ObjectId(cid)) };
+  }
+
+  const [farmDoc, plots, cycles] = await Promise.all([
+    scope.farmId ? Farm.findById(scope.farmId).select('name village district settings').lean() : null,
+    Plot.find({ ...farmMatch }).select('name').sort({ name: 1 }).lean(),
+    CropCycle.find(cycleFilter).sort({ planting_date: 1 }).lean()
+  ]);
+
+  const startMonth = farmDoc?.settings?.orchard_year_start_month ?? 4;
+  const availablePlots = plots.map((p) => ({ id: p._id.toString(), name: p.name }));
+  const plotMap = new Map(availablePlots.map((p) => [p.id, p.name]));
+
+  const chosenPlotId = options.plot_id?.trim() || (cycles[0]?.plot_id ? cycles[0].plot_id.toString() : '');
+  const cyclesOnPlot = chosenPlotId
+    ? cycles.filter((c) => c.plot_id?.toString() === chosenPlotId)
+    : cycles;
+  const cropSet = Array.from(new Set(cyclesOnPlot.map((c) => c.crop_name).filter(Boolean)));
+  const chosenCrop = options.crop_name?.trim() || cropSet[0] || cycles[0]?.crop_name || '';
+
+  const matchedCycles = cyclesOnPlot.filter(
+    (c) => !chosenCrop || c.crop_name.toLowerCase() === chosenCrop.toLowerCase()
+  );
+
+  // Collect year buckets from either multi-year orchard metrics OR matching batch cycles
+  interface YearBucket {
+    crop_year: number;
+    harvest_kg: number;
+    total_cost_paise: number;
+    net_revenue_paise: number;
+    net_profit_paise: number;
+    cost_per_kg_paise: number;
+  }
+  const bucketMap = new Map<number, YearBucket>();
+
+  for (const cy of matchedCycles) {
+    if (cy.mode === 'orchard') {
+      const years = await getCycleYearsByScope(farmMatch, cy._id.toString());
+      for (const yr of years) {
+        const existing = bucketMap.get(yr.crop_year) ?? {
+          crop_year: yr.crop_year,
+          harvest_kg: 0,
+          total_cost_paise: 0,
+          net_revenue_paise: 0,
+          net_profit_paise: 0,
+          cost_per_kg_paise: 0
+        };
+        existing.harvest_kg += yr.harvest_kg;
+        existing.total_cost_paise += yr.total_expenses_paise;
+        existing.net_revenue_paise += yr.total_revenue_paise;
+        existing.net_profit_paise += yr.net_paise;
+        existing.cost_per_kg_paise =
+          existing.harvest_kg > 0 ? Math.round(existing.total_cost_paise / existing.harvest_kg) : 0;
+        bucketMap.set(yr.crop_year, existing);
+      }
+    } else {
+      const pnl = await cyclePnl(req, cy._id.toString());
+      const yrNum = cy.planting_date ? resolveCropYear(cy.planting_date, startMonth) : new Date().getUTCFullYear();
+      const existing = bucketMap.get(yrNum) ?? {
+        crop_year: yrNum,
+        harvest_kg: 0,
+        total_cost_paise: 0,
+        net_revenue_paise: 0,
+        net_profit_paise: 0,
+        cost_per_kg_paise: 0
+      };
+      existing.harvest_kg += pnl.total_harvest_kg;
+      existing.total_cost_paise += pnl.total_cost_paise;
+      existing.net_revenue_paise += pnl.net_revenue_paise;
+      existing.net_profit_paise += pnl.gross_profit_paise;
+      existing.cost_per_kg_paise =
+        existing.harvest_kg > 0 ? Math.round(existing.total_cost_paise / existing.harvest_kg) : 0;
+      bucketMap.set(yrNum, existing);
+    }
+  }
+
+  const availableYears = Array.from(bucketMap.keys()).sort((a, b) => a - b);
+  const yearB =
+    options.year_b && Number.isInteger(options.year_b)
+      ? options.year_b
+      : (availableYears[availableYears.length - 1] ?? new Date().getUTCFullYear());
+  const yearA =
+    options.year_a && Number.isInteger(options.year_a)
+      ? options.year_a
+      : (availableYears.length >= 2 ? availableYears[availableYears.length - 2]! : yearB - 1);
+
+  const emptyBucket = (y: number): YearBucket => ({
+    crop_year: y,
+    harvest_kg: 0,
+    total_cost_paise: 0,
+    net_revenue_paise: 0,
+    net_profit_paise: 0,
+    cost_per_kg_paise: 0
+  });
+
+  const a = bucketMap.get(yearA) ?? emptyBucket(yearA);
+  const b = bucketMap.get(yearB) ?? emptyBucket(yearB);
+
+  const makeRow = (
+    key: SeasonComparisonMetricRow['key'],
+    aVal: number,
+    bVal: number,
+    isMoney: boolean
+  ): SeasonComparisonMetricRow => {
+    const delta = bVal - aVal;
+    const pct = aVal !== 0 ? Math.round((delta / Math.abs(aVal)) * 1000) / 10 : null;
+    return { key, year_a_val: aVal, year_b_val: bVal, delta_val: delta, delta_pct: pct, is_money: isMoney };
+  };
+
+  const metrics: SeasonComparisonMetricRow[] = [
+    makeRow('harvest_kg', a.harvest_kg, b.harvest_kg, false),
+    makeRow('total_cost_paise', a.total_cost_paise, b.total_cost_paise, true),
+    makeRow('net_revenue_paise', a.net_revenue_paise, b.net_revenue_paise, true),
+    makeRow('net_profit_paise', a.net_profit_paise, b.net_profit_paise, true),
+    makeRow('cost_per_kg_paise', a.cost_per_kg_paise, b.cost_per_kg_paise, true)
+  ];
+
+  const netRow = metrics[3]!;
+  const netVerbEn = netRow.delta_val >= 0 ? 'increased' : 'decreased';
+  const netVerbMr = netRow.delta_val >= 0 ? 'वाढला' : 'कमी झाला';
+  const pctSuffix = netRow.delta_pct !== null ? ` (${netRow.delta_pct >= 0 ? '+' : ''}${netRow.delta_pct}%)` : '';
+  const absDeltaFormatted = formatRupeesFromPaise(Math.abs(netRow.delta_val));
+  const absDeltaMr = absDeltaFormatted.replace(/^Rs\s+/, 'रु. ');
+  const plotLabel = plotMap.get(chosenPlotId) ?? 'Plot';
+
+  const summarySentence = `${chosenCrop || 'Crop'} (${plotLabel}): Net profit ${netVerbEn} by ${absDeltaFormatted}${pctSuffix} from ${yearA} to ${yearB}.`;
+  const summarySentenceMr = `${chosenCrop || 'पीक'} (${plotLabel}): ${yearA} च्या तुलनेत ${yearB} मध्ये निव्वळ नफा ${absDeltaMr}${pctSuffix} ने ${netVerbMr}.`;
+
+  return {
+    farm: farmDoc
+      ? { id: farmDoc._id.toString(), name: farmDoc.name, village: farmDoc.village ?? '', district: farmDoc.district ?? '' }
+      : null,
+    plot_id: chosenPlotId || null,
+    plot_name: plotLabel,
+    crop_name: chosenCrop,
+    crop_local_name: '',
+    year_a: yearA,
+    year_b: yearB,
+    available_plots: availablePlots,
+    available_crops: cropSet,
+    available_years: availableYears,
+    metrics,
+    summary_sentence: summarySentence,
+    summary_sentence_mr: summarySentenceMr
+  };
+}
+
+export interface BulkAllCyclesReport {
+  farm: { id: string; name: string; village: string; district: string } | null;
+  generated_at: Date;
+  cycles: CyclePnlReport[];
+}
+
+export async function bulkAllCyclesReport(req: Request): Promise<BulkAllCyclesReport> {
+  const scope = getScope(req);
+  const farmMatch = getAggregateFarmMatch(req);
+
+  const cycleFilter: Record<string, unknown> = { ...farmMatch };
+  if (scope.role === 'partner') {
+    cycleFilter._id = { $in: scope.cycleIds.map((cid) => new mongoose.Types.ObjectId(cid)) };
+  }
+
+  const [farmDoc, cycles] = await Promise.all([
+    scope.farmId ? Farm.findById(scope.farmId).select('name village district').lean() : null,
+    CropCycle.find(cycleFilter).sort({ planting_date: -1 }).lean()
+  ]);
+
+  const reports = await Promise.all(cycles.map((c) => cyclePnl(req, c._id.toString())));
+  return {
+    farm: farmDoc
+      ? { id: farmDoc._id.toString(), name: farmDoc.name, village: farmDoc.village ?? '', district: farmDoc.district ?? '' }
+      : null,
+    generated_at: new Date(),
+    cycles: reports
+  };
 }

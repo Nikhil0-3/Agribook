@@ -13,7 +13,15 @@ import { openAndPrintAsyncHtml, openAsyncUrl, printHtmlInIframe } from '../../li
 import { Button, Modal, notify } from '../ui';
 
 export interface ReportPreviewTarget {
-  type: 'cycle' | 'partner' | 'worker' | 'receivables';
+  type:
+    | 'cycle'
+    | 'partner'
+    | 'worker'
+    | 'receivables'
+    | 'bank-income'
+    | 'insurance-claim'
+    | 'season-comparison'
+    | 'bulk-cycles';
   entityId?: string;
   pdfPath: string;
   filename: string;
@@ -21,6 +29,7 @@ export interface ReportPreviewTarget {
   shareHeadline: string;
   from?: string;
   to?: string;
+  extraParams?: Record<string, string | undefined>;
 }
 
 export interface ReportPreviewModalProps {
@@ -70,6 +79,7 @@ export function ReportPreviewModal({ open, target, onClose }: ReportPreviewModal
             lang: 'mr',
             from: target.from,
             to: target.to,
+            extraParams: target.extraParams,
             labels: buildPdfLabelsDict(t)
           });
           if (cancelled) return;
@@ -82,6 +92,7 @@ export function ReportPreviewModal({ open, target, onClose }: ReportPreviewModal
             lang,
             from: target.from,
             to: target.to,
+            extraParams: target.extraParams,
             labels: buildPdfLabelsDict(t)
           });
           if (cancelled) return;
@@ -90,17 +101,24 @@ export function ReportPreviewModal({ open, target, onClose }: ReportPreviewModal
           setBlobUrl(createdUrl);
         }
 
-        try {
-          const link = await requestReportShareLink({
-            type: target.type,
-            entity_id: target.entityId,
-            lang,
-            from: target.from,
-            to: target.to
-          });
-          if (!cancelled) setShareUrl(link);
-        } catch {
-          // Share link is optional; user can still preview and download
+        if (
+          target.type === 'cycle' ||
+          target.type === 'partner' ||
+          target.type === 'worker' ||
+          target.type === 'receivables'
+        ) {
+          try {
+            const link = await requestReportShareLink({
+              type: target.type,
+              entity_id: target.entityId,
+              lang,
+              from: target.from,
+              to: target.to
+            });
+            if (!cancelled) setShareUrl(link);
+          } catch {
+            // Share link is optional; user can still preview and download
+          }
         }
       } catch (err) {
         if (!cancelled) {
@@ -149,6 +167,7 @@ export function ReportPreviewModal({ open, target, onClose }: ReportPreviewModal
             lang: 'mr',
             from: target.from,
             to: target.to,
+            extraParams: target.extraParams,
             labels: buildPdfLabelsDict(t)
           }),
         { loadingMessage: t('reportsPage.generatingPreview') }
@@ -156,14 +175,20 @@ export function ReportPreviewModal({ open, target, onClose }: ReportPreviewModal
     }
   };
 
+  const supportsSignedShare =
+    target?.type === 'cycle' ||
+    target?.type === 'partner' ||
+    target?.type === 'worker' ||
+    target?.type === 'receivables';
+
   const ensureShareMessage = async (): Promise<string> => {
     if (!target) return '';
     let link = shareUrl;
-    if (!link) {
+    if (!link && supportsSignedShare) {
       setSharing(true);
       try {
         link = await requestReportShareLink({
-          type: target.type,
+          type: target.type as 'cycle' | 'partner' | 'worker' | 'receivables',
           entity_id: target.entityId,
           lang,
           from: target.from,
@@ -173,6 +198,9 @@ export function ReportPreviewModal({ open, target, onClose }: ReportPreviewModal
       } finally {
         setSharing(false);
       }
+    }
+    if (!link) {
+      link = typeof window !== 'undefined' ? window.location.href : '';
     }
     return t('reportsPage.whatsappMessageTemplate', {
       title: target.shareHeadline,

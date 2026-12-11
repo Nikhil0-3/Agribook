@@ -1,12 +1,17 @@
 import { APP_NAME } from '../config/brand.js';
 import { resolveReportLabels, type ReportLang, type ReportLabels } from '../config/reportLabels.js';
 import { getBrandLogoDataUri } from '../utils/brandAssets.js';
+import { buildStatementVerifyUrl, generateQrSvgString } from '../utils/qr.js';
 import { formatPdfDate, formatPdfMoney } from './pdf.service.js';
 import type {
+  BankIncomeReport,
+  BulkAllCyclesReport,
   CyclePnlReport,
+  InsuranceClaimReport,
   OrchardPdfReport,
   PartnerStatementReport,
   ReceivablesReportResult,
+  SeasonComparisonReport,
   SettlementReceiptReport,
   WorkerStatementReport
 } from './report.service.js';
@@ -59,7 +64,7 @@ function renderTableHtml(
         .join('')}</tr></tfoot>`
     : '';
 
-  return `<table><thead><tr>${ths}</tr></thead><tbody>${bodyRows}</tbody>${tfoot}</table>`;
+  return `<div class="table-wrap"><table><thead><tr>${ths}</tr></thead><tbody>${bodyRows}</tbody>${tfoot}</table></div>`;
 }
 
 function renderKpiStripHtml(items: Array<{ label: string; value: string; emphasis?: boolean }>): string {
@@ -235,10 +240,11 @@ function wrapPrintDocument(options: {
     .callout.warn { background: #FDF3E7; border-color: #EED2A4; color: #8A5300; }
     .callout.negative { background: #FDF1EE; border-color: #E5B7AB; color: #A8492B; }
     .callout-label { font-size: 11px; font-weight: 400; color: #55655C; margin-bottom: 3px; }
+    .table-wrap { width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; margin-bottom: 14px; }
     table {
       width: 100%;
       border-collapse: collapse;
-      margin-bottom: 14px;
+      margin-bottom: 0;
       font-size: 12px;
       break-inside: avoid;
     }
@@ -268,12 +274,36 @@ function wrapPrintDocument(options: {
     .signatures {
       display: flex;
       justify-content: space-between;
+      gap: 24px;
       margin-top: 26px;
       padding-top: 12px;
       border-top: 1px dashed #D9CEBC;
       color: #55655C;
       font-size: 12px;
     }
+    .sig-block {
+      flex: 1;
+      min-width: 180px;
+    }
+    .sig-line {
+      border-bottom: 1px solid #8A968E;
+      height: 28px;
+      margin-bottom: 6px;
+    }
+    .sig-name { font-weight: 700; color: #10201A; }
+    .sig-date { font-size: 11px; color: #55655C; margin-top: 2px; }
+    .qr-verify-box {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 8px 12px;
+      border: 1px solid #D9CEBC;
+      border-radius: 6px;
+      background: #FAF8F3;
+      margin-top: 14px;
+    }
+    .qr-verify-box svg { width: 72px; height: 72px; flex-shrink: 0; }
+    .qr-verify-meta { font-size: 11px; color: #10201A; word-break: break-all; }
     .doc-footer {
       margin-top: 16px;
       padding-top: 8px;
@@ -281,13 +311,23 @@ function wrapPrintDocument(options: {
       font-size: 11px;
       color: #55655C;
       display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
       justify-content: space-between;
     }
     .page-break { page-break-before: always; break-before: page; margin-top: 18px; }
     .muted { color: #55655C; font-size: 12px; }
+    @media screen and (max-width: 640px) {
+      .sheet { margin: 8px; padding: 12px; }
+      .brand-header { flex-direction: column; align-items: flex-start; padding: 10px 12px; }
+      .signatures { flex-direction: column; gap: 16px; }
+      .toolbar { padding: 10px 12px; }
+      .print-btn { width: 100%; }
+    }
     @media print {
       body { background: #FFFFFF; font-size: 11px; }
       .no-print { display: none !important; }
+      .table-wrap { overflow: visible; }
       .sheet {
         margin: 0;
         border: 0;
@@ -314,12 +354,14 @@ function wrapPrintDocument(options: {
 </html>`;
 }
 
-export function renderPartnerStatementPrintHtml(
+export async function renderPartnerStatementPrintHtml(
   report: PartnerStatementReport,
   lang: ReportLang,
   customLabels?: unknown
-): string {
+): Promise<string> {
   const labels = resolveReportLabels(lang, customLabels);
+  const verifyUrl = buildStatementVerifyUrl(report.integrity.head_hash);
+  const qrSvg = await generateQrSvgString(verifyUrl);
   const farmLoc = [report.farm?.village, report.farm?.district].filter(Boolean).join(', ');
   const periodStr =
     report.period.from || report.period.to
@@ -386,9 +428,25 @@ export function renderPartnerStatementPrintHtml(
       <div>${escapeHtml(closingText)}</div>
       <div style="margin-top:6px;font-size:12px;color:${report.balance_paise < 0 ? '#A8492B' : '#1F5B3A'};">${escapeHtml(attestationLine)}</div>
     </div>`,
+    `<div class="qr-verify-box">
+      ${qrSvg}
+      <div class="qr-verify-meta">
+        <div style="font-weight:700;">${escapeHtml(labels.scanQrToVerifyLabel)}</div>
+        <div>${escapeHtml(verifyUrl)}</div>
+        <div class="muted">${escapeHtml(integrityLine)}</div>
+      </div>
+    </div>`,
     `<div class="signatures">
-      <span>${escapeHtml(labels.farmerSignature)}</span>
-      <span>${escapeHtml(labels.partnerSignature)}</span>
+      <div class="sig-block">
+        <div class="sig-line"></div>
+        <div class="sig-name">${escapeHtml(labels.farmerSignature)}: ${escapeHtml(report.farmer_name)}</div>
+        <div class="sig-date">${escapeHtml(labels.signatureDateLabel)}</div>
+      </div>
+      <div class="sig-block">
+        <div class="sig-line"></div>
+        <div class="sig-name">${escapeHtml(labels.partnerSignature)}: ${escapeHtml(report.partnership.partner_name)}</div>
+        <div class="sig-date">${escapeHtml(labels.signatureDateLabel)}</div>
+      </div>
     </div>`
   ].join('\n');
 
@@ -937,14 +995,317 @@ export function renderSettlementReceiptPrintHtml(
       ]
     ),
     `<div class="signatures" style="margin-top:42px;">
-      <span>${escapeHtml(labels.farmerSignature)} (${escapeHtml(receipt.farmer_name)})</span>
-      <span>${escapeHtml(labels.partnerSignature)} (${escapeHtml(receipt.partner_name)})</span>
+      <div class="sig-block">
+        <div class="sig-line"></div>
+        <div class="sig-name">${escapeHtml(labels.farmerSignature)} (${escapeHtml(receipt.farmer_name)})</div>
+        <div class="sig-date">${escapeHtml(labels.signatureDateLabel)}</div>
+      </div>
+      <div class="sig-block">
+        <div class="sig-line"></div>
+        <div class="sig-name">${escapeHtml(labels.partnerSignature)} (${escapeHtml(receipt.partner_name)})</div>
+        <div class="sig-date">${escapeHtml(labels.signatureDateLabel)}</div>
+      </div>
     </div>`
   ].join('\n');
 
   return wrapPrintDocument({
     lang,
     title: `${labels.settlementReceiptTitle} — ${receipt.partner_name}`,
+    labels,
+    bodyHtml
+  });
+}
+
+export function renderBankIncomePrintHtml(
+  report: BankIncomeReport,
+  lang: ReportLang,
+  customLabels?: unknown
+): string {
+  const labels = resolveReportLabels(lang, customLabels);
+  const farmLoc = [report.farm.village, report.farm.district].filter(Boolean).join(', ');
+  const attestLabel =
+    report.attestation_summary.state === 'attested'
+      ? labels.attestedBothPartiesLabel
+      : report.attestation_summary.state === 'pending'
+        ? labels.awaitingPartnerConfirmationLabel
+        : report.attestation_summary.state === 'disputed'
+          ? labels.disputedSettlementLabel
+          : lang === 'mr'
+            ? 'वैयक्तिक शेतकरी खाते (एकल)'
+            : 'Sole Proprietor (Farmer-only)';
+
+  const bodyHtml = [
+    renderBannerHtml({
+      farmName: report.farm.name || APP_NAME,
+      farmLocation: farmLoc,
+      title: labels.bankIncomeTitle,
+      subtitle: `${labels.bankIncomeSubtitle}  •  ${labels.financialYearLabel}: ${report.crop_year}`
+    }),
+    renderKpiStripHtml([
+      { label: labels.applicantFarmerLabel, value: report.farm.farmer_name },
+      { label: labels.contactPhoneLabel, value: report.farm.farmer_phone || '-' },
+      { label: labels.farmVillageLabel, value: farmLoc || '-' }
+    ]),
+    renderKpiStripHtml([
+      { label: labels.grossRevenueLabel, value: formatPdfMoney(report.totals.gross_revenue_paise, lang) },
+      { label: labels.totalCostLabel, value: formatPdfMoney(report.totals.total_cost_paise, lang) },
+      { label: labels.netSurplusLabel, value: formatPdfMoney(report.totals.net_surplus_paise, lang), emphasis: true },
+      { label: labels.attestationStateLabel, value: attestLabel }
+    ]),
+    `<h2>${escapeHtml(labels.cropLabel)}</h2>`,
+    renderTableHtml(
+      [
+        { label: labels.colCrop },
+        { label: labels.cultivatedAreaLabel },
+        { label: labels.grossRevenueLabel, align: 'right' },
+        { label: labels.totalCostLabel, align: 'right' },
+        { label: labels.netSurplusLabel, align: 'right' }
+      ],
+      report.cycles.map((c) => [
+        `${lang === 'mr' && c.crop_local_name ? c.crop_local_name : c.crop_name} (${c.plot_name})`,
+        `${c.area} ${c.area_unit}`,
+        formatPdfMoney(c.net_revenue_paise, lang),
+        formatPdfMoney(c.total_cost_paise, lang),
+        formatPdfMoney(c.net_surplus_paise, lang)
+      ]),
+      [
+        `${labels.totalLabel} (${report.cycles.length})`,
+        '',
+        formatPdfMoney(report.totals.net_revenue_paise, lang),
+        formatPdfMoney(report.totals.total_cost_paise, lang),
+        formatPdfMoney(report.totals.net_surplus_paise, lang)
+      ]
+    ),
+    report.costs_by_category.length > 0
+      ? `<h2>${escapeHtml(labels.operatingExpenditureTitle)}</h2>
+         ${renderTableHtml(
+           [
+             { label: labels.colCategory },
+             { label: labels.colGroup },
+             { label: labels.colSharePct, align: 'right' },
+             { label: labels.colAmount, align: 'right' }
+           ],
+           report.costs_by_category.map((c) => [
+             lang === 'mr' && c.local_name ? c.local_name : c.category_name,
+             c.group,
+             `${c.share_pct.toFixed(1)}%`,
+             formatPdfMoney(c.total_paise, lang)
+           ]),
+           [labels.totalLabel, '', '100.0%', formatPdfMoney(report.totals.total_cost_paise, lang)]
+         )}`
+      : ''
+  ].join('\n');
+
+  return wrapPrintDocument({
+    lang,
+    title: `${labels.bankIncomeTitle} (${report.crop_year})`,
+    labels,
+    bodyHtml,
+    integrityLine: labels.bankCertificationNote
+  });
+}
+
+export function renderInsuranceClaimPrintHtml(
+  report: InsuranceClaimReport,
+  lang: ReportLang,
+  customLabels?: unknown
+): string {
+  const labels = resolveReportLabels(lang, customLabels);
+  const farmLoc = [report.farm.village, report.farm.district].filter(Boolean).join(', ');
+  const cropDisplay =
+    lang === 'mr' && report.cycle.crop_local_name ? report.cycle.crop_local_name : report.cycle.crop_name;
+
+  const bodyHtml = [
+    renderBannerHtml({
+      farmName: report.farm.name || APP_NAME,
+      farmLocation: farmLoc,
+      title: labels.insuranceClaimTitle,
+      subtitle: `${labels.cropLabel}: ${cropDisplay} (${report.cycle.plot_name ?? '-'})  •  ${labels.damageDateLabel}: ${formatPdfDate(report.damage_date)}`
+    }),
+    renderKpiStripHtml([
+      { label: labels.applicantFarmerLabel, value: `${report.farm.farmer_name} (${report.farm.farmer_phone || '-'})` },
+      { label: labels.cultivatedAreaLabel, value: `${report.cycle.area} ${report.cycle.area_unit}` },
+      { label: labels.sowingDateLabel, value: formatPdfDate(report.cycle.planting_date) }
+    ]),
+    renderKpiStripHtml([
+      { label: labels.costsIncurredLabel, value: formatPdfMoney(report.costs_incurred_paise, lang) },
+      { label: labels.expectedRevenueLabel, value: formatPdfMoney(report.expected_revenue_paise, lang) },
+      { label: labels.realisedRevenueLabel, value: formatPdfMoney(report.realised_revenue_paise, lang) },
+      { label: labels.estimatedLossLabel, value: formatPdfMoney(report.estimated_loss_paise, lang), emphasis: true }
+    ]),
+    `<div class="callout warn">
+      <div class="callout-label">${escapeHtml(labels.damageDescriptionLabel)}</div>
+      <div>${escapeHtml(report.damage_description)}</div>
+    </div>`,
+    `<h2>${escapeHtml(labels.operatingExpenditureTitle)}</h2>`,
+    renderTableHtml(
+      [
+        { label: labels.colCategory },
+        { label: labels.colGroup },
+        { label: labels.colSharePct, align: 'right' },
+        { label: labels.colAmount, align: 'right' }
+      ],
+      report.expenses_by_category.map((c) => [
+        lang === 'mr' && c.local_name ? c.local_name : c.category_name,
+        c.group,
+        `${c.share_pct.toFixed(1)}%`,
+        formatPdfMoney(c.total_paise, lang)
+      ]),
+      [labels.totalLabel, '', '100.0%', formatPdfMoney(report.costs_incurred_paise, lang)]
+    ),
+    `<div class="signatures">
+      <div class="sig-block">
+        <div class="sig-line"></div>
+        <div class="sig-name">${escapeHtml(labels.farmerSignature)}: ${escapeHtml(report.farm.farmer_name)}</div>
+        <div class="sig-date">${escapeHtml(labels.signatureDateLabel)}</div>
+      </div>
+    </div>`
+  ].join('\n');
+
+  return wrapPrintDocument({
+    lang,
+    title: `${labels.insuranceClaimTitle} — ${cropDisplay}`,
+    labels,
+    bodyHtml
+  });
+}
+
+export function renderSeasonComparisonPrintHtml(
+  report: SeasonComparisonReport,
+  lang: ReportLang,
+  customLabels?: unknown
+): string {
+  const labels = resolveReportLabels(lang, customLabels);
+  const farmLoc = [report.farm?.village, report.farm?.district].filter(Boolean).join(', ');
+  const metricNameMap: Record<SeasonComparisonReport['metrics'][number]['key'], string> = {
+    harvest_kg: labels.harvestedWeightLabel,
+    total_cost_paise: labels.totalCostLabel,
+    net_revenue_paise: labels.netRevenueLabel,
+    net_profit_paise: labels.netSurplusLabel,
+    cost_per_kg_paise: labels.costPerKgLabel
+  };
+
+  const bodyHtml = [
+    renderBannerHtml({
+      farmName: report.farm?.name ?? APP_NAME,
+      farmLocation: farmLoc,
+      title: labels.seasonComparisonTitle,
+      subtitle: `${report.crop_name} (${report.plot_name})  •  ${report.year_a} vs ${report.year_b}`
+    }),
+    renderTableHtml(
+      [
+        { label: labels.metricLabel },
+        { label: `${labels.priorYearLabel} (${report.year_a})`, align: 'right' },
+        { label: `${labels.currentYearLabel} (${report.year_b})`, align: 'right' },
+        { label: labels.deltaLabel, align: 'right' }
+      ],
+      report.metrics.map((m) => {
+        const fmtVal = (v: number) => (m.is_money ? formatPdfMoney(v, lang) : `${v} kg`);
+        const sign = m.delta_val > 0 ? '+' : '';
+        const pctStr = m.delta_pct !== null ? ` (${m.delta_pct > 0 ? '+' : ''}${m.delta_pct}%)` : '';
+        return [
+          metricNameMap[m.key],
+          fmtVal(m.year_a_val),
+          fmtVal(m.year_b_val),
+          `${sign}${fmtVal(m.delta_val)}${pctStr}`
+        ];
+      })
+    ),
+    `<div class="callout ok">${escapeHtml(
+      lang === 'mr' ? report.summary_sentence_mr : report.summary_sentence
+    )}</div>`
+  ].join('\n');
+
+  return wrapPrintDocument({
+    lang,
+    title: `${labels.seasonComparisonTitle} — ${report.crop_name}`,
+    labels,
+    bodyHtml
+  });
+}
+
+export function renderBulkCyclesPrintHtml(
+  payload: BulkAllCyclesReport,
+  lang: ReportLang,
+  customLabels?: unknown
+): string {
+  const labels = resolveReportLabels(lang, customLabels);
+  const farmLoc = [payload.farm?.village, payload.farm?.district].filter(Boolean).join(', ');
+
+  const tocTable = renderTableHtml(
+    [
+      { label: '#' },
+      { label: labels.cycleTitleCol },
+      { label: labels.statusLabel },
+      { label: labels.totalCostLabel, align: 'right' },
+      { label: labels.netRevenueLabel, align: 'right' },
+      { label: labels.grossProfitLabel, align: 'right' }
+    ],
+    payload.cycles.map((c, idx) => [
+      String(idx + 1),
+      `${lang === 'mr' && c.cycle.crop_local_name ? c.cycle.crop_local_name : c.cycle.crop_name}${
+        c.cycle.plot_name ? ` (${c.cycle.plot_name})` : ''
+      }`,
+      c.cycle.season_label || c.cycle.status,
+      formatPdfMoney(c.total_cost_paise, lang),
+      formatPdfMoney(c.net_revenue_paise, lang),
+      formatPdfMoney(c.gross_profit_paise, lang)
+    ])
+  );
+
+  const cycleBlocks = payload.cycles
+    .map((report) => {
+      const cropDisplay =
+        lang === 'mr' && report.cycle.crop_local_name ? report.cycle.crop_local_name : report.cycle.crop_name;
+      const cats = report.has_expenses
+        ? renderTableHtml(
+            [
+              { label: labels.colCategory },
+              { label: labels.colGroup },
+              { label: labels.colSharePct, align: 'right' },
+              { label: labels.colAmount, align: 'right' }
+            ],
+            report.expenses_by_category.map((c) => [
+              lang === 'mr' && c.local_name ? c.local_name : c.category_name,
+              c.group,
+              `${c.share_pct.toFixed(1)}%`,
+              formatPdfMoney(c.total_paise, lang)
+            ]),
+            [labels.totalLabel, '', '100.0%', formatPdfMoney(report.total_cost_paise, lang)]
+          )
+        : `<p class="muted">${escapeHtml(labels.noExpensesTitle)}</p>`;
+
+      return `<div class="page-break">
+        ${renderBannerHtml({
+          farmName: report.farm?.name ?? APP_NAME,
+          farmLocation: farmLoc,
+          title: `${labels.cyclePnlTitle} — ${cropDisplay}`,
+          subtitle: [report.cycle.plot_name, report.cycle.season_label, report.cycle.status].filter(Boolean).join(' • ')
+        })}
+        ${renderKpiStripHtml([
+          { label: labels.netRevenueLabel, value: formatPdfMoney(report.net_revenue_paise, lang) },
+          { label: labels.totalCostLabel, value: formatPdfMoney(report.total_cost_paise, lang) },
+          { label: labels.grossProfitLabel, value: formatPdfMoney(report.gross_profit_paise, lang), emphasis: true }
+        ])}
+        ${cats}
+      </div>`;
+    })
+    .join('\n');
+
+  const bodyHtml = [
+    renderBannerHtml({
+      farmName: payload.farm?.name ?? APP_NAME,
+      farmLocation: farmLoc,
+      title: labels.bulkCyclesTitle,
+      subtitle: `${labels.contentsPageTitle} (${payload.cycles.length})`
+    }),
+    tocTable,
+    cycleBlocks
+  ].join('\n');
+
+  return wrapPrintDocument({
+    lang,
+    title: labels.bulkCyclesTitle,
     labels,
     bodyHtml
   });

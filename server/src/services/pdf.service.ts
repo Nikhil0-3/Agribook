@@ -3,11 +3,16 @@ import { APP_NAME } from '../config/brand.js';
 import { resolveReportLabels, type ReportLang, type ReportLabels } from '../config/reportLabels.js';
 import { resolveBrandLogoPath, resolveServerAssetPath } from '../utils/brandAssets.js';
 import { AppError } from '../utils/errors.js';
+import { buildStatementVerifyUrl, generateQrPngBuffer } from '../utils/qr.js';
 import type {
+  BankIncomeReport,
+  BulkAllCyclesReport,
   CyclePnlReport,
+  InsuranceClaimReport,
   OrchardPdfReport,
   PartnerStatementReport,
   ReceivablesReportResult,
+  SeasonComparisonReport,
   SettlementReceiptReport,
   WorkerStatementReport
 } from './report.service.js';
@@ -461,14 +466,16 @@ function assertEnglishPdfOnly(lang: ReportLang): void {
   }
 }
 
-export async function generateCyclePnlPdfBuffer(
+function appendCyclePnlToDoc(
+  doc: PDFKit.PDFDocument,
   report: CyclePnlReport,
+  labels: ReportLabels,
   lang: ReportLang,
-  customLabels?: unknown
-): Promise<Buffer> {
-  assertEnglishPdfOnly(lang);
-  const labels = resolveReportLabels(lang, customLabels);
-  const doc = createDocContext();
+  addLeadingPageBreak: boolean
+): void {
+  if (addLeadingPageBreak) {
+    doc.addPage();
+  }
 
   const farmLoc = [report.farm?.village, report.farm?.district].filter(Boolean).join(', ');
   const cropDisplay =
@@ -508,7 +515,7 @@ export async function generateCyclePnlPdfBuffer(
       color: '#55655C',
       width: CONTENT_WIDTH - 20
     });
-    return finalizeFootersAndToBuffer(doc, labels);
+    return;
   }
 
   drawMixedText(doc, labels.categoryBreakdownTitle, MARGIN_PT, y, {
@@ -577,7 +584,17 @@ export async function generateCyclePnlPdfBuffer(
       ]
     );
   }
+}
 
+export async function generateCyclePnlPdfBuffer(
+  report: CyclePnlReport,
+  lang: ReportLang,
+  customLabels?: unknown
+): Promise<Buffer> {
+  assertEnglishPdfOnly(lang);
+  const labels = resolveReportLabels(lang, customLabels);
+  const doc = createDocContext();
+  appendCyclePnlToDoc(doc, report, labels, lang, false);
   return finalizeFootersAndToBuffer(doc, labels);
 }
 
@@ -635,13 +652,13 @@ export async function generatePartnerStatementPdfBuffer(
     ]
   );
 
-  if (y + 92 > PAGE_BOTTOM_LIMIT) {
+  if (y + 165 > PAGE_BOTTOM_LIMIT) {
     doc.addPage();
     y = MARGIN_PT;
   }
 
   const isNegative = report.balance_paise < 0;
-  doc.rect(MARGIN_PT, y, CONTENT_WIDTH, 58).fill(isNegative ? '#FDF1EE' : '#F4EFE6');
+  doc.rect(MARGIN_PT, y, CONTENT_WIDTH - 80, 62).fill(isNegative ? '#FDF1EE' : '#F4EFE6');
   const closingText = lang === 'mr' ? report.summary_sentence_mr : report.summary_sentence;
   const methodSummaryParts = [
     report.partnership.owner_attested_method
@@ -662,36 +679,80 @@ export async function generatePartnerStatementPdfBuffer(
   drawMixedText(doc, labels.closingStatementLabel, MARGIN_PT + 10, y + 7, {
     size: 8.5,
     color: isNegative ? '#A8492B' : '#55655C',
-    width: CONTENT_WIDTH - 20
+    width: CONTENT_WIDTH - 100
   });
   drawMixedText(doc, closingText, MARGIN_PT + 10, y + 20, {
     size: 11,
     bold: true,
     color: isNegative ? '#A8492B' : '#10201A',
-    width: CONTENT_WIDTH - 20
+    width: CONTENT_WIDTH - 100
   });
-  drawMixedText(doc, attestationLine, MARGIN_PT + 10, y + 38, {
+  drawMixedText(doc, attestationLine, MARGIN_PT + 10, y + 40, {
     size: 8.5,
     bold: true,
     color: report.partnership.settlement_status === 'attested' ? '#1F5B3A' : '#A8492B',
-    width: CONTENT_WIDTH - 20
+    width: CONTENT_WIDTH - 100
   });
-  y += 74;
 
-  drawMixedText(doc, labels.farmerSignature, MARGIN_PT, y, {
-    size: 9,
+  const verifyUrl = buildStatementVerifyUrl(report.integrity.head_hash);
+  const qrPng = await generateQrPngBuffer(verifyUrl);
+  const qrX = MARGIN_PT + CONTENT_WIDTH - 70;
+  doc.image(qrPng, qrX, y, { width: 64, height: 64 });
+  drawMixedText(doc, labels.scanQrToVerifyLabel, qrX - 8, y + 66, {
+    size: 6.8,
+    color: '#55655C',
+    width: 80,
+    align: 'center'
+  });
+
+  y += 96;
+
+  drawMixedText(doc, '______________________________', MARGIN_PT, y, {
+    size: 9.5,
     color: '#55655C',
     width: CONTENT_WIDTH / 2 - 20
   });
-  drawMixedText(doc, labels.partnerSignature, MARGIN_PT + CONTENT_WIDTH / 2 + 20, y, {
+  drawMixedText(doc, '______________________________', MARGIN_PT + CONTENT_WIDTH / 2 + 20, y, {
+    size: 9.5,
+    color: '#55655C',
+    width: CONTENT_WIDTH / 2 - 20,
+    align: 'right'
+  });
+  y += 14;
+  drawMixedText(doc, `${labels.farmerSignature}: ${report.farmer_name}`, MARGIN_PT, y, {
     size: 9,
+    bold: true,
+    color: '#10201A',
+    width: CONTENT_WIDTH / 2 - 20
+  });
+  drawMixedText(
+    doc,
+    `${labels.partnerSignature}: ${report.partnership.partner_name}`,
+    MARGIN_PT + CONTENT_WIDTH / 2 + 20,
+    y,
+    {
+      size: 9,
+      bold: true,
+      color: '#10201A',
+      width: CONTENT_WIDTH / 2 - 20,
+      align: 'right'
+    }
+  );
+  y += 14;
+  drawMixedText(doc, labels.signatureDateLabel, MARGIN_PT, y, {
+    size: 8.5,
+    color: '#55655C',
+    width: CONTENT_WIDTH / 2 - 20
+  });
+  drawMixedText(doc, labels.signatureDateLabel, MARGIN_PT + CONTENT_WIDTH / 2 + 20, y, {
+    size: 8.5,
     color: '#55655C',
     width: CONTENT_WIDTH / 2 - 20,
     align: 'right'
   });
 
   const integrityFooterLine = report.integrity.ok
-    ? `Integrity: ${report.integrity.verified_count} entries verified, chain intact | Head: ${report.integrity.head_hash}`
+    ? `Integrity: ${report.integrity.verified_count} entries verified, chain intact | Head: ${report.integrity.head_hash} | Verify: ${verifyUrl}`
     : `Integrity alert: chain broken at entry ${(report.integrity.broken_entry?.index ?? 0) + 1} | Head: ${report.integrity.head_hash}`;
 
   return finalizeFootersAndToBuffer(doc, labels, integrityFooterLine);
@@ -1235,26 +1296,362 @@ export async function generateSettlementReceiptPdfBuffer(
 
   drawMixedText(
     doc,
-    `${labels.farmerSignature} (${receipt.farmer_name})`,
+    `${labels.farmerSignature}: ${receipt.farmer_name}`,
     MARGIN_PT,
     y,
     {
       size: 9,
+      bold: true,
       color: '#10201A',
       width: CONTENT_WIDTH / 2 - 20
     }
   );
   drawMixedText(
     doc,
-    `${labels.partnerSignature} (${receipt.partner_name})`,
+    `${labels.partnerSignature}: ${receipt.partner_name}`,
     MARGIN_PT + CONTENT_WIDTH / 2 + 20,
     y,
     {
       size: 9,
+      bold: true,
       color: '#10201A',
       width: CONTENT_WIDTH / 2 - 20,
       align: 'right'
     }
+  );
+  y += 14;
+  drawMixedText(doc, labels.signatureDateLabel, MARGIN_PT, y, {
+    size: 8.5,
+    color: '#55655C',
+    width: CONTENT_WIDTH / 2 - 20
+  });
+  drawMixedText(doc, labels.signatureDateLabel, MARGIN_PT + CONTENT_WIDTH / 2 + 20, y, {
+    size: 8.5,
+    color: '#55655C',
+    width: CONTENT_WIDTH / 2 - 20,
+    align: 'right'
+  });
+
+  return finalizeFootersAndToBuffer(doc, labels);
+}
+
+export async function generateBankIncomePdfBuffer(
+  report: BankIncomeReport,
+  lang: ReportLang,
+  customLabels?: unknown
+): Promise<Buffer> {
+  assertEnglishPdfOnly(lang);
+  const labels = resolveReportLabels(lang, customLabels);
+  const doc = createDocContext();
+
+  const farmLoc = [report.farm.village, report.farm.district].filter(Boolean).join(', ');
+  let y = drawDocumentHeader(doc, {
+    farmName: report.farm.name || APP_NAME,
+    farmLocation: farmLoc,
+    title: labels.bankIncomeTitle,
+    subtitle: `${labels.bankIncomeSubtitle}  •  ${labels.financialYearLabel}: ${report.crop_year}`
+  });
+
+  y = drawKeyValueRow(doc, y, [
+    { label: labels.applicantFarmerLabel, value: report.farm.farmer_name },
+    { label: labels.contactPhoneLabel, value: report.farm.farmer_phone || '-' },
+    { label: labels.farmVillageLabel, value: farmLoc || '-' }
+  ]);
+
+  const attestLabel =
+    report.attestation_summary.state === 'attested'
+      ? labels.attestedBothPartiesLabel
+      : report.attestation_summary.state === 'pending'
+        ? labels.awaitingPartnerConfirmationLabel
+        : report.attestation_summary.state === 'disputed'
+          ? labels.disputedSettlementLabel
+          : 'Sole Proprietor (Farmer-only)';
+
+  y = drawKeyValueRow(doc, y, [
+    { label: labels.grossRevenueLabel, value: formatPdfMoney(report.totals.gross_revenue_paise, lang) },
+    { label: labels.totalCostLabel, value: formatPdfMoney(report.totals.total_cost_paise, lang) },
+    { label: labels.netSurplusLabel, value: formatPdfMoney(report.totals.net_surplus_paise, lang) },
+    { label: labels.attestationStateLabel, value: attestLabel }
+  ]);
+
+  drawMixedText(doc, labels.cropLabel, MARGIN_PT, y, { size: 10.5, bold: true });
+  y += 16;
+
+  y = drawTable(
+    doc,
+    y,
+    [
+      { header: labels.colCrop, width: CONTENT_WIDTH * 0.28 },
+      { header: labels.cultivatedAreaLabel, width: CONTENT_WIDTH * 0.16 },
+      { header: labels.grossRevenueLabel, width: CONTENT_WIDTH * 0.18, align: 'right' },
+      { header: labels.totalCostLabel, width: CONTENT_WIDTH * 0.18, align: 'right' },
+      { header: labels.netSurplusLabel, width: CONTENT_WIDTH * 0.2, align: 'right' }
+    ],
+    report.cycles.map((c) => [
+      `${c.crop_name} (${c.plot_name})`,
+      `${c.area} ${c.area_unit}`,
+      formatPdfMoney(c.net_revenue_paise, lang),
+      formatPdfMoney(c.total_cost_paise, lang),
+      formatPdfMoney(c.net_surplus_paise, lang)
+    ]),
+    [
+      `${labels.totalLabel} (${report.cycles.length})`,
+      '',
+      formatPdfMoney(report.totals.net_revenue_paise, lang),
+      formatPdfMoney(report.totals.total_cost_paise, lang),
+      formatPdfMoney(report.totals.net_surplus_paise, lang)
+    ]
+  );
+
+  if (report.costs_by_category.length > 0) {
+    if (y + 80 > PAGE_BOTTOM_LIMIT) {
+      doc.addPage();
+      y = MARGIN_PT;
+    }
+    drawMixedText(doc, labels.operatingExpenditureTitle, MARGIN_PT, y, {
+      size: 10.5,
+      bold: true
+    });
+    y += 16;
+
+    y = drawTable(
+      doc,
+      y,
+      [
+        { header: labels.colCategory, width: CONTENT_WIDTH * 0.44 },
+        { header: labels.colGroup, width: CONTENT_WIDTH * 0.2 },
+        { header: labels.colSharePct, width: CONTENT_WIDTH * 0.14, align: 'right' },
+        { header: labels.colAmount, width: CONTENT_WIDTH * 0.22, align: 'right' }
+      ],
+      report.costs_by_category.map((c) => [
+        c.category_name,
+        c.group,
+        `${c.share_pct.toFixed(1)}%`,
+        formatPdfMoney(c.total_paise, lang)
+      ]),
+      [labels.totalLabel, '', '100.0%', formatPdfMoney(report.totals.total_cost_paise, lang)]
+    );
+  }
+
+  return finalizeFootersAndToBuffer(doc, labels, labels.bankCertificationNote);
+}
+
+export async function generateInsuranceClaimPdfBuffer(
+  report: InsuranceClaimReport,
+  lang: ReportLang,
+  customLabels?: unknown
+): Promise<Buffer> {
+  assertEnglishPdfOnly(lang);
+  const labels = resolveReportLabels(lang, customLabels);
+  const doc = createDocContext();
+
+  const farmLoc = [report.farm.village, report.farm.district].filter(Boolean).join(', ');
+  let y = drawDocumentHeader(doc, {
+    farmName: report.farm.name || APP_NAME,
+    farmLocation: farmLoc,
+    title: labels.insuranceClaimTitle,
+    subtitle: `${labels.cropLabel}: ${report.cycle.crop_name} (${report.cycle.plot_name ?? '-'})  •  ${labels.damageDateLabel}: ${formatPdfDate(report.damage_date)}`
+  });
+
+  y = drawKeyValueRow(doc, y, [
+    { label: labels.applicantFarmerLabel, value: `${report.farm.farmer_name} (${report.farm.farmer_phone || '-'})` },
+    { label: labels.cultivatedAreaLabel, value: `${report.cycle.area} ${report.cycle.area_unit}` },
+    { label: labels.sowingDateLabel, value: formatPdfDate(report.cycle.planting_date) }
+  ]);
+
+  y = drawKeyValueRow(doc, y, [
+    { label: labels.costsIncurredLabel, value: formatPdfMoney(report.costs_incurred_paise, lang) },
+    { label: labels.expectedRevenueLabel, value: formatPdfMoney(report.expected_revenue_paise, lang) },
+    { label: labels.realisedRevenueLabel, value: formatPdfMoney(report.realised_revenue_paise, lang) },
+    { label: labels.estimatedLossLabel, value: formatPdfMoney(report.estimated_loss_paise, lang) }
+  ]);
+
+  doc.rect(MARGIN_PT, y, CONTENT_WIDTH, 54).fill('#FDF3E7');
+  doc.rect(MARGIN_PT, y, CONTENT_WIDTH, 54).strokeColor('#EED2A4').lineWidth(0.75).stroke();
+  drawMixedText(doc, labels.damageDescriptionLabel, MARGIN_PT + 10, y + 8, {
+    size: 8.5,
+    bold: true,
+    color: '#8A5300',
+    width: CONTENT_WIDTH - 20
+  });
+  drawMixedText(doc, report.damage_description, MARGIN_PT + 10, y + 22, {
+    size: 9.5,
+    color: '#10201A',
+    width: CONTENT_WIDTH - 20
+  });
+  y += 66;
+
+  drawMixedText(doc, labels.operatingExpenditureTitle, MARGIN_PT, y, {
+    size: 10.5,
+    bold: true
+  });
+  y += 16;
+
+  y = drawTable(
+    doc,
+    y,
+    [
+      { header: labels.colCategory, width: CONTENT_WIDTH * 0.44 },
+      { header: labels.colGroup, width: CONTENT_WIDTH * 0.2 },
+      { header: labels.colSharePct, width: CONTENT_WIDTH * 0.14, align: 'right' },
+      { header: labels.colAmount, width: CONTENT_WIDTH * 0.22, align: 'right' }
+    ],
+    report.expenses_by_category.map((c) => [
+      c.category_name,
+      c.group,
+      `${c.share_pct.toFixed(1)}%`,
+      formatPdfMoney(c.total_paise, lang)
+    ]),
+    [labels.totalLabel, '', '100.0%', formatPdfMoney(report.costs_incurred_paise, lang)]
+  );
+
+  y += 18;
+  drawMixedText(doc, `${labels.farmerSignature}: ${report.farm.farmer_name}`, MARGIN_PT, y, {
+    size: 9,
+    color: '#10201A',
+    width: CONTENT_WIDTH / 2
+  });
+  drawMixedText(doc, labels.signatureDateLabel, MARGIN_PT + CONTENT_WIDTH / 2, y, {
+    size: 9,
+    color: '#55655C',
+    width: CONTENT_WIDTH / 2,
+    align: 'right'
+  });
+
+  return finalizeFootersAndToBuffer(doc, labels);
+}
+
+export async function generateSeasonComparisonPdfBuffer(
+  report: SeasonComparisonReport,
+  lang: ReportLang,
+  customLabels?: unknown
+): Promise<Buffer> {
+  assertEnglishPdfOnly(lang);
+  const labels = resolveReportLabels(lang, customLabels);
+  const doc = createDocContext();
+
+  const farmLoc = [report.farm?.village, report.farm?.district].filter(Boolean).join(', ');
+  let y = drawDocumentHeader(doc, {
+    farmName: report.farm?.name ?? APP_NAME,
+    farmLocation: farmLoc,
+    title: labels.seasonComparisonTitle,
+    subtitle: `${report.crop_name} (${report.plot_name})  •  ${report.year_a} vs ${report.year_b}`
+  });
+
+  const metricNameMap: Record<SeasonComparisonReport['metrics'][number]['key'], string> = {
+    harvest_kg: labels.harvestedWeightLabel,
+    total_cost_paise: labels.totalCostLabel,
+    net_revenue_paise: labels.netRevenueLabel,
+    net_profit_paise: labels.netSurplusLabel,
+    cost_per_kg_paise: labels.costPerKgLabel
+  };
+
+  y = drawTable(
+    doc,
+    y,
+    [
+      { header: labels.metricLabel, width: CONTENT_WIDTH * 0.34 },
+      { header: `${labels.priorYearLabel} (${report.year_a})`, width: CONTENT_WIDTH * 0.2, align: 'right' },
+      { header: `${labels.currentYearLabel} (${report.year_b})`, width: CONTENT_WIDTH * 0.2, align: 'right' },
+      { header: labels.deltaLabel, width: CONTENT_WIDTH * 0.26, align: 'right' }
+    ],
+    report.metrics.map((m) => {
+      const fmtVal = (v: number) => (m.is_money ? formatPdfMoney(v, lang) : `${v} kg`);
+      const sign = m.delta_val > 0 ? '+' : '';
+      const pctStr = m.delta_pct !== null ? ` (${m.delta_pct > 0 ? '+' : ''}${m.delta_pct}%)` : '';
+      return [
+        metricNameMap[m.key],
+        fmtVal(m.year_a_val),
+        fmtVal(m.year_b_val),
+        `${sign}${fmtVal(m.delta_val)}${pctStr}`
+      ];
+    })
+  );
+
+  doc.rect(MARGIN_PT, y, CONTENT_WIDTH, 44).fill('#EEF5F0');
+  drawMixedText(doc, report.summary_sentence, MARGIN_PT + 12, y + 14, {
+    size: 10.5,
+    bold: true,
+    color: '#1F5B3A',
+    width: CONTENT_WIDTH - 24
+  });
+
+  return finalizeFootersAndToBuffer(doc, labels);
+}
+
+export async function generateBulkCyclesPdfBuffer(
+  payload: BulkAllCyclesReport,
+  lang: ReportLang,
+  customLabels?: unknown
+): Promise<Buffer> {
+  assertEnglishPdfOnly(lang);
+  const labels = resolveReportLabels(lang, customLabels);
+  const doc = createDocContext();
+
+  const farmLoc = [payload.farm?.village, payload.farm?.district].filter(Boolean).join(', ');
+  const tocStartY = drawDocumentHeader(doc, {
+    farmName: payload.farm?.name ?? APP_NAME,
+    farmLocation: farmLoc,
+    title: labels.bulkCyclesTitle,
+    subtitle: `${labels.contentsPageTitle}  •  ${payload.cycles.length} cycles`
+  });
+
+  if (payload.cycles.length === 0) {
+    drawMixedText(doc, labels.noExpensesTitle, MARGIN_PT, tocStartY + 10, {
+      size: 10,
+      color: '#55655C'
+    });
+    return finalizeFootersAndToBuffer(doc, labels);
+  }
+
+  const tocEntries: Array<{
+    index: number;
+    title: string;
+    status: string;
+    cost: string;
+    revenue: string;
+    net: string;
+    pageNum: number;
+  }> = [];
+
+  for (let i = 0; i < payload.cycles.length; i += 1) {
+    const cycleReport = payload.cycles[i]!;
+    doc.addPage();
+    const startPageNum = doc.bufferedPageRange().count;
+    appendCyclePnlToDoc(doc, cycleReport, labels, lang, false);
+    tocEntries.push({
+      index: i + 1,
+      title: `${cycleReport.cycle.crop_name}${cycleReport.cycle.plot_name ? ` (${cycleReport.cycle.plot_name})` : ''}`,
+      status: cycleReport.cycle.season_label || cycleReport.cycle.status,
+      cost: formatPdfMoney(cycleReport.total_cost_paise, lang),
+      revenue: formatPdfMoney(cycleReport.net_revenue_paise, lang),
+      net: formatPdfMoney(cycleReport.gross_profit_paise, lang),
+      pageNum: startPageNum
+    });
+  }
+
+  doc.switchToPage(0);
+  drawTable(
+    doc,
+    tocStartY,
+    [
+      { header: '#', width: CONTENT_WIDTH * 0.06 },
+      { header: labels.cycleTitleCol, width: CONTENT_WIDTH * 0.28 },
+      { header: labels.statusLabel, width: CONTENT_WIDTH * 0.16 },
+      { header: labels.totalCostLabel, width: CONTENT_WIDTH * 0.14, align: 'right' },
+      { header: labels.netRevenueLabel, width: CONTENT_WIDTH * 0.14, align: 'right' },
+      { header: labels.grossProfitLabel, width: CONTENT_WIDTH * 0.14, align: 'right' },
+      { header: labels.pageNumberCol, width: CONTENT_WIDTH * 0.08, align: 'right' }
+    ],
+    tocEntries.slice(0, 24).map((e) => [
+      String(e.index),
+      e.title,
+      e.status,
+      e.cost,
+      e.revenue,
+      e.net,
+      String(e.pageNum)
+    ])
   );
 
   return finalizeFootersAndToBuffer(doc, labels);

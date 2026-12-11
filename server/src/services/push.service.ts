@@ -344,14 +344,16 @@ async function deliverToSubscriptions(
 export async function sendPushAlertToUser(
   userId: string,
   payload: PushNotificationPayload
-): Promise<void> {
+): Promise<{ sent: number }> {
   try {
-    if (!ensureVapidConfigured()) return;
+    if (!ensureVapidConfigured()) return { sent: 0 };
     const subscriptions = await PushSubscription.find({ user_id: userId }).lean();
-    if (subscriptions.length === 0) return;
-    await deliverToSubscriptions(subscriptions, payload, defaultPushSender);
+    if (subscriptions.length === 0) return { sent: 0 };
+    const res = await deliverToSubscriptions(subscriptions, payload, defaultPushSender);
+    return { sent: res.sent };
   } catch (err) {
     logger.warn({ err, userId }, 'Best-effort security alert push failed');
+    return { sent: 0 };
   }
 }
 

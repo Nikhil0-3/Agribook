@@ -10,6 +10,7 @@ export interface FarmExportCounts {
   ledger_entries: number;
   sprays: number;
   cycles: number;
+  audit: number;
 }
 
 export interface FarmExportResult {
@@ -35,7 +36,8 @@ function parseCountsHeader(rawCounts: unknown, rawTotal: unknown): {
     worker_payments: 0,
     ledger_entries: 0,
     sprays: 0,
-    cycles: 0
+    cycles: 0,
+    audit: 0
   };
   try {
     if (typeof rawCounts === 'string' && rawCounts.trim()) {
@@ -47,7 +49,8 @@ function parseCountsHeader(rawCounts: unknown, rawTotal: unknown): {
         worker_payments: Number(parsed.worker_payments ?? 0),
         ledger_entries: Number(parsed.ledger_entries ?? 0),
         sprays: Number(parsed.sprays ?? 0),
-        cycles: Number(parsed.cycles ?? 0)
+        cycles: Number(parsed.cycles ?? 0),
+        audit: Number(parsed.audit ?? 0)
       };
       const totalFromHeader = Number(rawTotal);
       const sum = Object.values(counts).reduce((acc, v) => acc + v, 0);
@@ -63,7 +66,7 @@ function parseCountsHeader(rawCounts: unknown, rawTotal: unknown): {
 }
 
 export async function downloadCurrentFarmExport(
-  format: 'json' | 'csv'
+  format: 'json' | 'csv' | 'xlsx'
 ): Promise<FarmExportResult> {
   const res = await apiClient.get<Blob>('/farms/current/export', {
     params: { format },
@@ -71,7 +74,7 @@ export async function downloadCurrentFarmExport(
   });
 
   const headers = res.headers as Record<string, unknown>;
-  const fallbackName = `farm-export-${format}.zip`;
+  const fallbackName = format === 'xlsx' ? 'farm-export.xlsx' : `farm-export-${format}.zip`;
   const filename = parseContentDispositionFilename(headers['content-disposition'], fallbackName);
   const { counts, total_records } = parseCountsHeader(
     headers['x-export-counts'],

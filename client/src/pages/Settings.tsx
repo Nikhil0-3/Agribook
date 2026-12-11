@@ -82,7 +82,7 @@ export default function Settings() {
     )
   );
   const [savingFarm, setSavingFarm] = useState(false);
-  const [exportingFormat, setExportingFormat] = useState<'json' | 'csv' | null>(null);
+  const [exportingFormat, setExportingFormat] = useState<'json' | 'csv' | 'xlsx' | null>(null);
   const [lastExport, setLastExport] = useState<FarmExportResult | null>(null);
   const [resetTarget, setResetTarget] = useState<ResetTargetUser | null>(null);
 
@@ -270,7 +270,7 @@ export default function Settings() {
     });
   };
 
-  const handleDownloadExport = async (format: 'json' | 'csv') => {
+  const handleDownloadExport = async (format: 'json' | 'csv' | 'xlsx') => {
     setExportingFormat(format);
     try {
       const result = await downloadCurrentFarmExport(format);
@@ -710,6 +710,9 @@ export default function Settings() {
         <SectionCard title={t('settingsPage.exportSectionTitle')}>
           <div className="space-y-4">
             <p className="text-sm text-ink-600">{t('settingsPage.exportHint')}</p>
+            <p className="text-xs text-brand-800 font-medium">
+              {t('settingsPage.exportAuditIncludedNote')}
+            </p>
             <div className="flex flex-wrap gap-3">
               <Button
                 type="button"
@@ -731,6 +734,16 @@ export default function Settings() {
               >
                 {t('settingsPage.exportCsvBtn')}
               </Button>
+              <Button
+                type="button"
+                variant="secondary"
+                loading={exportingFormat === 'xlsx'}
+                disabled={exportingFormat !== null}
+                leftIcon={<Download className="w-4 h-4" aria-hidden="true" />}
+                onClick={() => void handleDownloadExport('xlsx')}
+              >
+                {t('settingsPage.exportExcelBtn')}
+              </Button>
             </div>
 
             {lastExport ? (
@@ -749,6 +762,7 @@ export default function Settings() {
                   <span>{t('settingsPage.exportCountPayments', { count: lastExport.counts.worker_payments })}</span>
                   <span>{t('settingsPage.exportCountLedger', { count: lastExport.counts.ledger_entries })}</span>
                   <span>{t('settingsPage.exportCountSprays', { count: lastExport.counts.sprays })}</span>
+                  <span>{t('settingsPage.exportCountAudit', { count: lastExport.counts.audit ?? 0 })}</span>
                 </div>
               </div>
             ) : null}

@@ -492,3 +492,18 @@ All `/api/v1/market/*` mandi endpoints return `503 MARKET_NOT_CONFIGURED` when `
   - Owner farm-scoped audit viewer and formula-safe CSV audit export (`EXPORT_AUDIT_LOG` audit row).
 - `DELETE /api/v1/cycles/:id` (`owner`)
   - Archives an unused crop cycle (`VOID_CYCLE` audit row); refuses cycles with active transactions (`409 CYCLE_HAS_TRANSACTIONS`).
+
+## Reporting, Verification & Multi-Format Exports (Part 4)
+
+- `GET /api/v1/verify/:hash` & `GET /api/v1/reports/verify/:hash` (Public)
+  - Verifies a Partner Ledger statement head hash against the full stored hash chain (`verifyPartnerLedgerChain`) without exposing financial line items; returns `{ verified, status, head_hash, entry_count, verified_count, farm_name, crop_name, partner_name, settlement_status, attested_at, verified_at }`. QR codes rendered on partner statements link directly to `/verify/:hash`.
+- `GET /api/v1/reports/bank-income?crop_year=` (`report.read` / `cycle.read`), `/bank-income.pdf?crop_year=&lang=en`, `/bank-income/print?crop_year=&lang=en|mr`
+  - Formal credit-appraisal agricultural income statement per crop year with farm location, farmer name/phone, area, gross realisations, itemised operating expenditure by category, net surplus, and attestation summary.
+- `GET /api/v1/reports/insurance-claim?cycle_id=&damage_description=&damage_date=&expected_yield_kg=&expected_revenue_paise=` (`report.read` / `cycle.read`), `/insurance-claim.pdf`, `/insurance-claim/print`
+  - Crop loss / insurance claim schedule with sowing date, written damage description, costs incurred to date, expected vs. realised revenue, and estimated shortfall.
+- `GET /api/v1/reports/season-comparison?plot_id=&crop_name=&year_a=&year_b=` (`report.read` / `cycle.read`), `/season-comparison.pdf`, `/season-comparison/print`
+  - Compares two crop years for the same plot & crop across yield, operating cost, revenue, net profit, and cost/kg with variance deltas and an executive summary sentence (EN/MR).
+- `GET /api/v1/reports/bulk-cycles.pdf?lang=en` & `GET /api/v1/reports/bulk-cycles/print?lang=en|mr` (`report.read` / `cycle.read`)
+  - Combines every accessible crop cycle into one multi-page PDF / print document preceded by a Table of Contents with page numbers.
+- `GET /api/v1/farms/current/export?format=json|csv|xlsx` (`owner`)
+  - `json` and `csv` ZIP archives now include `audit.json` alongside expenses, sales, attendance, worker payments, ledger entries, sprays, and cycles. `xlsx` returns a multi-sheet OOXML workbook (`expenses`, `sales`, `attendance`, `worker_payments`, `ledger_entries`, `sprays`, `cycles`, `audit`).

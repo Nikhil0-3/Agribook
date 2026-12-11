@@ -4,8 +4,12 @@ import {
   BookOpen,
   Clock,
   FileDown,
+  Files,
+  GitCompareArrows,
+  Landmark,
   PieChart as PieChartIcon,
   Printer,
+  ShieldAlert,
   Sprout,
   Users,
   Wallet
@@ -18,7 +22,8 @@ import {
   useCashflowReport,
   useCategorySpendReport,
   useLabourByEmployerReport,
-  useReceivablesReport
+  useReceivablesReport,
+  useSeasonComparisonReport
 } from '../api/reports';
 import { useWorkers } from '../api/workersAndAttendance';
 import {
@@ -68,16 +73,26 @@ export default function Reports() {
   const [cashflowFrom, setCashflowFrom] = useState('');
   const [cashflowTo, setCashflowTo] = useState('');
   const [spendSeason, setSpendSeason] = useState('');
+  const [bankCropYear, setBankCropYear] = useState(() => String(new Date().getFullYear()));
+  const [insCycleId, setInsCycleId] = useState('');
+  const [insDamageDate, setInsDamageDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [insDamageDesc, setInsDamageDesc] = useState('');
+  const [insExpectedRs, setInsExpectedRs] = useState('');
+  const [cmpPlotId, setCmpPlotId] = useState('');
+  const [cmpCropName, setCmpCropName] = useState('');
+  const [cmpYearA, setCmpYearA] = useState('');
+  const [cmpYearB, setCmpYearB] = useState('');
 
   const [activeInlinePanel, setActiveInlinePanel] = useState<
-    'cashflow' | 'category' | 'labour' | 'receivables' | null
+    'cashflow' | 'category' | 'labour' | 'receivables' | 'comparison' | null
   >(null);
   const [previewTarget, setPreviewTarget] = useState<ReportPreviewTarget | null>(null);
 
   useEffect(() => {
     if (!selectedCycleId && cycles.length > 0) setSelectedCycleId(cycles[0].id);
     if (!labourCycleId && cycles.length > 0) setLabourCycleId(cycles[0].id);
-  }, [cycles, selectedCycleId, labourCycleId]);
+    if (!insCycleId && cycles.length > 0) setInsCycleId(cycles[0].id);
+  }, [cycles, selectedCycleId, labourCycleId, insCycleId]);
 
   useEffect(() => {
     if (!selectedPartnershipId && partnerships.length > 0) {
@@ -105,6 +120,15 @@ export default function Reports() {
   );
   const { data: labourData, isFetching: labourLoading } = useLabourByEmployerReport(
     activeInlinePanel === 'labour' ? labourCycleId : undefined
+  );
+  const { data: comparisonData, isFetching: comparisonLoading } = useSeasonComparisonReport(
+    {
+      plot_id: cmpPlotId || undefined,
+      crop_name: cmpCropName || undefined,
+      year_a: cmpYearA ? Number(cmpYearA) : undefined,
+      year_b: cmpYearB ? Number(cmpYearB) : undefined
+    },
+    activeInlinePanel === 'comparison'
   );
 
   const isMr = i18n.language === 'mr';
@@ -437,6 +461,215 @@ export default function Reports() {
             {t('reportsPage.generateBtn')}
           </Button>
         </Card>
+
+        {/* 8. Bank-Ready Income Statement */}
+        <Card className="flex flex-col justify-between gap-4">
+          <div className="space-y-3">
+            <div className="flex items-center gap-2 text-brand-700 font-semibold">
+              <Landmark className="w-5 h-5 shrink-0" aria-hidden="true" />
+              <h2>{t('reportsPage.cards.bankIncome.title')}</h2>
+            </div>
+            <p className="text-sm text-ink-500">{t('reportsPage.cards.bankIncome.question')}</p>
+            <Input
+              type="number"
+              min="2000"
+              max="2100"
+              label={t('reportsPage.cards.bankIncome.yearLabel')}
+              value={bankCropYear}
+              onChange={(e) => setBankCropYear(e.target.value)}
+            />
+          </div>
+          <Button
+            variant="primary"
+            size="sm"
+            leftIcon={<FileDown className="w-4 h-4" aria-hidden="true" />}
+            onClick={() =>
+              setPreviewTarget({
+                type: 'bank-income',
+                pdfPath: '/reports/bank-income.pdf',
+                filename: `bank-income-${bankCropYear || 'statement'}.pdf`,
+                title: `${t('reportsPage.cards.bankIncome.title')} (${bankCropYear})`,
+                shareHeadline: t('reportsPage.cards.bankIncome.title'),
+                extraParams: { crop_year: bankCropYear || undefined }
+              })
+            }
+          >
+            {t('reportsPage.previewPdfBtn')}
+          </Button>
+        </Card>
+
+        {/* 9. Insurance Claim Report */}
+        <Card className="flex flex-col justify-between gap-4">
+          <div className="space-y-3">
+            <div className="flex items-center gap-2 text-brand-700 font-semibold">
+              <ShieldAlert className="w-5 h-5 shrink-0" aria-hidden="true" />
+              <h2>{t('reportsPage.cards.insuranceClaim.title')}</h2>
+            </div>
+            <p className="text-sm text-ink-500">{t('reportsPage.cards.insuranceClaim.question')}</p>
+            <Select
+              label={t('reportsPage.selectCycle')}
+              value={insCycleId}
+              onChange={(e) => setInsCycleId(e.target.value)}
+              options={cycleOptions}
+            />
+            <div className="grid grid-cols-2 gap-2">
+              <Input
+                type="date"
+                label={t('reportsPage.cards.insuranceClaim.damageDateLabel')}
+                value={insDamageDate}
+                onChange={(e) => setInsDamageDate(e.target.value)}
+              />
+              <Input
+                type="number"
+                min="0"
+                label={t('reportsPage.cards.insuranceClaim.expectedRevLabel')}
+                value={insExpectedRs}
+                onChange={(e) => setInsExpectedRs(e.target.value)}
+              />
+            </div>
+            <Input
+              label={t('reportsPage.cards.insuranceClaim.damageDescLabel')}
+              placeholder={t('reportsPage.cards.insuranceClaim.damageDescPlaceholder')}
+              value={insDamageDesc}
+              onChange={(e) => setInsDamageDesc(e.target.value)}
+            />
+          </div>
+          <Button
+            variant="primary"
+            size="sm"
+            disabled={!insCycleId}
+            leftIcon={<FileDown className="w-4 h-4" aria-hidden="true" />}
+            onClick={() =>
+              insCycleId &&
+              setPreviewTarget({
+                type: 'insurance-claim',
+                pdfPath: '/reports/insurance-claim.pdf',
+                filename: `insurance-claim-${insCycleId}.pdf`,
+                title: t('reportsPage.cards.insuranceClaim.title'),
+                shareHeadline: t('reportsPage.cards.insuranceClaim.title'),
+                extraParams: {
+                  cycle_id: insCycleId,
+                  damage_date: insDamageDate || undefined,
+                  damage_description: insDamageDesc.trim() || undefined,
+                  expected_revenue_paise:
+                    insExpectedRs && Number(insExpectedRs) >= 0
+                      ? String(Math.round(Number(insExpectedRs) * 100))
+                      : undefined
+                }
+              })
+            }
+          >
+            {t('reportsPage.previewPdfBtn')}
+          </Button>
+        </Card>
+
+        {/* 10. Season Comparison */}
+        <Card className="flex flex-col justify-between gap-4">
+          <div className="space-y-3">
+            <div className="flex items-center gap-2 text-brand-700 font-semibold">
+              <GitCompareArrows className="w-5 h-5 shrink-0" aria-hidden="true" />
+              <h2>{t('reportsPage.cards.seasonComparison.title')}</h2>
+            </div>
+            <p className="text-sm text-ink-500">
+              {t('reportsPage.cards.seasonComparison.question')}
+            </p>
+            <div className="grid grid-cols-2 gap-2">
+              <Input
+                type="number"
+                label={t('reportsPage.cards.seasonComparison.yearALabel')}
+                placeholder="2025"
+                value={cmpYearA}
+                onChange={(e) => setCmpYearA(e.target.value)}
+              />
+              <Input
+                type="number"
+                label={t('reportsPage.cards.seasonComparison.yearBLabel')}
+                placeholder="2026"
+                value={cmpYearB}
+                onChange={(e) => setCmpYearB(e.target.value)}
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <Select
+                label={t('reportsPage.cards.seasonComparison.plotLabel')}
+                value={cmpPlotId}
+                onChange={(e) => setCmpPlotId(e.target.value)}
+                options={[
+                  { value: '', label: t('reportsPage.allSeasons') },
+                  ...(comparisonData?.available_plots ?? []).map((p) => ({
+                    value: p.id,
+                    label: p.name
+                  }))
+                ]}
+              />
+              <Input
+                label={t('reportsPage.cards.seasonComparison.cropLabel')}
+                value={cmpCropName}
+                onChange={(e) => setCmpCropName(e.target.value)}
+                placeholder="Tomato..."
+              />
+            </div>
+          </div>
+          <div className="flex items-center gap-2 pt-2">
+            <Button
+              variant="secondary"
+              size="sm"
+              className="flex-1"
+              onClick={() => setActiveInlinePanel('comparison')}
+            >
+              {t('reportsPage.generateBtn')}
+            </Button>
+            <Button
+              variant="primary"
+              size="sm"
+              leftIcon={<FileDown className="w-4 h-4" aria-hidden="true" />}
+              onClick={() =>
+                setPreviewTarget({
+                  type: 'season-comparison',
+                  pdfPath: '/reports/season-comparison.pdf',
+                  filename: 'season-comparison.pdf',
+                  title: t('reportsPage.cards.seasonComparison.title'),
+                  shareHeadline: t('reportsPage.cards.seasonComparison.title'),
+                  extraParams: {
+                    plot_id: cmpPlotId || undefined,
+                    crop_name: cmpCropName || undefined,
+                    year_a: cmpYearA || undefined,
+                    year_b: cmpYearB || undefined
+                  }
+                })
+              }
+            >
+              PDF
+            </Button>
+          </div>
+        </Card>
+
+        {/* 11. Bulk All-Cycles PDF Dossier */}
+        <Card className="flex flex-col justify-between gap-4">
+          <div className="space-y-3">
+            <div className="flex items-center gap-2 text-brand-700 font-semibold">
+              <Files className="w-5 h-5 shrink-0" aria-hidden="true" />
+              <h2>{t('reportsPage.cards.bulkCycles.title')}</h2>
+            </div>
+            <p className="text-sm text-ink-500">{t('reportsPage.cards.bulkCycles.question')}</p>
+          </div>
+          <Button
+            variant="primary"
+            size="sm"
+            leftIcon={<FileDown className="w-4 h-4" aria-hidden="true" />}
+            onClick={() =>
+              setPreviewTarget({
+                type: 'bulk-cycles',
+                pdfPath: '/reports/bulk-cycles.pdf',
+                filename: 'all-crop-cycles-dossier.pdf',
+                title: t('reportsPage.cards.bulkCycles.title'),
+                shareHeadline: t('reportsPage.cards.bulkCycles.title')
+              })
+            }
+          >
+            {t('reportsPage.cards.bulkCycles.downloadAllBtn')}
+          </Button>
+        </Card>
       </div>
 
       {/* Inline Preview Section for Table/Summary Reports */}
@@ -634,6 +867,73 @@ export default function Reports() {
                   ))}
                 </tbody>
               </table>
+            </div>
+          )}
+        </SectionCard>
+      ) : activeInlinePanel === 'comparison' ? (
+        <SectionCard title={t('reportsPage.cards.seasonComparison.title')}>
+          {comparisonLoading ? (
+            <div className="h-32 animate-pulse bg-sand-100 rounded-card" />
+          ) : !comparisonData ? (
+            <EmptyState
+              icon={<GitCompareArrows className="w-6 h-6" aria-hidden="true" />}
+              title={t('reportsPage.emptyReportTitle')}
+              hint=""
+            />
+          ) : (
+            <div className="space-y-4">
+              <div className="rounded-card border border-brand-200 bg-brand-50/70 p-3.5 text-sm font-semibold text-brand-900">
+                {isMr ? comparisonData.summary_sentence_mr : comparisonData.summary_sentence}
+              </div>
+              <div className="overflow-x-auto border border-sand-200 rounded-card">
+                <table className="w-full text-sm border-collapse">
+                  <thead>
+                    <tr className="bg-sand-100 border-b border-sand-200 text-left text-caption font-semibold text-ink-700">
+                      <th className="py-2.5 px-3">{t('reportsPage.cards.seasonComparison.metricCol')}</th>
+                      <th className="py-2.5 px-3 text-right">
+                        {t('reportsPage.cards.seasonComparison.yearALabel')} ({comparisonData.year_a})
+                      </th>
+                      <th className="py-2.5 px-3 text-right">
+                        {t('reportsPage.cards.seasonComparison.yearBLabel')} ({comparisonData.year_b})
+                      </th>
+                      <th className="py-2.5 px-3 text-right">{t('reportsPage.cards.seasonComparison.deltaCol')}</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-sand-200">
+                    {comparisonData.metrics.map((m) => {
+                      const fmt = (val: number) => (m.is_money ? formatINR(val) : `${val} kg`);
+                      const sign = m.delta_val > 0 ? '+' : '';
+                      const pct =
+                        m.delta_pct !== null
+                          ? ` (${m.delta_pct > 0 ? '+' : ''}${m.delta_pct}%)`
+                          : '';
+                      const metricTitleMap = {
+                        harvest_kg: t('reportsPdf.harvestedWeightLabel'),
+                        total_cost_paise: t('reportsPdf.totalCostLabel'),
+                        net_revenue_paise: t('reportsPdf.netRevenueLabel'),
+                        net_profit_paise: t('reportsPdf.grossProfitLabel'),
+                        cost_per_kg_paise: t('reportsPdf.costPerKgLabel')
+                      };
+                      return (
+                        <tr key={m.key}>
+                          <td className="py-2.5 px-3 font-medium text-ink-900">
+                            {metricTitleMap[m.key]}
+                          </td>
+                          <td className="py-2.5 px-3 text-right tabular-nums">{fmt(m.year_a_val)}</td>
+                          <td className="py-2.5 px-3 text-right tabular-nums">{fmt(m.year_b_val)}</td>
+                          <td
+                            className={`py-2.5 px-3 text-right tabular-nums font-semibold ${
+                              m.delta_val >= 0 ? 'text-brand-700' : 'text-red-600'
+                            }`}
+                          >
+                            {`${sign}${fmt(m.delta_val)}${pct}`}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
             </div>
           )}
         </SectionCard>

@@ -1233,6 +1233,8 @@
     "exportHint": "Export your farm cycles, expenses, sales, attendance, payments, partner ledgers, and sprays as a ZIP archive.",
     "exportJsonBtn": "Download JSON ZIP",
     "exportCsvBtn": "Download CSV ZIP",
+    "exportExcelBtn": "Download Excel (.xlsx)",
+    "exportAuditIncludedNote": "ZIP exports include audit.json so the exported ledger is self-proving.",
     "exportDoneMsg": "Exported {{count}} records to {{filename}}",
     "exportSummaryTitle": "Latest export ({{filename}}): {{count}} total records",
     "exportCountCycles": "Cycles: {{count}}",
@@ -1242,6 +1244,7 @@
     "exportCountPayments": "Payments: {{count}}",
     "exportCountLedger": "Ledger entries: {{count}}",
     "exportCountSprays": "Sprays: {{count}}",
+    "exportCountAudit": "Audit trail: {{count}}",
     "approvalThresholdLabel": "Expense second-confirmation threshold (Rs)",
     "approvalThresholdHint": "Expenses above this amount on partnered cycles wait for the other party to confirm before posting to balances (default Rs 10,000).",
     "periodLocksTitle": "Period Locks (Month / Season / Year)",
@@ -1443,6 +1446,34 @@
       "labourEmployer": {
         "title": "Labour by Employer",
         "question": "How many days and wages were arranged by the farmer vs each partner?"
+      },
+      "bankIncome": {
+        "title": "Bank-Ready Income Statement",
+        "question": "Need a formal crop-year income certificate for bank loan or credit assessment?",
+        "yearLabel": "Assessment Crop Year"
+      },
+      "insuranceClaim": {
+        "title": "Crop Insurance Claim Report",
+        "question": "Document sowing date, damage details, input costs, and expected vs. realised revenue?",
+        "damageDateLabel": "Date of Damage",
+        "damageDescLabel": "Written Damage Description",
+        "damageDescPlaceholder": "Describe crop damage cause and extent (e.g., hailstorm damaged 60% standing tomatoes)",
+        "expectedRevLabel": "Expected Revenue (Rs)"
+      },
+      "seasonComparison": {
+        "title": "Season-on-Season Comparison",
+        "question": "Compare last year vs this year on the same plot and crop with variance deltas?",
+        "plotLabel": "Plot",
+        "cropLabel": "Crop Name",
+        "yearALabel": "Prior Year",
+        "yearBLabel": "Current Year",
+        "metricCol": "Metric",
+        "deltaCol": "Delta"
+      },
+      "bulkCycles": {
+        "title": "Complete Farm Dossier (All Cycles)",
+        "question": "Download every crop cycle in a single multi-page PDF with a Table of Contents page?",
+        "downloadAllBtn": "Preview / Download All Cycles"
       }
     }
   },
@@ -1807,5 +1838,23 @@
   "changePinPage": {
     "confirmPinLabel": "Confirm New 4-Digit PIN",
     "mismatchError": "The two PINs do not match"
+  },
+  "verifyPage": {
+    "title": "Statement Verification",
+    "subtitle": "Verify that a printed AgriBook partner statement matches the intact hash chain.",
+    "verifiedHeadline": "Statement verified",
+    "failedHeadline": "Statement verification failed",
+    "checkingMsg": "Verifying ledger hash chain...",
+    "hashLabel": "Head Hash",
+    "entriesVerifiedLabel": "Verified Ledger Entries",
+    "farmLabel": "Farm",
+    "cropLabel": "Crop Cycle",
+    "partnerLabel": "Partner",
+    "statusLabel": "Attestation Status",
+    "checkedAtLabel": "Checked At",
+    "lookupHashLabel": "Verify another statement hash",
+    "lookupHashPlaceholder": "Paste SHA-256 head hash from statement footer",
+    "verifyBtn": "Verify Hash",
+    "backHomeBtn": "Open AgriBook"
   }
 }

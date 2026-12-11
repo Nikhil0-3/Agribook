@@ -312,12 +312,184 @@ export function toPrintHtmlPath(pdfPath: string): string {
   return query ? `${printPath}?${query}` : printPath;
 }
 
+export interface StatementVerificationResult {
+  verified: boolean;
+  status: string;
+  head_hash: string;
+  entry_count: number;
+  verified_count: number;
+  farm_name: string | null;
+  crop_name: string | null;
+  partner_name: string | null;
+  settlement_status: string | null;
+  attested_at: string | null;
+  verified_at: string;
+}
+
+export interface BankIncomeReport {
+  crop_year: number;
+  available_years: number[];
+  farm: {
+    id: string;
+    name: string;
+    village: string;
+    district: string;
+    farmer_name: string;
+    farmer_phone: string;
+  };
+  cycles: Array<{
+    id: string;
+    crop_name: string;
+    crop_local_name: string;
+    plot_name: string;
+    area: number;
+    area_unit: string;
+    status: string;
+    gross_revenue_paise: number;
+    net_revenue_paise: number;
+    total_cost_paise: number;
+    net_surplus_paise: number;
+    attestation_state: 'attested' | 'pending' | 'disputed' | 'farmer_only';
+  }>;
+  costs_by_category: Array<{
+    category_id: string;
+    category_name: string;
+    local_name: string;
+    group: string;
+    total_paise: number;
+    share_pct: number;
+  }>;
+  totals: {
+    cycles_count: number;
+    gross_revenue_paise: number;
+    net_revenue_paise: number;
+    total_cost_paise: number;
+    net_surplus_paise: number;
+  };
+  attestation_summary: {
+    state: 'attested' | 'pending' | 'disputed' | 'farmer_only';
+    attested_count: number;
+    pending_count: number;
+    disputed_count: number;
+    farmer_only_count: number;
+  };
+}
+
+export interface InsuranceClaimReport {
+  cycle: CyclePnlReport['cycle'];
+  farm: {
+    id: string;
+    name: string;
+    village: string;
+    district: string;
+    farmer_name: string;
+    farmer_phone: string;
+  };
+  damage_date: string;
+  damage_description: string;
+  expected_yield_kg: number;
+  realised_yield_kg: number;
+  expected_revenue_paise: number;
+  realised_revenue_paise: number;
+  estimated_loss_paise: number;
+  costs_incurred_paise: number;
+  expenses_by_category: CyclePnlReport['expenses_by_category'];
+}
+
+export interface SeasonComparisonReport {
+  farm: { id: string; name: string; village: string; district: string } | null;
+  plot_id: string | null;
+  plot_name: string;
+  crop_name: string;
+  year_a: number;
+  year_b: number;
+  available_plots: Array<{ id: string; name: string }>;
+  available_crops: string[];
+  available_years: number[];
+  metrics: Array<{
+    key: 'harvest_kg' | 'total_cost_paise' | 'net_revenue_paise' | 'net_profit_paise' | 'cost_per_kg_paise';
+    year_a_val: number;
+    year_b_val: number;
+    delta_val: number;
+    delta_pct: number | null;
+    is_money: boolean;
+  }>;
+  summary_sentence: string;
+  summary_sentence_mr: string;
+}
+
+export function useVerifyStatementHash(hash?: string) {
+  return useQuery({
+    queryKey: ['verify-statement', hash ?? ''],
+    enabled: Boolean(hash && hash.trim().length > 0),
+    queryFn: async () => {
+      const { data } = await apiClient.get<ApiEnvelope<StatementVerificationResult>>(
+        `/verify/${encodeURIComponent(hash!.trim())}`
+      );
+      return data.data;
+    }
+  });
+}
+
+export function useBankIncomeReport(cropYear?: number, enabled = true) {
+  return useQuery({
+    queryKey: ['reports', 'bank-income', cropYear ?? 'latest'],
+    enabled,
+    queryFn: async () => {
+      const { data } = await apiClient.get<ApiEnvelope<BankIncomeReport>>('/reports/bank-income', {
+        params: cropYear ? { crop_year: cropYear } : undefined
+      });
+      return data.data;
+    }
+  });
+}
+
+export function useInsuranceClaimReport(
+  params: {
+    cycle_id?: string;
+    damage_description?: string;
+    damage_date?: string;
+    expected_revenue_paise?: number;
+  },
+  enabled = true
+) {
+  return useQuery({
+    queryKey: ['reports', 'insurance-claim', params],
+    enabled: enabled && Boolean(params.cycle_id),
+    queryFn: async () => {
+      const { data } = await apiClient.get<ApiEnvelope<InsuranceClaimReport>>(
+        '/reports/insurance-claim',
+        { params }
+      );
+      return data.data;
+    }
+  });
+}
+
+export function useSeasonComparisonReport(
+  params: { plot_id?: string; crop_name?: string; year_a?: number; year_b?: number },
+  enabled = true
+) {
+  return useQuery({
+    queryKey: ['reports', 'season-comparison', params],
+    enabled,
+    queryFn: async () => {
+      const { data } = await apiClient.get<ApiEnvelope<SeasonComparisonReport>>(
+        '/reports/season-comparison',
+        { params }
+      );
+      return data.data;
+    }
+  });
+}
+
 export async function fetchReportPrintHtml(
   printPath: string,
   options: {
     lang: 'en' | 'mr';
     from?: string;
     to?: string;
+    extraParams?: Record<string, string | undefined>;
     labels?: Record<string, string>;
   }
 ): Promise<string> {
@@ -327,6 +499,7 @@ export async function fetchReportPrintHtml(
       lang: options.lang,
       ...(options.from ? { from: options.from } : {}),
       ...(options.to ? { to: options.to } : {}),
+      ...(options.extraParams ?? {}),
       ...(options.labels ? { labels: JSON.stringify(options.labels) } : {})
     }
   });
@@ -339,6 +512,7 @@ export async function fetchReportPdfBlob(
     lang: 'en' | 'mr';
     from?: string;
     to?: string;
+    extraParams?: Record<string, string | undefined>;
     labels?: Record<string, string>;
     download?: boolean;
   }
@@ -349,6 +523,7 @@ export async function fetchReportPdfBlob(
       lang: options.lang,
       ...(options.from ? { from: options.from } : {}),
       ...(options.to ? { to: options.to } : {}),
+      ...(options.extraParams ?? {}),
       ...(options.download ? { download: '1' } : {}),
       ...(options.labels ? { labels: JSON.stringify(options.labels) } : {})
     }

@@ -1233,6 +1233,8 @@
     "exportHint": "तुमच्या शेतातील पीक हंगाम, खर्च, विक्री, हजेरी, देयके, भागीदार खातेवही आणि फवारणी नोंदी ZIP स्वरूपात डाउनलोड करा.",
     "exportJsonBtn": "JSON ZIP डाउनलोड करा",
     "exportCsvBtn": "CSV ZIP डाउनलोड करा",
+    "exportExcelBtn": "Excel (.xlsx) डाउनलोड करा",
+    "exportAuditIncludedNote": "स्वयं-सिद्ध पुराव्यासाठी ZIP मध्ये audit.json समाविष्ट असते.",
     "exportDoneMsg": "{{count}} नोंदी {{filename}} मध्ये डाउनलोड झाल्या",
     "exportSummaryTitle": "नवीनतम निर्यात ({{filename}}): एकूण {{count}} नोंदी",
     "exportCountCycles": "हंगाम: {{count}}",
@@ -1242,6 +1244,7 @@
     "exportCountPayments": "मजुरी देयके: {{count}}",
     "exportCountLedger": "खातेवही नोंदी: {{count}}",
     "exportCountSprays": "फवारण्या: {{count}}",
+    "exportCountAudit": "ऑडिट नोंदी: {{count}}",
     "approvalThresholdLabel": "खर्च दुसऱ्या पुष्टीकरणाची मर्यादा (रु.)",
     "approvalThresholdHint": "भागीदारी हंगामात या रकमेपेक्षा जास्त खर्च दुसऱ्या बाजूने पुष्टी होईपर्यंत शिल्लक खात्यात धरले जात नाहीत (मूळ रु. १०,०००).",
     "periodLocksTitle": "कालावधी लॉक (महिना / हंगाम / वर्ष)",
@@ -1443,6 +1446,34 @@
       "labourEmployer": {
         "title": "मालक/भागीदारनिहाय मजुरी",
         "question": "शेतकऱ्याने आणि भागीदाराने किती दिवस व किती मजुरीचे काम लावले?"
+      },
+      "bankIncome": {
+        "title": "बँकेसाठी अधिकृत उत्पन्न पत्रक",
+        "question": "बँक कर्ज किंवा पत मूल्यांकनासाठी पीक-वर्ष निहाय प्रमाणित उत्पन्न विवरणपत्र हवे का?",
+        "yearLabel": "पीक वर्ष"
+      },
+      "insuranceClaim": {
+        "title": "पीक विमा व नुकसान दावा अहवाल",
+        "question": "पेरणी तारीख, नुकसानाचा लेखी तपशील, झालेला खर्च आणि अपेक्षित विरुद्ध प्रत्यक्ष उत्पन्न दाखवायचे का?",
+        "damageDateLabel": "नुकसान दिनांक",
+        "damageDescLabel": "नुकसानीचा लेखी तपशील",
+        "damageDescPlaceholder": "नुकसानीचे कारण व प्रमाण लिहा (उदा. गारपिटीमुळे ६०% टोमॅटो पिकाचे नुकसान)",
+        "expectedRevLabel": "अपेक्षित उत्पन्न (रु.)"
+      },
+      "seasonComparison": {
+        "title": "मागील विरुद्ध चालू हंगाम तुलना",
+        "question": "एकाच प्लॉट आणि पिकाची मागील वर्षाशी तुलना (Delta व सारांश वाक्य) पहा?",
+        "plotLabel": "प्लॉट",
+        "cropLabel": "पीक नाव",
+        "yearALabel": "मागील वर्ष",
+        "yearBLabel": "चालू वर्ष",
+        "metricCol": "मापदंड",
+        "deltaCol": "फरक (Delta)"
+      },
+      "bulkCycles": {
+        "title": "सर्व पीक हंगाम एकत्रित PDF",
+        "question": "अनुक्रमणिकेसह (Contents page) शेतातील सर्व हंगामांचा एकत्रित PDF अहवाल डाउनलोड करायचा का?",
+        "downloadAllBtn": "सर्व हंगाम PDF / प्रिंट पहा"
       }
     }
   },
@@ -1807,5 +1838,23 @@
   "changePinPage": {
     "confirmPinLabel": "नवीन ४ अंकी पिन पुन्हा टाका",
     "mismatchError": "दोन्ही पिन जुळत नाहीत"
+  },
+  "verifyPage": {
+    "title": "हिशोब पत्रक पडताळणी",
+    "subtitle": "मुद्रित AgriBook भागीदार हिशोब पत्रक मूळ हॅश-साखळीशी जुळते का ते तपासा.",
+    "verifiedHeadline": "Statement verified",
+    "failedHeadline": "हिशोब पडताळणी अयशस्वी",
+    "checkingMsg": "खातेवही हॅश साखळी तपासली जात आहे...",
+    "hashLabel": "हेड हॅश",
+    "entriesVerifiedLabel": "तपासलेल्या नोंदी",
+    "farmLabel": "शेत",
+    "cropLabel": "पीक हंगाम",
+    "partnerLabel": "भागीदार",
+    "statusLabel": "प्रमाणित स्थिती",
+    "checkedAtLabel": "तपासणी वेळ",
+    "lookupHashLabel": "दुसरा हॅश तपासा",
+    "lookupHashPlaceholder": "पत्रकाच्या तळाशी असलेला SHA-256 हेड हॅश पेस्ट करा",
+    "verifyBtn": "हॅश तपासा",
+    "backHomeBtn": "AgriBook उघडा"
   }
 }

@@ -20,6 +20,7 @@ import { GLOBAL_EXPENSE_CATEGORIES } from '../db/templates.js';
 import { getFarmFilter, getScope, scoped } from '../db/scope.js';
 import { AppError } from '../utils/errors.js';
 import { buildMeta, parseDateInput, parsePagination } from '../utils/pagination.js';
+import { createXlsxBuffer, type XlsxCellValue } from '../utils/xlsx.js';
 import { createZipBuffer } from '../utils/zip.js';
 import { recordAudit } from './auditService.js';
 
@@ -344,7 +345,37 @@ function recordsToCsv(rows: Array<Record<string, unknown>>): string {
   return `${lines.join('\n')}\n`;
 }
 
-export async function exportCurrentFarmArchive(req: Request, format: 'json' | 'csv') {
+function rowsToSheetGrid(rows: Array<Record<string, unknown>>): XlsxCellValue[][] {
+  if (rows.length === 0) {
+    return [['id', 'farm_id']];
+  }
+  const keySet = new Set<string>();
+  for (const row of rows) {
+    for (const k of Object.keys(row)) {
+      keySet.add(k);
+    }
+  }
+  const headers = Array.from(keySet);
+  const grid: XlsxCellValue[][] = [headers];
+  for (const row of rows) {
+    grid.push(
+      headers.map((h) => {
+        const val = row[h];
+        if (val === null || val === undefined) return '';
+        if (typeof val === 'number' || typeof val === 'boolean' || typeof val === 'string') {
+          return val;
+        }
+        return JSON.stringify(val);
+      })
+    );
+  }
+  return grid;
+}
+
+export async function exportCurrentFarmArchive(
+  req: Request,
+  format: 'json' | 'csv' | 'xlsx'
+) {
   const scope = getScope(req);
   if (!scope.farmId) {
     throw new AppError(404, 'NOT_FOUND', 'No farm associated with current user');
@@ -355,16 +386,25 @@ export async function exportCurrentFarmArchive(req: Request, format: 'json' | 'c
     throw new AppError(404, 'NOT_FOUND', 'Farm not found');
   }
 
-  const [expensesRaw, salesRaw, attendanceRaw, workerPaymentsRaw, ledgerRaw, spraysRaw, cyclesRaw] =
-    await Promise.all([
-      scoped(Expense, req).find({}).sort({ expense_date: 1, _id: 1 }).lean(),
-      scoped(Sale, req).find({}).sort({ sale_date: 1, _id: 1 }).lean(),
-      scoped(Attendance, req).find({}).sort({ work_date: 1, _id: 1 }).lean(),
-      scoped(WorkerPayment, req).find({}).sort({ payment_date: 1, _id: 1 }).lean(),
-      scoped(PartnerLedger, req).find({}).sort({ entry_date: 1, _id: 1 }).lean(),
-      scoped(SprayLog, req).find({}).sort({ applied_on: 1, _id: 1 }).lean(),
-      scoped(CropCycle, req).find({}).sort({ planting_date: 1, _id: 1 }).lean()
-    ]);
+  const [
+    expensesRaw,
+    salesRaw,
+    attendanceRaw,
+    workerPaymentsRaw,
+    ledgerRaw,
+    spraysRaw,
+    cyclesRaw,
+    auditRaw
+  ] = await Promise.all([
+    scoped(Expense, req).find({}).sort({ expense_date: 1, _id: 1 }).lean(),
+    scoped(Sale, req).find({}).sort({ sale_date: 1, _id: 1 }).lean(),
+    scoped(Attendance, req).find({}).sort({ work_date: 1, _id: 1 }).lean(),
+    scoped(WorkerPayment, req).find({}).sort({ payment_date: 1, _id: 1 }).lean(),
+    scoped(PartnerLedger, req).find({}).sort({ entry_date: 1, _id: 1 }).lean(),
+    scoped(SprayLog, req).find({}).sort({ applied_on: 1, _id: 1 }).lean(),
+    scoped(CropCycle, req).find({}).sort({ planting_date: 1, _id: 1 }).lean(),
+    scoped(AuditLog, req).find({}).sort({ created_at: -1, _id: -1 }).limit(5000).lean()
+  ]);
 
   const datasets: Array<{ key: string; rows: Array<Record<string, unknown>> }> = [
     { key: 'expenses', rows: serializeExportRecords(expensesRaw as unknown as Array<Record<string, unknown>>) },
@@ -381,11 +421,7 @@ export async function exportCurrentFarmArchive(req: Request, format: 'json' | 'c
     { key: 'sprays', rows: serializeExportRecords(spraysRaw as unknown as Array<Record<string, unknown>>) },
     { key: 'cycles', rows: serializeExportRecords(cyclesRaw as unknown as Array<Record<string, unknown>>) }
   ];
-
-  const entries = datasets.map((d) => ({
-    name: `${d.key}.${format}`,
-    data: format === 'csv' ? recordsToCsv(d.rows) : `${JSON.stringify(d.rows, null, 2)}\n`
-  }));
+  const auditRows = serializeExportRecords(auditRaw as unknown as Array<Record<string, unknown>>);
 
   const counts = {
     expenses: datasets[0]?.rows.length ?? 0,
@@ -394,14 +430,40 @@ export async function exportCurrentFarmArchive(req: Request, format: 'json' | 'c
     worker_payments: datasets[3]?.rows.length ?? 0,
     ledger_entries: datasets[4]?.rows.length ?? 0,
     sprays: datasets[5]?.rows.length ?? 0,
-    cycles: datasets[6]?.rows.length ?? 0
+    cycles: datasets[6]?.rows.length ?? 0,
+    audit: auditRows.length
   };
   const totalRecords = Object.values(counts).reduce((sum, n) => sum + n, 0);
 
-  const buffer = createZipBuffer(entries);
   const safeSlug = (farm.slug || 'farm').replace(/[^a-zA-Z0-9_-]/g, '-');
   const todayStr = new Date().toISOString().slice(0, 10);
-  const filename = `farm-export-${safeSlug}-${format}-${todayStr}.zip`;
+
+  let buffer: Buffer;
+  let filename: string;
+  let contentType: string;
+
+  if (format === 'xlsx') {
+    buffer = createXlsxBuffer([
+      ...datasets.map((d) => ({ name: d.key, rows: rowsToSheetGrid(d.rows) })),
+      { name: 'audit', rows: rowsToSheetGrid(auditRows) }
+    ]);
+    filename = `farm-export-${safeSlug}-${todayStr}.xlsx`;
+    contentType = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+  } else {
+    const entries = [
+      ...datasets.map((d) => ({
+        name: `${d.key}.${format}`,
+        data: format === 'csv' ? recordsToCsv(d.rows) : `${JSON.stringify(d.rows, null, 2)}\n`
+      })),
+      {
+        name: 'audit.json',
+        data: `${JSON.stringify(auditRows, null, 2)}\n`
+      }
+    ];
+    buffer = createZipBuffer(entries);
+    filename = `farm-export-${safeSlug}-${format}-${todayStr}.zip`;
+    contentType = 'application/zip';
+  }
 
   await recordAudit({
     farmId: scope.farmId,
@@ -423,6 +485,7 @@ export async function exportCurrentFarmArchive(req: Request, format: 'json' | 'c
   return {
     buffer,
     filename,
+    contentType,
     counts,
     total_records: totalRecords
   };

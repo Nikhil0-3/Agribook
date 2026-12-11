@@ -39,6 +39,7 @@ const Settings = lazy(() => import('./pages/Settings'));
 const FarmAudit = lazy(() => import('./pages/FarmAudit'));
 const PermissionMatrix = lazy(() => import('./pages/PermissionMatrix'));
 const ChangePin = lazy(() => import('./pages/ChangePin'));
+const VerifyStatement = lazy(() => import('./pages/VerifyStatement'));
 const SyncQueue = lazy(() => import('./pages/SyncQueue'));
 const PartnerHome = lazy(() => import('./pages/PartnerHome'));
 const PartnerCycleView = lazy(() => import('./pages/PartnerCycleView'));
@@ -181,6 +182,8 @@ const AppRoutes = () => {
       {import.meta.env.DEV ? <Route path="/design" element={<DesignSystem />} /> : null}
       <Route path="/login" element={<Login />} />
       <Route path="/admin/login" element={<Login adminOnly />} />
+      <Route path="/verify/:hash" element={<VerifyStatement />} />
+      <Route path="/verify" element={<VerifyStatement />} />
       <Route path="/change-pin" element={<ProtectedRoute><ChangePin /></ProtectedRoute>} />
       <Route path="/" element={<RootEntry />} />
       <Route element={<ProtectedRoute><RoleShell /></ProtectedRoute>}>

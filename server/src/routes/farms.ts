@@ -63,7 +63,7 @@ router.patch(
 );
 
 const exportQuerySchema = z.object({
-  format: z.enum(['json', 'csv']).optional().default('json')
+  format: z.enum(['json', 'csv', 'xlsx']).optional().default('json')
 });
 
 router.get(
@@ -72,7 +72,7 @@ router.get(
   asyncHandler(async (req, res) => {
     const { format } = exportQuerySchema.parse({ format: req.query.format });
     const exported = await exportCurrentFarmArchive(req, format);
-    res.setHeader('Content-Type', 'application/zip');
+    res.setHeader('Content-Type', exported.contentType);
     res.setHeader('Content-Disposition', `attachment; filename="${exported.filename}"`);
     res.setHeader('Content-Length', String(exported.buffer.length));
     res.setHeader('X-Export-Counts', JSON.stringify(exported.counts));

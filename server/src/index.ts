@@ -11,7 +11,9 @@ import { logger } from './config/logger.js';
 import { auditLogger } from './middleware/audit.js';
 import { errorHandler } from './middleware/errorHandler.js';
 import { globalLimiter } from './middleware/rateLimit.js';
-import { fail } from './utils/respond.js';
+import { verifyStatementByHash } from './services/report.service.js';
+import { asyncHandler } from './utils/asyncHandler.js';
+import { fail, ok } from './utils/respond.js';
 
 import healthRoutes from './routes/health.js';
 import brandRoutes from './routes/brand.js';
@@ -133,6 +135,13 @@ export function createApp() {
   v1.use('/uploads', uploadRoutes);
   v1.use('/jobs', jobRoutes);
   v1.use('/sprays', sprayRoutes);
+  v1.get(
+    '/verify/:hash',
+    asyncHandler(async (req, res) => {
+      const result = await verifyStatementByHash(String(req.params.hash ?? ''));
+      ok(res, result);
+    })
+  );
 
   app.use('/api/v1', v1);
 

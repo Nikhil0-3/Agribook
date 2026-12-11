@@ -197,7 +197,8 @@ describe('owner-only farm data export ZIP', () => {
       'worker_payments.json',
       'ledger_entries.json',
       'sprays.json',
-      'cycles.json'
+      'cycles.json',
+      'audit.json'
     ]);
 
     const csvRes = await fetch(`${baseUrl}/farms/current/export?format=csv`, {
@@ -212,7 +213,8 @@ describe('owner-only farm data export ZIP', () => {
       'worker_payments.csv',
       'ledger_entries.csv',
       'sprays.csv',
-      'cycles.csv'
+      'cycles.csv',
+      'audit.json'
     ]);
 
     const audit = await AuditLog.findOne({ farm_id: farmId, action: 'EXPORT_FARM_DATA' })
