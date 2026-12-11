@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
+import { formatDate, formatDateTime } from '../lib/format';
 import { useCycles } from '../api/plotsAndCycles';
 import {
   formatWeatherNumber,
@@ -288,9 +289,10 @@ export default function Weather() {
             <Badge tone={isStale ? 'warning' : 'neutral'}>
               <Clock className="w-3.5 h-3.5 mr-1 inline" aria-hidden="true" />
               {t('weatherPage.asOfTime', {
-                time: new Date(asOfIso).toLocaleString(
-                  i18n.language === 'mr' ? 'mr-IN' : 'en-IN',
-                  { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }
+                time: formatDateTime(
+                  asOfIso,
+                  { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' },
+                  i18n.language
                 )
               })}
             </Badge>
@@ -391,10 +393,11 @@ export default function Weather() {
                 {forecastDays.map((day) => (
                   <Card key={day.date} className="p-3 text-center space-y-2">
                     <div className="text-xs font-semibold text-ink-700">
-                      {new Date(`${day.date}T00:00:00`).toLocaleDateString(
-                        i18n.language === 'mr' ? 'mr-IN' : 'en-IN',
-                        { weekday: 'short', day: 'numeric', month: 'short' }
-                      )}
+                      {formatDate(`${day.date}T00:00:00`, {
+                        weekday: 'short',
+                        day: 'numeric',
+                        month: 'short'
+                      }, i18n.language)}
                     </div>
                     {weatherIcon(day.condition, day.rain_mm)}
                     <div className="flex items-center justify-center gap-1.5 text-sm tabular-nums">

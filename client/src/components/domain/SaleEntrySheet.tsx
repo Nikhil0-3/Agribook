@@ -12,6 +12,7 @@ import {
 import { useSprays } from '../../api/sprays';
 import { cn } from '../../lib/cn';
 import { formatINR } from '../../lib/money';
+import { recordEntryTiming } from '../../lib/researchMetrics';
 import { useSeasonFilter } from '../../lib/season';
 import { ApiClientError, useAuthStore } from '../../stores/authStore';
 import {
@@ -49,7 +50,8 @@ export function SaleEntrySheet({
   lockedCycleId,
   lockedCycleHasPartnership
 }: SaleEntrySheetProps) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const openStartedAtRef = useRef<number>(Date.now());
   const { season } = useSeasonFilter();
   const currentUser = useAuthStore((s) => s.user);
   const farm = useAuthStore((s) => s.farm);
@@ -115,6 +117,7 @@ export function SaleEntrySheet({
     }
     if (!wasOpenRef.current) {
       wasOpenRef.current = true;
+      openStartedAtRef.current = Date.now();
       setCycleId(
         lockedCycleId || cycles?.find((c) => c.status !== 'settled')?.id || cycles?.[0]?.id || ''
       );
@@ -195,6 +198,12 @@ export function SaleEntrySheet({
           : farmerUserId
       });
       notify.success(t('salesPage.savedMsg'));
+      recordEntryTiming({
+        operation: 'sale',
+        startedAtMs: openStartedAtRef.current,
+        offline: typeof navigator !== 'undefined' ? !navigator.onLine : false,
+        language: i18n.language
+      });
       if (created.phi_warning) {
         notify.info(
           t('salesPage.phiSaleWarningToast', {
@@ -467,7 +476,7 @@ export function SaleEntrySheet({
                   type="button"
                   variant="ghost"
                   size="sm"
-                  aria-label="Remove deduction"
+                  aria-label={t('salesPage.removeDeduction')}
                   onClick={() => setDeductions((prev) => prev.filter((_, i) => i !== idx))}
                 >
                   <Trash2 className="w-4 h-4 text-red-600" aria-hidden="true" />

@@ -41,7 +41,7 @@
   --rgb-brand-800: 20 73 46;
   --rgb-brand-700: 31 91 58;
   --rgb-brand-600: 39 110 71;
-  --rgb-brand-500: 46 125 81;
+  --rgb-brand-500: 39 114 72;
   --rgb-brand-100: 220 235 225;
   --rgb-brand-50: 238 246 240;
 
@@ -54,10 +54,10 @@
   --rgb-ink-700: 44 58 51;
   --rgb-ink-600: 64 80 72;
   --rgb-ink-500: 85 101 92;
-  --rgb-ink-400: 111 127 119;
-  --rgb-ink-300: 138 153 144;
+  --rgb-ink-400: 88 104 95;
+  --rgb-ink-300: 96 112 103;
 
-  --rgb-amber-600: 180 83 9;
+  --rgb-amber-600: 156 68 5;
   --rgb-amber-50: 254 246 231;
 
   --rgb-red-600: 180 35 24;
@@ -109,9 +109,9 @@ html.dark {
   --rgb-ink-800: 221 232 226;
   --rgb-ink-700: 196 211 203;
   --rgb-ink-600: 166 184 174;
-  --rgb-ink-500: 138 158 148;
-  --rgb-ink-400: 108 128 118;
-  --rgb-ink-300: 82 99 90;
+  --rgb-ink-500: 146 166 156;
+  --rgb-ink-400: 146 166 156;
+  --rgb-ink-300: 130 150 140;
 
   --rgb-amber-600: 245 158 11;
   --rgb-amber-50: 54 36 12;
@@ -206,6 +206,22 @@ html.text-scale-lg body {
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  .animate-pulse,
+  .animate-bounce {
+    animation: none !important;
+  }
 }
 
 @page {

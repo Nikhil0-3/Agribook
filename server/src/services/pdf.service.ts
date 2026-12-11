@@ -143,6 +143,7 @@ function drawMixedText(
     color?: string;
     width?: number;
     align?: 'left' | 'right' | 'center';
+    lineBreak?: boolean;
   } = {}
 ): number {
   const size = options.size ?? 9;
@@ -150,6 +151,7 @@ function drawMixedText(
   const color = options.color ?? '#10201A';
   const align = options.align ?? 'left';
   const boxWidth = options.width ?? CONTENT_WIDTH;
+  const lineBreak = options.lineBreak ?? true;
 
   const runs = splitMixedScriptRuns(text);
   const totalWidth = measureMixedWidth(doc, text, size, bold);
@@ -173,8 +175,8 @@ function drawMixedText(
   const firstRun = runs[0] ?? { text: '', deva: false };
   doc.font(fontFor(bold, firstRun.deva)).fontSize(size);
   if (runs.length === 1) {
-    doc.text(firstRun.text, x, y, { width: boxWidth, align });
-    return Math.max(doc.currentLineHeight(true), doc.y - y);
+    doc.text(firstRun.text, x, y, { width: boxWidth, align, lineBreak });
+    return lineBreak ? Math.max(doc.currentLineHeight(true), doc.y - y) : doc.currentLineHeight(true);
   }
 
   for (let i = 0; i < runs.length; i += 1) {
@@ -183,12 +185,12 @@ function drawMixedText(
     const isLast = i === runs.length - 1;
     doc.font(fontFor(bold, r.deva)).fontSize(size);
     if (isFirst) {
-      doc.text(r.text, x, y, { width: boxWidth, align: 'left', continued: !isLast });
+      doc.text(r.text, x, y, { width: boxWidth, align: 'left', lineBreak, continued: !isLast });
     } else {
-      doc.text(r.text, { continued: !isLast });
+      doc.text(r.text, { lineBreak, continued: !isLast });
     }
   }
-  return Math.max(doc.currentLineHeight(true), doc.y - y);
+  return lineBreak ? Math.max(doc.currentLineHeight(true), doc.y - y) : doc.currentLineHeight(true);
 }
 
 function drawDocumentHeader(
@@ -415,6 +417,8 @@ function finalizeFootersAndToBuffer(
     const generatedDate = formatPdfDate(new Date());
     for (let i = 0; i < range.count; i += 1) {
       doc.switchToPage(range.start + i);
+      const prevBottomMargin = doc.page.margins.bottom;
+      doc.page.margins.bottom = 0;
       const footerY = A4_HEIGHT - 44;
       const lineY = integrityFooterLine ? footerY - 17 : footerY - 6;
       doc
@@ -429,7 +433,8 @@ function finalizeFootersAndToBuffer(
           size: 7.2,
           color: '#1F5B3A',
           width: CONTENT_WIDTH,
-          align: 'left'
+          align: 'left',
+          lineBreak: false
         });
       }
 
@@ -437,7 +442,8 @@ function finalizeFootersAndToBuffer(
         size: 8,
         color: '#55655C',
         width: CONTENT_WIDTH / 2,
-        align: 'left'
+        align: 'left',
+        lineBreak: false
       });
 
       const pageLabel = labels.pageOf
@@ -447,8 +453,10 @@ function finalizeFootersAndToBuffer(
         size: 8,
         color: '#55655C',
         width: CONTENT_WIDTH / 2,
-        align: 'right'
+        align: 'right',
+        lineBreak: false
       });
+      doc.page.margins.bottom = prevBottomMargin;
     }
 
     doc.end();

@@ -8,6 +8,7 @@ import {
   Send
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { formatDate, formatDateTime, getDateLocale } from '../lib/format';
 import {
   currentMonthKey,
   useWorkerDayQuery,
@@ -36,20 +37,16 @@ function shiftMonth(monthKey: string, delta: number): string {
 function formatMonthTitle(monthKey: string, locale: string): string {
   const [yStr, mStr] = monthKey.split('-');
   const d = new Date(Number(yStr), Number(mStr) - 1, 1);
-  return d.toLocaleDateString(locale === 'mr' ? 'mr-IN' : 'en-IN', {
-    month: 'long',
-    year: 'numeric'
-  });
+  return formatDate(d, { month: 'long', year: 'numeric' }, locale);
 }
 
 function formatUpdatedTime(iso: string | null, locale: string): string {
   if (!iso) return '—';
-  return new Date(iso).toLocaleString(locale === 'mr' ? 'mr-IN' : 'en-IN', {
-    day: 'numeric',
-    month: 'short',
-    hour: '2-digit',
-    minute: '2-digit'
-  });
+  return formatDateTime(
+    iso,
+    { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' },
+    locale
+  );
 }
 
 export default function WorkerDays() {
@@ -103,7 +100,7 @@ export default function WorkerDays() {
     const base = [0, 1, 2, 3, 4, 5, 6];
     return base.map((offset) => {
       const d = new Date(2026, 10, 1 + offset); // Nov 1 2026 is Sunday
-      return d.toLocaleDateString(i18n.language === 'mr' ? 'mr-IN' : 'en-IN', {
+      return d.toLocaleDateString(getDateLocale(i18n.language), {
         weekday: 'short'
       });
     });
@@ -287,10 +284,7 @@ export default function WorkerDays() {
                   <div className="min-w-0 space-y-1">
                     <div className="flex items-center gap-2 flex-wrap">
                       <span className="font-bold text-ink-900">
-                        {new Date(row.work_date).toLocaleDateString(
-                          i18n.language === 'mr' ? 'mr-IN' : 'en-IN',
-                          { day: 'numeric', month: 'short' }
-                        )}
+                        {formatDate(row.work_date, { day: 'numeric', month: 'short' }, i18n.language)}
                       </span>
                       <span className="font-semibold text-ink-700 truncate">
                         {row.crop_name ?? t('cycles.title')}
@@ -344,9 +338,10 @@ export default function WorkerDays() {
         onClose={() => setSelectedDay(null)}
         title={
           selectedDay
-            ? new Date(selectedDay.work_date).toLocaleDateString(
-                i18n.language === 'mr' ? 'mr-IN' : 'en-IN',
-                { weekday: 'short', day: 'numeric', month: 'long', year: 'numeric' }
+            ? formatDate(
+                selectedDay.work_date,
+                { weekday: 'short', day: 'numeric', month: 'long', year: 'numeric' },
+                i18n.language
               )
             : ''
         }

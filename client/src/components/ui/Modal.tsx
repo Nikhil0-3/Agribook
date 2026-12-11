@@ -1,6 +1,7 @@
-import React, { useEffect } from 'react';
+import React, { useRef } from 'react';
 import { X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { useFocusTrap } from '../../hooks/useFocusTrap';
 import { cn } from '../../lib/cn';
 import { IconButton } from './IconButton';
 
@@ -32,15 +33,9 @@ export function Modal({
   className
 }: ModalProps) {
   const { t } = useTranslation();
+  const panelRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [open, onClose]);
+  useFocusTrap({ active: open, containerRef: panelRef, onClose, lockScroll: true });
 
   if (!open) return null;
 
@@ -53,6 +48,8 @@ export function Modal({
       onClick={onClose}
     >
       <div
+        ref={panelRef}
+        tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
         className={cn(
           'w-full rounded-card border border-sand-200 bg-surface shadow-card overflow-hidden',

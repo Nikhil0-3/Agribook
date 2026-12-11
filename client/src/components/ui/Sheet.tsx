@@ -1,6 +1,7 @@
-import React, { useEffect } from 'react';
+import React, { useRef } from 'react';
 import { X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { useFocusTrap } from '../../hooks/useFocusTrap';
 import { cn } from '../../lib/cn';
 import { IconButton } from './IconButton';
 
@@ -15,20 +16,9 @@ export interface SheetProps {
 
 export function Sheet({ open, onClose, title, children, footer, className }: SheetProps) {
   const { t } = useTranslation();
+  const panelRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    if (!open) return;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => {
-      document.body.style.overflow = prevOverflow;
-      window.removeEventListener('keydown', onKey);
-    };
-  }, [open, onClose]);
+  useFocusTrap({ active: open, containerRef: panelRef, onClose, lockScroll: true });
 
   if (!open) return null;
 
@@ -41,6 +31,8 @@ export function Sheet({ open, onClose, title, children, footer, className }: She
       onClick={onClose}
     >
       <div
+        ref={panelRef}
+        tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
         className={cn(
           'w-full max-h-[88vh] md:max-h-full md:w-[440px] bg-surface border-t md:border-t-0 md:border-l border-sand-200',

@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import {
   Activity,
   CheckCircle2,
+  ClipboardCheck,
   Download,
   FileSearch,
   KeyRound,
@@ -959,6 +960,16 @@ export default function Settings() {
               leftIcon={<Shield className="w-4 h-4" aria-hidden="true" />}
             >
               {t('farmAuditPage.openPermissionsLink')}
+            </Button>
+          </Link>
+          <Link to="/research">
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              leftIcon={<ClipboardCheck className="w-4 h-4" aria-hidden="true" />}
+            >
+              {t('researchPage.openLinkBtn')}
             </Button>
           </Link>
         </div>

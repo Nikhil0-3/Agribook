@@ -2,6 +2,7 @@ import React from 'react';
 import { Activity, AlertTriangle, CheckCircle2, Clock, Database, FileText, RefreshCw, Server } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useFarmOperationsHealth, type JobStatusSummaryItem } from '../api/farms';
+import { formatDateTime } from '../lib/format';
 import { PageHeader } from '../components/layout/PageHeader';
 import {
   Badge,
@@ -28,7 +29,7 @@ function formatUptime(seconds: number): string {
 }
 
 export default function OperationsHealth() {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const { data, isLoading, isError, refetch, isFetching } = useFarmOperationsHealth();
 
   const jobColumns: TableColumn<JobStatusSummaryItem>[] = [
@@ -60,7 +61,7 @@ export default function OperationsHealth() {
       render: (row) =>
         row.last_run_at ? (
           <span className="tabular-nums text-xs sm:text-sm">
-            {new Date(row.last_run_at).toLocaleString(i18n.language === 'mr' ? 'mr-IN' : 'en-IN')}
+            {formatDateTime(row.last_run_at)}
           </span>
         ) : (
           <span className="text-ink-400">{t('operationsPage.neverRun')}</span>
@@ -192,9 +193,7 @@ export default function OperationsHealth() {
                         </Badge>
                         <span className="text-xs text-ink-500 tabular-nums inline-flex items-center gap-1">
                           <Clock className="w-3 h-3" aria-hidden="true" />
-                          {new Date(err.time).toLocaleString(
-                            i18n.language === 'mr' ? 'mr-IN' : 'en-IN'
-                          )}
+                          {formatDateTime(err.time)}
                         </span>
                       </div>
                       <p className="text-sm text-ink-900 break-words">{err.message}</p>

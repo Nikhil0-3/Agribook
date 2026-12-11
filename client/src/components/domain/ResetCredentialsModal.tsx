@@ -12,6 +12,7 @@ import { useTranslation } from 'react-i18next';
 import { useAdminResetPassword, useAdminResetPin } from '../../api/admin';
 import { useResetUserPin } from '../../api/authUsers';
 import { APP_NAME } from '../../lib/brand';
+import { formatDateTime } from '../../lib/format';
 import type { LastResetSummary } from '../../stores/authStore';
 import { Button, Input, Modal, notify } from '../ui';
 
@@ -57,7 +58,7 @@ export function LastResetMeta({
   lastReset?: LastResetSummary | null;
   className?: string;
 }) {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   if (!lastReset) {
     return (
       <span className={`text-caption text-ink-400 ${className}`}>
@@ -66,10 +67,7 @@ export function LastResetMeta({
     );
   }
   const actorLabel = lastReset.actor_name || lastReset.actor_role || 'Admin';
-  const timeLabel = new Date(lastReset.at).toLocaleString(
-    i18n.language === 'mr' ? 'mr-IN' : 'en-IN',
-    { dateStyle: 'medium', timeStyle: 'short' }
-  );
+  const timeLabel = formatDateTime(lastReset.at, { dateStyle: 'medium', timeStyle: 'short' });
   return (
     <span className={`text-caption text-ink-500 ${className}`}>
       {t('resetCredentials.lastResetBy', { actor: actorLabel, time: timeLabel })}

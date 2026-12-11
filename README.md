@@ -1,139 +1,110 @@
 # AgriBook 2.0
 
-The product is **AgriBook** (the codebase was formerly named KrishiOS).
+**AgriBook** (formerly KrishiOS) is a bilingual (Marathi and English) multi-tenant farm accounting and operations platform built for Indian farmers managing sole-proprietor orchards, partnered seasonal crops, and daily wage labour. Four role-scoped portals (**Farmer / Owner**, **Partner**, **Worker**, and **Super Admin**) share a single Express REST API and offline-capable Progressive Web App.
 
-Farm accounting for Indian farmers who work with partners and hire labour. Four role-scoped portals share one API: **Farmer (Owner)**, **Partner**, **Worker**, and **Super Admin**.
+## Key Capabilities & Views
+
+- **Public Marathi Landing Page (`/`) & Biometric PIN Auth (`/login`)**: Self-hosted Devanagari & Latin fonts (`Inter` + `Noto Sans Devanagari`), inline ledger preview card, WebAuthn fingerprint/screen-lock login, and 30-day session persistence.
+- **Owner Dashboard (`/`)**: Live balance summary ("What do I owe / owed"), current crop profit & cost/kg, attention alerts (pending partner approvals, active spray PHI windows, mandi sync status), compact weather bar, category donut & monthly spend charts, and one-tap quick actions.
+- **Crop Cycles & Hash-Chained Ledger (`/crops`, `/cycles/:id`)**: Both seasonal batch cycles and multi-year orchard modes, effective-dated split rules, immutable reversal workflows, period locks, high-value approval thresholds, two-party attested settlements, and QR-verified statement PDFs (`/verify/:hash`).
+- **Mobile-First Operations (`/attendance`, `/workers`, `/partners`, `/market`, `/weather`, `/operations`, `/research`)**: Instant auto-approved owner attendance grid, 3-day APMC mandi trends with live refresh budget, offline IndexedDB mutation outbox + conflict resolver (`/sync`), 30-day rotating server logs, and built-in usability/timing baseline instrumentation.
+
+## Brand & Visual Assets
+
+- Application icons & brand mark (`192x192`, `512x512` any/maskable, `180x180` apple-touch-icon, multi-size favicons): [`client/public/icons/`](client/public/icons/) and [`client/public/brand/`](client/public/brand/) (see [`docs/brand.md`](docs/brand.md)).
+- System, offline-sync, and accounting Mermaid architecture diagrams: [`docs/architecture.md`](docs/architecture.md) and [`FARM_ARCHITECTURE.md`](FARM_ARCHITECTURE.md).
+
+---
 
 ## Prerequisites
 
-- **Node.js** `>= 20.0` (tested on `v22.5.1`) and **npm** `>= 10`
-- **MongoDB Atlas** cluster (or a local MongoDB **replica set**, required for multi-document Mongoose transactions in expenses, sales, attendance approval, and farm provisioning)
+- **Node.js** `>= 22.13.0` (`npm >= 10`)
+- **MongoDB Atlas** cluster (or a local MongoDB replica set for multi-document Mongoose transactions)
 
 ## Environment Variables
 
-Copy `server/.env.example` to `server/.env` and fill in the required values (configure your client host proxy/rewrites separately if needed):
+Copy `server/.env.example` to `server/.env`:
 
-### Server (`server/.env`)
-
-| Variable | Required | Default | Where to Get It |
+| Variable | Required | Default | Purpose |
 | --- | --- | --- | --- |
 | `NODE_ENV` | Yes | `development` | `development`, `test`, or `production` |
-| `PORT` | Yes | `3000` | Port bound by Express server |
-| `MONGODB_URI` | Yes | — | MongoDB Atlas -> Database -> Connect -> Drivers (`mongodb+srv://...`) |
-| `JWT_SECRET` | Yes | — | Generate 64-char hex via `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"` |
-| `JWT_REFRESH_SECRET` | Yes | — | Generate a separate 64-char hex string using the same command |
-| `CLIENT_ORIGIN` | Yes | `http://localhost:5173` | Comma-separated frontend origins allowed by CORS |
-| `APMC_API_KEY` | Optional | `""` | [data.gov.in](https://data.gov.in/) account API key for APMC mandi rates |
-| `APMC_RESOURCE_ID` | Optional | `9ef84268-d588-465a-a308-a864a43d0070` | data.gov.in Agmarknet dataset resource UUID |
-| `WEATHER_API_KEY` | Optional | `""` | [OpenWeatherMap](https://openweathermap.org/api) API key (NASA POWER still runs when blank) |
-| `UPLOAD_DIR` | Optional | `uploads` | Local upload storage path |
-| `SEED_ADMIN_PHONE` | Optional | `""` (`9999999999` in example) | Initial Super Admin login phone (required when running `npm run seed`) |
-| `SEED_ADMIN_PIN` | Optional | `""` (`1234` in example) | Initial Super Admin password/PIN (required when running `npm run seed`) |
-| `ALLOW_DEMO_SEED` | Optional | `""` (`true` in example) | Must NOT be enabled in production; blocks `seed:demo` when not `true` or `NODE_ENV=production` |
-| `TRUST_PROXY` | Optional | `1` | Reverse-proxy hop count for Express `trust proxy` |
-| `RATE_LIMIT_GLOBAL` | Optional | `300` (prod) / `5000` (dev) | Max requests per 15 minutes per IP |
-| `RATE_LIMIT_LOGIN` | Optional | `5` (prod) / `50` (dev) | Max failed login attempts per 15 minutes per IP+phone |
+| `PORT` | Yes | `3000` | Express listen port |
+| `MONGODB_URI` | Yes | — | MongoDB Atlas / replica set connection string |
+| `JWT_SECRET` | Yes | — | 64-char hex signing secret |
+| `JWT_REFRESH_SECRET` | Yes | — | Separate 64-char hex refresh secret |
+| `CLIENT_ORIGIN` | Yes | `http://localhost:5173` | Allowed CORS frontend origins |
+| `WEBAUTHN_RP_ID` | Yes (prod) | `localhost` | Exact deployed hostname for WebAuthn credentials |
+| `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` | Optional | `""` | Web Push VAPID keys (paired with `VITE_VAPID_PUBLIC_KEY`) |
+| `APMC_API_KEY` | Optional | `""` | data.gov.in Agmarknet API key |
+| `WEATHER_API_KEY` | Optional | `""` | OpenWeatherMap key (NASA POWER / Open-Meteo fallback built in) |
+| `ALLOW_DEMO_SEED` | Dev only | `""` | Must be empty/`false` in production |
 
-### Client (`client`)
+Full environment reference & production secrets checklist: [`docs/deploy.md`](docs/deploy.md).
 
-- Uses relative `/api/v1` base URL (proxied in development via `client/vite.config.js` to `http://localhost:3000`, and rewritten in production via `vercel.json`). No secrets live in client env.
+---
 
 ## Quick Start (Local Development)
 
-1. **Install dependencies** (root, server, and client):
+1. **Install dependencies**:
    ```bash
    npm run setup
    ```
-   Note: during `server` install on a fresh clone, `mongodb-memory-server`'s `postinstall` downloads and caches the local MongoDB binary (~662 MB on Windows into `node_modules/.cache/mongodb-memory-server`) for running the test suite offline. Allow this download to finish before continuing.
-
-2. **Create `server/.env` from the template** and fill in `MONGODB_URI`, `JWT_SECRET`, and `JWT_REFRESH_SECRET` (plus `SEED_ADMIN_PHONE` / `SEED_ADMIN_PIN` if running `npm run seed`):
+2. **Configure environment**:
    ```bash
    cp server/.env.example server/.env
    ```
-   (On Windows PowerShell: `Copy-Item server/.env.example server/.env`)
-
-3. **Seed master crops, expense categories, and Super Admin**:
+3. **Seed master data and optional demo farm** (`Shivneri Farms`):
    ```bash
    npm run seed
-   ```
-   Optional — also seed the demo farm (`Shivneri Farms`, worked-example `Rs 70,500` ledger, and 3-year Mango orchard; requires `ALLOW_DEMO_SEED=true`):
-   ```bash
    npm run seed:demo
    ```
-
-4. **Start both the API server and Vite client**:
+4. **Start API + Vite client**:
    ```bash
    npm run dev
    ```
-   - Web Client: `http://localhost:5173`
-   - API Server (health check): `http://localhost:3000/api/v1/health`
+   - Web client: `http://localhost:5173`
+   - API health: `http://localhost:3000/api/v1/health`
 
-## Verification Commands
+### Demo Credentials (`Shivneri Farms`)
 
-- **Typecheck (server + client)**:
-  ```bash
-  npm run typecheck
-  ```
-- **Lint + i18n key check (server + client + `check:i18n`)**:
-  ```bash
-  npm run lint
-  ```
-- **Server Vitest suite** (runs against local `mongodb-memory-server`; no Atlas connection needed):
-  ```bash
-  npm test
-  ```
-- **End-to-End HTTP Smoke Test** (start server first):
-  ```bash
-  npm run smoke
-  ```
-
-## Demo Credentials (`Shivneri Farms`)
-
-| Role | Phone | PIN / Password | Notes |
+| Role | Phone | PIN | Notes |
 | --- | --- | --- | --- |
-| **Farmer (Owner)** | `9800000001` | `1234` | Tomato cycle shows Rs 70,500 owed to Ramesh; Mango orchard shows solo financials |
-| **Partner (Ramesh)** | `9800000002` | `1234` | Scoped to Tomato partnership; writes become Change Requests |
-| **Worker 1 (Ganesh)** | `9800000011` | `1234` | Mobile-first Marathi Worker portal (`/worker`) |
-| **Worker 2 (Sunita)** | `9800000012` | `1234` | Worker portal |
-| **Worker 3 (Vikas)** | `9800000013` | `1234` | Worker portal |
+| **Farmer (Owner)** | `9800000001` | `1234` | Full farm dashboard, approvals, exports, operations |
+| **Partner (Ramesh)** | `9800000002` | `1234` | Tomato cycle ledger & biometric settlement attestation |
+| **Worker (Ganesh)** | `9800000011` | `1234` | Mobile Marathi Worker portal (`/worker`) |
+
+---
+
+## Testing & Verification
+
+| Check | Command | Scope / Current Result |
+| --- | --- | --- |
+| **Typecheck** | `npm run typecheck` | Strict `tsc --noEmit` across `server` and `client` |
+| **Lint + i18n** | `npm run lint` | ESLint (`server` & `client`) + EN/MR dictionary parity check (`1862` matched keys) |
+| **Unit, Integration & Property Tests** | `npm test` | **87 passed** across **24 Vitest files** (with V8 coverage against `mongodb-memory-server` ReplSet) |
+| **Playwright 5-Flow E2E** | `npm run test:e2e` | **5 passed**: PIN login, add expense, PHI-warned sale, auto-approved attendance, WebAuthn settlement attestation |
+| **axe-core Accessibility** | `npm run test:a11y` | **3 specs / 5 screens passed** (`0` critical violations across `/`, `/login`, dashboard, `/attendance`, `/market`) |
+| **k6 Load Test** | `k6 run tests/load/login-dashboard.k6.js` | 15 VUs: `100%` checks passed, dashboard `p95 = 353.95 ms`, login `p95 = 2.31 s` |
+| **Schema API Docs Generator** | `npm run docs:api` | Generates [`docs/api.generated.md`](docs/api.generated.md) from Zod route/service schemas |
+
+GitHub Actions (`.github/workflows/ci.yml`) runs `typecheck`, `lint`, `npm test`, and both production builds on every push. Husky (`.husky/pre-commit`) blocks commits that fail `typecheck` or `lint`.
+
+---
 
 ## Deployment
 
-- **Server (Render / Fly.io)**:
-  - Build/run with [server/Dockerfile](server/Dockerfile) or [render.yaml](render.yaml).
-  - `render.yaml` configures both the web service (`GET /api/v1/health`) and the daily `krishios-mandi-sync` cron (`0 3 * * *` UTC / `08:30` IST).
-  - Never set `ALLOW_DEMO_SEED=true` in production.
-- **Client (Vercel)**:
-  - Configured in [vercel.json](vercel.json) with SPA fallback rewrite to `/index.html` and `/api/*` rewrite to the deployed API origin (replace `krishios-api.onrender.com` with your deployed API hostname).
+- **Server (Render)**: Node 22 web service (`server`), health check `/api/v1/health/ready`, external cron jobs (`SUPPORTED_JOBS`) authenticated via `x-job-secret`.
+- **Client (Vercel)**: Vite PWA built from repository root with `/api/*` rewrite in `vercel.json`.
+- Step-by-step runbooks: [`docs/deploy.md`](docs/deploy.md) and [`docs/runbook.md`](docs/runbook.md).
 
-## Folder Map
+---
 
-```text
-.
-├── client/                  # React 18 + Vite PWA + Tailwind + i18next frontend
-│   └── src/
-│       ├── api/             # Axios client (with offline outbox interceptor) & React Query hooks
-│       ├── components/      # UI primitives (ui/), layout shells, and domain widgets
-│       ├── contexts/        # Auth context bridging Zustand store
-│       ├── hooks/           # Capability & helper hooks
-│       ├── lib/             # IndexedDB outbox, sync engine, INR formatters, nav, permissions
-│       ├── locales/         # Complete English (en.json) & Marathi (mr.json) dictionaries
-│       ├── pages/           # Lazy-loaded role screens (Farmer, Partner, Worker, Admin, Reports)
-│       └── stores/          # Zustand auth and offline stores
-├── server/                  # Node 20 + Express 4 + TypeScript + Mongoose 8 backend
-│   └── src/
-│       ├── assets/fonts/    # Bundled NotoSans & NotoSansDevanagari TTF fonts for PDFKit
-│       ├── config/          # Zod-validated env, pino logger, PDF i18n label defaults
-│       ├── db/              # Mongoose models, scope helpers, templates, seed & demo seed scripts
-│       ├── jobs/            # node-cron jobs (expire requests, APMC mandi sync, overdue receivables)
-│       ├── middleware/      # JWT/share-token auth, capabilities, rate limiter, audit context
-│       ├── routes/          # Thin REST routers mounted under /api/v1
-│       ├── services/        # Pure business logic, transactions, PDFKit, weather, mandi, reports & Vitest specs
-│       └── utils/           # Error classes, async wrapper, integer paise & date helpers
-├── scripts/
-│   └── smoke.ts             # Multi-role HTTP smoke test (`npm run smoke`)
-└── docs/
-    ├── api.md               # Complete /api/v1 endpoint reference
-    ├── schema.md            # MongoDB collections, constraints, and indexes
-    └── decisions.md         # Architectural Decision Records (ADRs)
-```
+## Documentation Index
+
+- [`FARM_ARCHITECTURE.md`](FARM_ARCHITECTURE.md) — System & accounting architecture overview
+- [`docs/architecture.md`](docs/architecture.md) — Mermaid system, offline sync, and ER diagrams
+- [`docs/api.generated.md`](docs/api.generated.md) — Auto-generated Zod endpoint & schema reference (265 endpoints, 78 schemas)
+- [`docs/api.md`](docs/api.md) — Narrative API guide & conventions
+- [`docs/schema.md`](docs/schema.md) — MongoDB collections & indexes
+- [`docs/decisions.md`](docs/decisions.md) — Architectural Decision Records
+- [`CHANGELOG.md`](CHANGELOG.md) — Release history (`v1.0.0` – `v2.0.0`)

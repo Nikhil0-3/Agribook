@@ -19,5 +19,8 @@ uploads
 .DS_Store
 
 repomix-output*.xml
+coverage
+playwright-report
+test-results
 
 /package-lock.json

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { CalendarCheck, CheckCircle2, ChevronLeft, ChevronRight, Save, Users } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
@@ -26,6 +26,7 @@ import {
 import { useCapability } from '../hooks/useCapability';
 import { cn } from '../lib/cn';
 import { formatINR } from '../lib/money';
+import { recordEntryTiming } from '../lib/researchMetrics';
 import { useSeasonFilter } from '../lib/season';
 import { useAuthStore } from '../stores/authStore';
 
@@ -61,7 +62,7 @@ function shiftMonth(ym: string, delta: number): string {
 }
 
 export default function Attendance() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const queryClient = useQueryClient();
   const [searchParams] = useSearchParams();
   const { season } = useSeasonFilter();
@@ -79,6 +80,7 @@ export default function Attendance() {
   const [monthYm, setMonthYm] = useState(() => new Date().toISOString().slice(0, 7));
   const [mobileDate, setMobileDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [unsaved, setUnsaved] = useState<Record<string, PendingMark>>({});
+  const editStartedAtRef = useRef<number | null>(null);
 
   useEffect(() => {
     if (!cycleId && cycles && cycles.length > 0) {
@@ -139,6 +141,7 @@ export default function Attendance() {
   ) => {
     const key = `${workerId}__${workDate}`;
     if (savedMap.has(key)) return;
+    editStartedAtRef.current = editStartedAtRef.current ?? Date.now();
     setUnsaved((prev) => {
       if (next.absent) {
         const copy = { ...prev };
@@ -160,6 +163,7 @@ export default function Attendance() {
     if (!canWrite || selectedCycle?.status === 'settled') return;
     const key = `${workerId}__${workDate}`;
     if (savedMap.has(key)) return;
+    editStartedAtRef.current = editStartedAtRef.current ?? Date.now();
     const current = unsaved[key];
     if (!current) {
       setCellMark(workerId, workDate, { day_fraction: 1 });
@@ -172,6 +176,7 @@ export default function Attendance() {
 
   const handleMarkAllPresent = (targetDate: string) => {
     if (!workers || !cycleId || selectedCycle?.status === 'settled') return;
+    editStartedAtRef.current = editStartedAtRef.current ?? Date.now();
     setUnsaved((prev) => {
       const next = { ...prev };
       for (const w of workers) {
@@ -206,6 +211,7 @@ export default function Attendance() {
     const isOwnerAutoApprove = canApprove && currentUser?.role === 'owner';
 
     try {
+      const startMs = editStartedAtRef.current ?? Date.now();
       const savedRows: AttendanceItem[] = [];
       for (const [workDate, list] of byDate.entries()) {
         const created = await bulkMark.mutateAsync({
@@ -240,6 +246,14 @@ export default function Attendance() {
       }
 
       await queryClient.refetchQueries({ queryKey: ['attendance'] });
+      recordEntryTiming({
+        operation: 'attendance',
+        startedAtMs: startMs,
+        offline: typeof navigator !== 'undefined' ? !navigator.onLine : false,
+        language: i18n.language,
+        entriesAdded: unsavedEntries.length
+      });
+      editStartedAtRef.current = null;
       setUnsaved({});
       notify.success(
         isOwnerAutoApprove ? t('attendancePage.savedAndApprovedMsg') : t('attendancePage.savedMsg')
@@ -351,6 +365,7 @@ export default function Attendance() {
                 <Button
                   variant="ghost"
                   size="sm"
+                  aria-label={t('ui.previous')}
                   onClick={() => setMonthYm((prev) => shiftMonth(prev, -1))}
                 >
                   <ChevronLeft className="w-4 h-4" aria-hidden="true" />
@@ -361,6 +376,7 @@ export default function Attendance() {
                 <Button
                   variant="ghost"
                   size="sm"
+                  aria-label={t('ui.next')}
                   onClick={() => setMonthYm((prev) => shiftMonth(prev, 1))}
                 >
                   <ChevronRight className="w-4 h-4" aria-hidden="true" />

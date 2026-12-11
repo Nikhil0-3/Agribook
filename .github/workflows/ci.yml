@@ -1,0 +1,43 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: |
+          npm ci --legacy-peer-deps || npm install --legacy-peer-deps
+          npm --prefix server ci --legacy-peer-deps || npm --prefix server install --legacy-peer-deps
+          npm --prefix client ci --legacy-peer-deps || npm --prefix client install --legacy-peer-deps
+
+      - name: Typecheck server and client
+        run: npm run typecheck
+
+      - name: Lint and check i18n keys
+        run: npm run lint
+
+      - name: Run full Vitest suite with coverage
+        env:
+          NODE_ENV: test
+        run: npm test
+
+      - name: Build server and client bundles
+        run: |
+          npm --prefix server run build
+          npm --prefix client run build

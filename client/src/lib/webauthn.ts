@@ -9,6 +9,7 @@ import type {
   PublicKeyCredentialRequestOptionsJSON
 } from '@simplewebauthn/browser';
 import axios from 'axios';
+import { getDateLocale } from './format';
 import type { SessionPayload } from '../stores/authStore';
 import { attachRequestTracker } from '../stores/networkStatusStore';
 
@@ -172,7 +173,7 @@ export function formatBiometricShortDate(isoDate?: string, language = 'en'): str
   if (!isoDate) return '';
   const dt = new Date(isoDate);
   if (Number.isNaN(dt.getTime())) return '';
-  const locale = language === 'mr' ? 'mr-IN' : 'en-US';
+  const locale = language === 'mr' ? getDateLocale('mr') : 'en-US';
   return new Intl.DateTimeFormat(locale, { month: 'short', day: 'numeric' }).format(dt);
 }
 

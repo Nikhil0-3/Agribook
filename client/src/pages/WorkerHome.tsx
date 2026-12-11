@@ -19,7 +19,7 @@ import {
 } from '../components/ui';
 import { compressImageFile } from '../lib/imageCompress';
 import { uploadCompressedPhoto } from '../api/uploads';
-import { formatINR } from '../lib/money';
+import { formatDate, formatDateTime, formatINR } from '../lib/format';
 import { useAuthStore } from '../stores/authStore';
 
 function formatMonthName(monthKey: string, locale: string): string {
@@ -28,20 +28,20 @@ function formatMonthName(monthKey: string, locale: string): string {
   const monthIndex = Number(mStr) - 1;
   const d = new Date(year, monthIndex, 1);
   const currentYear = new Date().getFullYear();
-  return d.toLocaleDateString(locale === 'mr' ? 'mr-IN' : 'en-IN', {
-    month: 'long',
-    ...(year !== currentYear ? { year: 'numeric' } : {})
-  });
+  return formatDate(
+    d,
+    { month: 'long', ...(year !== currentYear ? { year: 'numeric' } : {}) },
+    locale
+  );
 }
 
 function formatUpdatedTime(iso: string | null, locale: string): string {
   if (!iso) return '—';
-  return new Date(iso).toLocaleString(locale === 'mr' ? 'mr-IN' : 'en-IN', {
-    day: 'numeric',
-    month: 'short',
-    hour: '2-digit',
-    minute: '2-digit'
-  });
+  return formatDateTime(
+    iso,
+    { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' },
+    locale
+  );
 }
 
 function makeUuid(): string {

@@ -16,7 +16,7 @@ import { assertTestDbName, getTestDbConfig } from '../test/dbGuard.js';
 import { cropYearDateRange } from '../utils/cropYear.js';
 import { getCapabilitiesForRole } from '../utils/permissions.js';
 import { getCycleYears, getOrchardSummary } from './cycle.service.js';
-import { createExpense, updateExpense } from './expense.service.js';
+import { createExpense, reverseExpense, updateExpense } from './expense.service.js';
 import { generateAllOrchardsPdfBuffer, generateOrchardPdfBuffer } from './pdf.service.js';
 import { renderAllOrchardsPrintHtml, renderOrchardPrintHtml } from './printView.service.js';
 import { allOrchardsReport, orchardReport } from './report.service.js';
@@ -61,7 +61,10 @@ describe('Orchard multi-year accounting integration', () => {
       name: 'Orchard Test Farm',
       village: 'Sangamner',
       district: 'Ahilyanagar',
-      settings: { orchard_year_start_month: 4 }
+      settings: {
+        orchard_year_start_month: 4,
+        expense_approval_threshold_paise: 100_000_000
+      }
     });
     farmId = farm._id.toString();
 
@@ -213,12 +216,28 @@ describe('Orchard multi-year accounting integration', () => {
     );
     expect(expEditable.expense.crop_year).toBe(2024);
 
-    const updatedExp = await updateExpense(
-      expEditable.expense.id,
-      { expense_date: '2026-04-22' },
+    await expect(
+      updateExpense(expEditable.expense.id, { expense_date: '2026-04-22' }, actor)
+    ).rejects.toMatchObject({
+      statusCode: 409,
+      code: 'POSTED_ENTRY_IMMUTABLE'
+    });
+    await reverseExpense(expEditable.expense.id, 'Misdated crop year reversal', actor, {
+      reversal_date: '2025-03-20'
+    });
+    const correctedExp = await createExpense(
+      {
+        cycle_id: orchardCycleId,
+        plot_id: plotId,
+        category_id: labourCatId,
+        amount_paise: 1_900_000,
+        paid_by_user_id: ownerId,
+        expense_date: '2026-04-22',
+        description: 'Picking labour (corrected date to 2026-04-22)'
+      },
       actor
     );
-    expect(updatedExp.crop_year).toBe(2026);
+    expect(correctedExp.expense.crop_year).toBe(2026);
 
     await createSaleWithLedger(
       {

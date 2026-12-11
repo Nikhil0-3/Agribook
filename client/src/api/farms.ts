@@ -348,3 +348,25 @@ export function useFarmOperationsHealth(enabled = true) {
     }
   });
 }
+
+export async function downloadAnonymisedResearchExport(): Promise<string> {
+  const res = await apiClient.get<Blob>('/farms/current/research-export', {
+    responseType: 'blob'
+  });
+  const headers = res.headers as Record<string, unknown>;
+  const rawDisp = headers['content-disposition'];
+  const match = typeof rawDisp === 'string' ? rawDisp.match(/filename="?([^";\n]+)"?/i) : null;
+  const filename =
+    match?.[1]?.trim() || `agribook-research-dataset-${new Date().toISOString().slice(0, 10)}.json`;
+  if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+    const url = window.URL.createObjectURL(res.data);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => window.URL.revokeObjectURL(url), 1000);
+  }
+  return filename;
+}

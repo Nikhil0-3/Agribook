@@ -313,7 +313,7 @@ export function CycleSalesSection({
                               <Button
                                 variant="ghost"
                                 size="sm"
-                                aria-label="Void sale"
+                                aria-label={t('salesPage.voidSale')}
                                 onClick={() => {
                                   setVoidTarget(sale);
                                   setVoidReason('');

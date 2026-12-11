@@ -12,6 +12,13 @@ export default defineConfig({
     restoreMocks: true,
     clearMocks: true,
     globalSetup: ['./src/test/globalSetup.ts'],
-    setupFiles: ['./src/test/setupDbGuard.ts']
+    setupFiles: ['./src/test/setupDbGuard.ts'],
+    coverage: {
+      provider: 'v8',
+      reporter: ['text', 'json-summary'],
+      reportsDirectory: './coverage',
+      include: ['src/services/**/*.ts', 'src/utils/**/*.ts'],
+      exclude: ['src/**/*.test.ts', 'src/test/**']
+    }
   }
 });

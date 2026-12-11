@@ -3,7 +3,7 @@ import { ChevronLeft, ChevronRight, Clock, IndianRupee, Share2 } from 'lucide-re
 import { useTranslation } from 'react-i18next';
 import { currentMonthKey, useWorkerMonthData } from '../api/workerApp';
 import { Badge, Button, Card, EmptyState, notify } from '../components/ui';
-import { formatINR } from '../lib/money';
+import { formatDate, formatDateTime, formatINR, getDateLocale } from '../lib/format';
 import { useAuthStore } from '../stores/authStore';
 
 function shiftMonth(monthKey: string, delta: number): string {
@@ -15,20 +15,16 @@ function shiftMonth(monthKey: string, delta: number): string {
 function formatMonthTitle(monthKey: string, locale: string): string {
   const [yStr, mStr] = monthKey.split('-');
   const d = new Date(Number(yStr), Number(mStr) - 1, 1);
-  return d.toLocaleDateString(locale === 'mr' ? 'mr-IN' : 'en-IN', {
-    month: 'long',
-    year: 'numeric'
-  });
+  return formatDate(d, { month: 'long', year: 'numeric' }, locale);
 }
 
 function formatUpdatedTime(iso: string | null, locale: string): string {
   if (!iso) return '—';
-  return new Date(iso).toLocaleString(locale === 'mr' ? 'mr-IN' : 'en-IN', {
-    day: 'numeric',
-    month: 'short',
-    hour: '2-digit',
-    minute: '2-digit'
-  });
+  return formatDateTime(
+    iso,
+    { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' },
+    locale
+  );
 }
 
 export default function WorkerMoney() {
@@ -68,7 +64,7 @@ export default function WorkerMoney() {
   };
 
   const formatPeriod = (from: string | null, to: string | null) => {
-    const loc = i18n.language === 'mr' ? 'mr-IN' : 'en-IN';
+    const loc = getDateLocale(i18n.language);
     if (!from && !to) return '—';
     const f = from ? new Date(from).toLocaleDateString(loc, { day: 'numeric', month: 'short' }) : '';
     const tStr = to ? new Date(to).toLocaleDateString(loc, { day: 'numeric', month: 'short' }) : '';
@@ -213,10 +209,7 @@ export default function WorkerMoney() {
                         <Badge tone="neutral">{(entry.mode ?? 'cash').toUpperCase()}</Badge>
                       </div>
                       <div className="text-[14px] text-ink-500">
-                        {new Date(entry.date).toLocaleDateString(
-                          i18n.language === 'mr' ? 'mr-IN' : 'en-IN',
-                          { day: 'numeric', month: 'short', year: 'numeric' }
-                        )}
+                        {formatDate(entry.date, { day: 'numeric', month: 'short', year: 'numeric' }, i18n.language)}
                       </div>
                     </div>
 

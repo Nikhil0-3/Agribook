@@ -163,7 +163,8 @@ describe('report aggregations, scoping, settled immutability, and Devanagari PDF
       village: 'पिंपळगाव',
       district: 'नाशिक',
       area_unit: 'guntha',
-      language: 'mr'
+      language: 'mr',
+      settings: { expense_approval_threshold_paise: 100_000_000 }
     });
     farmId = farm._id.toString();
 
@@ -311,7 +312,7 @@ describe('report aggregations, scoping, settled immutability, and Devanagari PDF
 
     const stmt = await partnerStatement(ownerReq, partnershipId);
     expect(stmt.balance_paise).toBe(7_050_000);
-    expect(stmt.summary_sentence).toBe('Farmer pays Ramesh Rs 70,500');
+    expect(stmt.summary_sentence).toBe('Farmer owes Ramesh Rs 70,500');
     expect(stmt.lines[stmt.lines.length - 1]?.running_balance_paise).toBe(7_050_000);
 
     const enPartnerPdf = await generatePartnerStatementPdfBuffer(stmt, 'en');
@@ -322,7 +323,7 @@ describe('report aggregations, scoping, settled immutability, and Devanagari PDF
       statusCode: 409,
       code: 'PDF_NOT_AVAILABLE_IN_LANGUAGE'
     });
-    const mrPartnerHtml = renderPartnerStatementPrintHtml(stmt, 'mr');
+    const mrPartnerHtml = await renderPartnerStatementPrintHtml(stmt, 'mr');
     expect(mrPartnerHtml).toContain('lang="mr"');
     expect(mrPartnerHtml).toContain('भागीदार हिशोब पत्रक');
     expect(mrPartnerHtml).toContain('रु. 70,500');

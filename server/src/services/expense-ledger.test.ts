@@ -14,7 +14,7 @@ import Plot from '../db/models/Plot.js';
 import Sale from '../db/models/Sale.js';
 import SplitRule from '../db/models/SplitRule.js';
 import User from '../db/models/User.js';
-import { createExpense, updateExpense, voidExpense } from './expense.service.js';
+import { createExpense, reverseExpense, updateExpense, voidExpense } from './expense.service.js';
 import { getLedger, recordManualLedgerTransaction, settlePartnership } from './ledger.service.js';
 import { createSaleWithLedger } from './sale.service.js';
 
@@ -41,7 +41,8 @@ describe('expense & partner ledger accounting engine (real test DB)', () => {
     const farm = await Farm.create({
       name: `Test Farm ${testTag}`,
       area_unit: 'guntha',
-      language: 'en'
+      language: 'en',
+      settings: { expense_approval_threshold_paise: 100_000_000 }
     });
     farmId = farm._id.toString();
 
@@ -371,8 +372,8 @@ describe('expense & partner ledger accounting engine (real test DB)', () => {
     );
     await voidExpense(tempExp.expense.id, 'Duplicate bill', actor);
 
-    // Test updateExpense on amount creates void + replacement referencing original
-    const toEdit = await createExpense(
+    // Posted expenses are immutable (cannot be edited in place); corrections must use reverseExpense
+    const toReverse = await createExpense(
       {
         cycle_id: cycleId,
         plot_id: plotId,
@@ -380,18 +381,19 @@ describe('expense & partner ledger accounting engine (real test DB)', () => {
         amount_paise: 200_000,
         paid_by_user_id: farmerId,
         expense_date: '2026-08-15',
-        description: 'Corrected bill test'
+        description: 'Posted bill before reversal test'
       },
       actor
     );
-    const replaced = await updateExpense(
-      toEdit.expense.id,
-      { amount_paise: 400_000 },
-      actor
-    );
-    expect(replaced.replaces_expense_id?.toString()).toBe(toEdit.expense.id);
-    // Void the replacement so our scenario total matches the 8 exact transactions
-    await voidExpense(replaced.id, 'Clean up test edit', actor);
+    await expect(
+      updateExpense(toReverse.expense.id, { amount_paise: 400_000 }, actor)
+    ).rejects.toMatchObject({
+      statusCode: 409,
+      code: 'POSTED_ENTRY_IMMUTABLE'
+    });
+    await reverseExpense(toReverse.expense.id, 'Clean up reversal test', actor, {
+      reversal_date: '2026-08-15'
+    });
 
     // 18 Aug: sale 200000 received by farmer
     await createSaleWithLedger(
@@ -453,7 +455,7 @@ describe('expense & partner ledger accounting engine (real test DB)', () => {
 
     const ledgerBeforeSettle = await getLedger(partnershipId, { farmId });
     expect(ledgerBeforeSettle.balance_paise).toBe(7_050_000);
-    expect(ledgerBeforeSettle.summary_sentence).toBe('Farmer pays Ramesh Rs 70,500');
+    expect(ledgerBeforeSettle.summary_sentence).toBe('Farmer owes Ramesh Rs 70,500');
 
     // Verify voided expense left both original and reversal lines visible
     const wrongEntryLines = ledgerBeforeSettle.lines.filter((l) =>

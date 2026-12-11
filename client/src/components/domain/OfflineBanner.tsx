@@ -2,6 +2,7 @@ import React from 'react';
 import { WifiOff } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
+import { formatDateTime } from '../../lib/format';
 import { useOfflineStore } from '../../stores/offlineStore';
 
 export interface OfflineBannerProps {
@@ -9,7 +10,7 @@ export interface OfflineBannerProps {
 }
 
 export function OfflineBanner({ className = '' }: OfflineBannerProps) {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const isOnline = useOfflineStore((s) => s.isOnline);
   const lastSyncAt = useOfflineStore((s) => s.lastSyncAt);
   const pendingCount = useOfflineStore((s) => s.pendingCount);
@@ -20,7 +21,7 @@ export function OfflineBanner({ className = '' }: OfflineBannerProps) {
   }
 
   const lastSyncFormatted = lastSyncAt
-    ? new Date(lastSyncAt).toLocaleString(i18n.language === 'mr' ? 'mr-IN' : 'en-IN', {
+    ? formatDateTime(lastSyncAt, {
         dateStyle: 'short',
         timeStyle: 'short'
       })

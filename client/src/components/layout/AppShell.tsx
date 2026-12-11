@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Bell,
   BookOpen,
@@ -25,6 +25,7 @@ import {
 import { useQueryClient } from '@tanstack/react-query';
 import { NavLink, useLocation } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
+import { useFocusTrap } from '../../hooks/useFocusTrap';
 import { useMediaQuery } from '../../hooks/useMediaQuery';
 import { cn } from '../../lib/cn';
 import { getVisibleNavItems, type NavIconKey } from '../../lib/nav';
@@ -38,6 +39,8 @@ import { NotificationsSheet } from '../domain/NotificationsSheet';
 import { OfflineBanner } from '../domain/OfflineBanner';
 import { ProfileMenuButton } from '../domain/ProfileMenuButton';
 import { QuickAddSheet } from '../domain/QuickAddSheet';
+import { SusSurveyModal } from '../domain/SusSurveyModal';
+import { shouldPromptSus } from '../../lib/researchMetrics';
 import { Avatar } from '../ui/Avatar';
 import { IconButton } from '../ui/IconButton';
 import { LanguageToggle } from '../ui/LanguageToggle';
@@ -92,7 +95,16 @@ export function AppShell({
   const expandSidebar = useUiStore((s) => s.expandSidebar);
   const [notifOpen, setNotifOpen] = useState(false);
   const [quickAddOpen, setQuickAddOpen] = useState(false);
+  const [susOpen, setSusOpen] = useState(() => Boolean(user && !previewCapabilities && shouldPromptSus()));
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const mobileDrawerRef = useRef<HTMLDivElement>(null);
+
+  useFocusTrap({
+    active: !isDesktop && mobileNavOpen,
+    containerRef: mobileDrawerRef,
+    onClose: () => setMobileNavOpen(false),
+    lockScroll: true
+  });
   const { data: notifData } = useNotifications(Boolean(user && !previewCapabilities));
   const { season, setSeason, withSeason } = useSeasonFilter();
   const canShowQuickAdd =
@@ -105,6 +117,15 @@ export function AppShell({
     }
     setQuickAddOpen(true);
   };
+
+  useEffect(() => {
+    if (!user || previewCapabilities) return;
+    const checkSus = () => {
+      if (shouldPromptSus()) setSusOpen(true);
+    };
+    window.addEventListener('agribook:research-updated', checkSus);
+    return () => window.removeEventListener('agribook:research-updated', checkSus);
+  }, [user, previewCapabilities]);
 
   useEffect(() => {
     setMobileNavOpen(false);
@@ -193,6 +214,8 @@ export function AppShell({
           onClick={() => setMobileNavOpen(false)}
         >
           <div
+            ref={mobileDrawerRef}
+            tabIndex={-1}
             onClick={(e) => e.stopPropagation()}
             className="w-72 max-w-[85vw] h-full bg-surface border-r border-sand-200 shadow-soft flex flex-col"
           >
@@ -419,6 +442,7 @@ export function AppShell({
       {!onQuickAdd ? (
         <QuickAddSheet open={quickAddOpen} onClose={() => setQuickAddOpen(false)} />
       ) : null}
+      <SusSurveyModal open={susOpen} onClose={() => setSusOpen(false)} />
     </div>
   );
 }

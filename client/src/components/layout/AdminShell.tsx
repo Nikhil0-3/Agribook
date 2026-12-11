@@ -1,7 +1,8 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { BarChart3, Building2, Database, FileSearch, LogOut, Menu, X } from 'lucide-react';
 import { NavLink, useLocation } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
+import { useFocusTrap } from '../../hooks/useFocusTrap';
 import { useMediaQuery } from '../../hooks/useMediaQuery';
 import { cn } from '../../lib/cn';
 import { useAuthStore } from '../../stores/authStore';
@@ -33,6 +34,14 @@ export function AdminShell({ children }: AdminShellProps) {
   const toggleCollapsed = useUiStore((s) => s.toggleSidebarCollapsed);
   const expandSidebar = useUiStore((s) => s.expandSidebar);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const mobileDrawerRef = useRef<HTMLDivElement>(null);
+
+  useFocusTrap({
+    active: !isDesktop && mobileNavOpen,
+    containerRef: mobileDrawerRef,
+    onClose: () => setMobileNavOpen(false),
+    lockScroll: true
+  });
 
   useEffect(() => {
     setMobileNavOpen(false);
@@ -108,6 +117,8 @@ export function AdminShell({ children }: AdminShellProps) {
           onClick={() => setMobileNavOpen(false)}
         >
           <div
+            ref={mobileDrawerRef}
+            tabIndex={-1}
             onClick={(e) => e.stopPropagation()}
             className="w-72 max-w-[85vw] h-full bg-surface border-r border-sand-200 shadow-soft flex flex-col"
           >

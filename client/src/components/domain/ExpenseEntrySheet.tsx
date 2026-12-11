@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Bug,
@@ -37,6 +37,7 @@ import { cn } from '../../lib/cn';
 import { compressImageFile } from '../../lib/imageCompress';
 import { uploadCompressedPhoto } from '../../api/uploads';
 import { formatINR, getCurrencyPrefix, toPaise } from '../../lib/money';
+import { recordEntryTiming } from '../../lib/researchMetrics';
 import { useSeasonFilter } from '../../lib/season';
 import { useAuthStore } from '../../stores/authStore';
 import {
@@ -155,6 +156,7 @@ export function ExpenseEntrySheet({
     readCategoryUsageCounts()
   );
   const [clientUuid, setClientUuid] = useState(makeUuid);
+  const openStartedAtRef = useRef<number>(Date.now());
   const [sharedAreaMode, setSharedAreaMode] = useState(false);
   const [selectedAreaCycleIds, setSelectedAreaCycleIds] = useState<string[]>([]);
   const [areaPreview, setAreaPreview] = useState<AreaSplitPreviewResult | null>(null);
@@ -197,6 +199,7 @@ export function ExpenseEntrySheet({
 
   useEffect(() => {
     if (!open) return;
+    openStartedAtRef.current = Date.now();
 
     if (editingExpense) {
       setSharedAreaMode(false);
@@ -473,7 +476,14 @@ export function ExpenseEntrySheet({
       } else {
         notify.success(t('expensesPage.savedMsg'));
       }
+      recordEntryTiming({
+        operation: 'expense',
+        startedAtMs: openStartedAtRef.current,
+        offline: typeof navigator !== 'undefined' ? !navigator.onLine : false,
+        language: i18n.language
+      });
       if (keepOpenForAnother) {
+        openStartedAtRef.current = Date.now();
         setAmountText('');
         setDescription('');
         setBillPhotoUrl('');
@@ -646,6 +656,7 @@ export function ExpenseEntrySheet({
               <button
                 key={key}
                 type="button"
+                aria-label={key === 'BACK' ? t('auth.backspace') : undefined}
                 onClick={() => handleKeypadPress(key)}
                 className="min-h-[54px] rounded-lg border border-sand-200 bg-surface hover:bg-sand-100 active:bg-brand-50 text-xl font-semibold text-ink-900 tabular-nums flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600"
               >

@@ -9,6 +9,7 @@ import { getScope, resolveWriteFarmId } from '../db/scope.js';
 import { authenticate, authorize, requireCapability } from '../middleware/auth.js';
 import { closeCropYear, listCropYearClosings } from '../services/cycle.service.js';
 import {
+  exportAnonymisedResearchDataset,
   exportCurrentFarmArchive,
   exportFarmAuditCsv,
   getCurrentFarm,
@@ -191,6 +192,19 @@ router.post(
     const body = yearEndCloseSchema.parse(req.body);
     const result = await closeCropYear(req, body);
     ok(res, result, undefined, 201);
+  })
+);
+
+router.get(
+  '/current/research-export',
+  authorize('owner', 'superadmin'),
+  asyncHandler(async (req, res) => {
+    const dataset = await exportAnonymisedResearchDataset(req);
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="agribook-research-dataset-${new Date().toISOString().slice(0, 10)}.json"`
+    );
+    ok(res, dataset);
   })
 );
 

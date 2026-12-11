@@ -8,6 +8,7 @@ import {
   useNotifications,
   type NotificationItem
 } from '../../api/notifications';
+import { formatDateTime } from '../../lib/format';
 import { Button, EmptyState, Modal, notify } from '../ui';
 
 export interface NotificationsSheetProps {
@@ -16,7 +17,7 @@ export interface NotificationsSheetProps {
 }
 
 export function NotificationsSheet({ open, onClose }: NotificationsSheetProps) {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const navigate = useNavigate();
   const { data, isLoading, isError, refetch } = useNotifications(open);
   const markRead = useMarkNotificationRead();
@@ -137,10 +138,12 @@ export function NotificationsSheet({ open, onClose }: NotificationsSheetProps) {
                               <p className="text-xs text-ink-700 line-clamp-2">{item.body}</p>
                             ) : null}
                             <div className="text-[11px] text-ink-500">
-                              {new Date(item.created_at).toLocaleString(
-                                i18n.language === 'mr' ? 'mr-IN' : 'en-IN',
-                                { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }
-                              )}
+                              {formatDateTime(item.created_at, {
+                                day: 'numeric',
+                                month: 'short',
+                                hour: '2-digit',
+                                minute: '2-digit'
+                              })}
                             </div>
                           </div>
                         </div>

@@ -223,7 +223,7 @@ describe('owner-only farm data export ZIP', () => {
     expect(audit).toBeTruthy();
     expect(audit?.after).toMatchObject({
       format: 'csv',
-      total_records: 7,
+      total_records: 8,
       counts: {
         expenses: 1,
         sales: 1,
@@ -231,7 +231,8 @@ describe('owner-only farm data export ZIP', () => {
         worker_payments: 1,
         ledger_entries: 1,
         sprays: 1,
-        cycles: 1
+        cycles: 1,
+        audit: 1
       }
     });
   });

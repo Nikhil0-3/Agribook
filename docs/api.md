@@ -521,3 +521,10 @@ All `/api/v1/market/*` mandi endpoints return `503 MARKET_NOT_CONFIGURED` when `
 - `GET /api/v1/farms/current/operations/health` (`owner | superadmin`)
   - Returns MongoDB connectivity & ping latency (`db_latency_ms`), server uptime, version, all 7 job status summaries, 30-day rotating log retention stats, and recent errors.
 - Reference data endpoints (`/api/v1/crops/master`, `/api/v1/partnerships/template`, `/api/v1/market/commodities`, `/api/v1/market/commodities-master`, `/api/v1/market/districts`) include `Cache-Control: private, max-age=1800`.
+
+## Research Instrumentation (Part 7)
+
+- `GET /api/v1/farms/current/research-export` (`owner | superadmin`)
+  - Exports an anonymised JSON dataset (`cycles`, `expenses`, `sales`, `attendance`, `worker_payments`, `operations_log`) with all names, phones, buyer names, vehicle numbers, notes, IPs, and user agents removed and identifiers replaced with salted SHA-256 hashes; logs `RESEARCH_EXPORT` in `audit_logs`.
+- Full Zod schema-derived endpoint & payload catalog: see [docs/api.generated.md](./api.generated.md) (`npm run docs:api`).
+

@@ -17,6 +17,7 @@ import UserPlace from '../db/models/UserPlace.js';
 import WorkerPayment from '../db/models/WorkerPayment.js';
 import { resolveMaharashtraCoords } from '../db/maharashtraPlaces.js';
 import { GLOBAL_EXPENSE_CATEGORIES } from '../db/templates.js';
+import { env } from '../config/env.js';
 import { getFarmFilter, getScope, scoped } from '../db/scope.js';
 import { AppError } from '../utils/errors.js';
 import { buildMeta, parseDateInput, parsePagination } from '../utils/pagination.js';
@@ -638,4 +639,141 @@ export async function exportFarmAuditCsv(req: Request) {
     filename,
     count: enriched.length
   };
+}
+
+function hashResearchId(salt: string, rawId: unknown): string {
+  const str = rawId ? String(rawId) : 'none';
+  return crypto.createHash('sha256').update(`${salt}:${str}`, 'utf8').digest('hex').slice(0, 16);
+}
+
+export async function exportAnonymisedResearchDataset(req: Request) {
+  const scope = getScope(req);
+  if (!scope.farmId) {
+    throw new AppError(404, 'NOT_FOUND', 'No farm associated with current user');
+  }
+
+  const farmFilter = getFarmFilter(req);
+  const salt = `${env.JWT_SECRET.slice(0, 8)}:${scope.farmId}`;
+
+  const [farmDoc, cycles, categories, expenses, sales, attendance, payments, auditLogs] =
+    await Promise.all([
+      Farm.findById(scope.farmId).select('area_unit language created_at').lean(),
+      CropCycle.find(farmFilter)
+        .select('crop_name season_label mode status planting_date area has_partnership created_at')
+        .lean(),
+      ExpenseCategory.find(farmFilter).select('group is_labour').lean(),
+      Expense.find(farmFilter)
+        .select(
+          'cycle_id category_id amount_paise farmer_share_paise partner_share_paise status paid_from expense_date is_reversal created_at'
+        )
+        .lean(),
+      Sale.find(farmFilter)
+        .select(
+          'cycle_id buyer_type grade quantity unit rate_paise gross_paise deductions_total_paise net_paise payment_status sale_date is_reversal created_at'
+        )
+        .lean(),
+      Attendance.find(farmFilter)
+        .select('worker_id cycle_id work_date employer_type day_fraction wage_type hours_worked pieces wage_paise overtime_paise status')
+        .lean(),
+      WorkerPayment.find(farmFilter)
+        .select('worker_id payment_date amount_paise payment_type mode status')
+        .lean(),
+      AuditLog.find(farmFilter)
+        .sort({ created_at: -1 })
+        .limit(5000)
+        .select('action entity user_id source created_at')
+        .lean()
+    ]);
+
+  const categoryGroupMap = new Map<string, string>(
+    categories.map((c) => [c._id.toString(), String(c.group ?? 'other')])
+  );
+
+  const anonymised = {
+    schema_version: 'agribook-research-v1',
+    exported_at: new Date().toISOString(),
+    farm_hash: hashResearchId(salt, scope.farmId),
+    area_unit: farmDoc?.area_unit ?? 'guntha',
+    language: farmDoc?.language ?? 'mr',
+    cycles: cycles.map((c) => ({
+      cycle_hash: hashResearchId(salt, c._id),
+      mode: c.mode,
+      status: c.status,
+      has_partnership: Boolean(c.has_partnership),
+      area: c.area ?? 0,
+      planting_date: c.planting_date instanceof Date ? c.planting_date.toISOString().slice(0, 10) : null
+    })),
+    expenses: expenses.map((e) => ({
+      cycle_hash: hashResearchId(salt, e.cycle_id),
+      category_group: categoryGroupMap.get(String(e.category_id ?? '')) ?? 'other',
+      amount_paise: e.amount_paise,
+      farmer_share_paise: e.farmer_share_paise ?? e.amount_paise,
+      partner_share_paise: e.partner_share_paise ?? 0,
+      paid_from: e.paid_from ?? 'cash',
+      status: e.status,
+      is_reversal: Boolean(e.is_reversal),
+      expense_date: e.expense_date instanceof Date ? e.expense_date.toISOString().slice(0, 10) : null
+    })),
+    sales: sales.map((s) => ({
+      cycle_hash: hashResearchId(salt, s.cycle_id),
+      buyer_type: s.buyer_type,
+      grade: s.grade,
+      quantity: s.quantity,
+      unit: s.unit,
+      rate_paise: s.rate_paise,
+      gross_paise: s.gross_paise,
+      deductions_total_paise: s.deductions_total_paise ?? 0,
+      net_paise: s.net_paise,
+      payment_status: s.payment_status,
+      is_reversal: Boolean(s.is_reversal),
+      sale_date: s.sale_date instanceof Date ? s.sale_date.toISOString().slice(0, 10) : null
+    })),
+    attendance: attendance.map((a) => ({
+      worker_hash: hashResearchId(salt, a.worker_id),
+      cycle_hash: hashResearchId(salt, a.cycle_id),
+      work_date: a.work_date instanceof Date ? a.work_date.toISOString().slice(0, 10) : null,
+      employer_type: a.employer_type,
+      day_fraction: a.day_fraction,
+      wage_type: a.wage_type,
+      wage_paise: a.wage_paise,
+      overtime_paise: a.overtime_paise ?? 0,
+      status: a.status
+    })),
+    worker_payments: payments.map((p) => ({
+      worker_hash: hashResearchId(salt, p.worker_id),
+      payment_date: p.payment_date instanceof Date ? p.payment_date.toISOString().slice(0, 10) : null,
+      amount_paise: p.amount_paise,
+      payment_type: p.payment_type,
+      mode: p.mode,
+      status: p.status
+    })),
+    operations_log: auditLogs.map((log) => ({
+      action: log.action,
+      entity: log.entity,
+      actor_role: log.source ?? 'system',
+      actor_hash: log.user_id ? hashResearchId(salt, log.user_id) : 'system',
+      created_at: log.created_at instanceof Date ? log.created_at.toISOString() : null
+    }))
+  };
+
+  await recordAudit({
+    farmId: scope.farmId,
+    userId: scope.userId,
+    action: 'RESEARCH_EXPORT',
+    entity: 'farms',
+    entityId: scope.farmId,
+    after: {
+      cycles: anonymised.cycles.length,
+      expenses: anonymised.expenses.length,
+      sales: anonymised.sales.length,
+      attendance: anonymised.attendance.length,
+      worker_payments: anonymised.worker_payments.length,
+      operations_log: anonymised.operations_log.length
+    },
+    source: scope.role,
+    ip: req.ip,
+    userAgent: req.get('user-agent') ?? ''
+  });
+
+  return anonymised;
 }

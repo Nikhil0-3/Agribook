@@ -52,17 +52,13 @@ import {
   type TableColumn
 } from '../components/ui';
 import { LazyChart } from '../components/ui/LazyChart';
-import { formatINR } from '../lib/money';
+import { formatDate, formatINR, formatNumber, getCurrencyPrefix, getDateLocale } from '../lib/format';
 import { useSeasonFilter } from '../lib/season';
 import { useAuthStore } from '../stores/authStore';
 
 function formatCompactMarketDay(iso: string | null | undefined, language: string): string {
   if (!iso) return '—';
-  return new Date(iso).toLocaleDateString(language === 'mr' ? 'mr-IN' : 'en-IN', {
-    day: 'numeric',
-    month: 'short',
-    timeZone: 'UTC'
-  });
+  return formatDate(iso, { day: 'numeric', month: 'short', timeZone: 'UTC' }, language);
 }
 
 export default function Market() {
@@ -301,11 +297,7 @@ export default function Market() {
 
   const formatShortDate = (iso: string | null | undefined) => {
     if (!iso) return '—';
-    return new Date(iso).toLocaleDateString(i18n.language === 'mr' ? 'mr-IN' : 'en-IN', {
-      day: 'numeric',
-      month: 'short',
-      year: 'numeric'
-    });
+    return formatDate(iso, { day: 'numeric', month: 'short', year: 'numeric' }, i18n.language);
   };
 
   const formatCompactDay = (iso: string | null | undefined) => formatCompactMarketDay(iso, i18n.language);
@@ -523,7 +515,7 @@ export default function Market() {
   const syncStatusLine = useMemo(() => {
     const syncDate = resolvedLastSyncAt ? new Date(resolvedLastSyncAt) : null;
     const validSync = syncDate && !Number.isNaN(syncDate.getTime()) ? syncDate : null;
-    const locale = i18n.language === 'mr' ? 'mr-IN' : 'en-IN';
+    const locale = getDateLocale(i18n.language);
     const timeStr = validSync
       ? validSync.toLocaleTimeString(locale, {
           hour: '2-digit',
@@ -951,7 +943,7 @@ export default function Market() {
                 {commodityDetail ? (
                   <div className="text-xs text-ink-500 tabular-nums">
                     {t('marketPage.radiusSummary', {
-                      rate: ((commodityDetail.transport_rate_paise_per_qtl_km ?? 300) / 100).toLocaleString('en-IN'),
+                      rate: formatNumber((commodityDetail.transport_rate_paise_per_qtl_km ?? 300) / 100),
                       factor: commodityDetail.road_distance_factor ?? 1.3,
                       shown: activeRows.length,
                       total: commodityDetail.total_mandis_all_radii ?? activeRows.length
@@ -1035,7 +1027,7 @@ export default function Market() {
                           <YAxis tick={{ fontSize: 12 }} />
                           <Tooltip
                             formatter={(val: unknown) =>
-                              `Rs ${Number(val).toLocaleString('en-IN')}/qtl`
+                              `${getCurrencyPrefix(i18n.language)} ${formatNumber(Number(val))}/qtl`
                             }
                           />
                           <Line
@@ -1053,7 +1045,7 @@ export default function Market() {
                               strokeDasharray="6 3"
                               strokeWidth={2}
                               label={{
-                                value: `Your Sale Rs ${farmRealisedRs.toLocaleString('en-IN')}`,
+                                value: `${t('marketPage.yourSaleLabel', 'Your Sale')} ${getCurrencyPrefix(i18n.language)} ${formatNumber(farmRealisedRs)}`,
                                 position: 'insideTopRight',
                                 fill: 'var(--color-amber)',
                                 fontSize: 12

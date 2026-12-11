@@ -23,7 +23,7 @@ import {
   SectionCard,
   notify
 } from '../components/ui';
-import { formatINR } from '../lib/money';
+import { formatDateTime, formatINR } from '../lib/format';
 import {
   removeOutboxItem,
   updateOutboxItem,
@@ -65,7 +65,7 @@ function summarizeBody(body: Record<string, unknown> | null): string {
 }
 
 export default function SyncQueue() {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
   const isOnline = useOfflineStore((s) => s.isOnline);
   const items = useOfflineStore((s) => s.outboxItems);
@@ -227,7 +227,7 @@ export default function SyncQueue() {
       {lastSyncAt ? (
         <p className="text-xs text-ink-500">
           {t('offline.lastSyncedLabel')}:{' '}
-          {new Date(lastSyncAt).toLocaleString(i18n.language === 'mr' ? 'mr-IN' : 'en-IN')}
+          {formatDateTime(lastSyncAt)}
         </p>
       ) : null}
 
@@ -265,9 +265,7 @@ export default function SyncQueue() {
                     <p className="text-sm font-medium text-red-700">{item.lastError}</p>
                     <div className="text-xs text-ink-600">
                       {summarizeBody(item.body)} •{' '}
-                      {new Date(item.createdAt).toLocaleString(
-                        i18n.language === 'mr' ? 'mr-IN' : 'en-IN'
-                      )}
+                      {formatDateTime(item.createdAt)}
                     </div>
                   </div>
                 </div>
@@ -370,9 +368,7 @@ export default function SyncQueue() {
                   </div>
                   <div className="text-sm text-ink-700 truncate">{summarizeBody(item.body)}</div>
                   <div className="text-xs text-ink-500">
-                    {new Date(item.createdAt).toLocaleString(
-                      i18n.language === 'mr' ? 'mr-IN' : 'en-IN'
-                    )}
+                    {formatDateTime(item.createdAt)}
                     {item.attempts > 0 ? ` • ${t('offline.attemptsLabel', { count: item.attempts })}` : ''}
                     {item.lastError ? ` • ${item.lastError}` : ''}
                   </div>
