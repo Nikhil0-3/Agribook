@@ -96,7 +96,6 @@ Copy `server/.env.example` to `server/.env` and fill in the required values (con
 | **Worker 1 (Ganesh)** | `9800000011` | `1234` | Mobile-first Marathi Worker portal (`/worker`) |
 | **Worker 2 (Sunita)** | `9800000012` | `1234` | Worker portal |
 | **Worker 3 (Vikas)** | `9800000013` | `1234` | Worker portal |
-| **Super Admin** | `9999999999` | `1234` | Cross-farm portal (`/admin`), authenticates via password field |
 
 ## Deployment
 
