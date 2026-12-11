@@ -199,7 +199,9 @@ All money fields use integer paise (`*_paise`). Dates accept `YYYY-MM-DD` (store
 - `GET /api/v1/expenses/:id` (`expense.read`)
   - Returns expense details and its `allocations`.
 - `PATCH /api/v1/expenses/:id` (`expense.write`)
-  - If `amount_paise`, `category_id`, `expense_date`, or `paid_by_user_id` changes, voids the original (creating reversal ledger lines) and creates a corrected expense referencing `replaces_expense_id`. Metadata-only edits update in place without mutating allocations.
+  - Supports optimistic concurrency via optional `expected_updated_at`; concurrent offline edits return `409 VERSION_CONFLICT` with `fields.server_record` unless `force_overwrite: true` is confirmed. If `amount_paise`, `category_id`, `expense_date`, or `paid_by_user_id` changes on an editable entry, voids the original and creates a corrected expense referencing `replaces_expense_id`.
+- `POST /api/v1/expenses/:id/conflict-resolve` (`expense.write`)
+  - Body: `{ resolution: 'keep_server' | 'keep_mine', loser_payload?, expected_updated_at?, note? }`. Records an `OFFLINE_CONFLICT_RESOLVED` audit row with the losing offline payload when resolving a sync conflict.
 - `POST /api/v1/expenses/:id/void` (`expense.void`)
   - Marks expense `void` with `reason`, creates `is_reversal: true` ledger lines, and writes an audit row.
 

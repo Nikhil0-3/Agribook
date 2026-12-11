@@ -4,6 +4,7 @@ import {
   Edit3,
   FileSpreadsheet,
   Filter,
+  Image as ImageIcon,
   Plus,
   ReceiptIndianRupee,
   RotateCcw,
@@ -29,6 +30,7 @@ import { useCapability } from '../../hooks/useCapability';
 import { formatINR } from '../../lib/money';
 import { useSeasonFilter } from '../../lib/season';
 import { useAuthStore } from '../../stores/authStore';
+import { useOfflineStore } from '../../stores/offlineStore';
 import {
   Badge,
   Button,
@@ -41,9 +43,11 @@ import {
   SectionCard,
   Select,
   Sheet,
+  SwipeableRow,
   Textarea,
   notify
 } from '../ui';
+import { SyncStatusBadge } from './SyncStatusBadge';
 import { ExpenseEntrySheet } from './ExpenseEntrySheet';
 
 export interface CycleExpensesSectionProps {
@@ -110,10 +114,51 @@ export function CycleExpensesSection({
   const rejectMutation = useRejectPendingExpense();
   const previewCsvMutation = usePreviewExpenseCsvImport();
   const commitCsvMutation = useCommitExpenseCsvImport();
+  const outboxItems = useOfflineStore((s) => s.outboxItems);
+
+  const [pendingDeleteIds, setPendingDeleteIds] = useState<string[]>([]);
+  const [photoPreviewUrl, setPhotoPreviewUrl] = useState<string | null>(null);
+
+  const offlineQueuedExpenses = useMemo(() => {
+    const existingClientUuids = new Set((expenses ?? []).map((e) => e.client_uuid).filter(Boolean));
+    return outboxItems.filter((item) => {
+      if (item.method !== 'POST' || !item.url.includes('/expenses')) return false;
+      if (item.url.includes('/void') || item.url.includes('/reverse') || item.url.includes('/import') || item.url.includes('/conflict')) {
+        return false;
+      }
+      if (existingClientUuids.has(item.client_uuid)) return false;
+      if (cycleId && item.body?.cycle_id && item.body.cycle_id !== cycleId) return false;
+      return true;
+    });
+  }, [outboxItems, expenses, cycleId]);
+
+  const scheduleUndoVoidDraft = (exp: ExpenseItem) => {
+    setPendingDeleteIds((prev) => (prev.includes(exp.id) ? prev : [...prev, exp.id]));
+    const timer = window.setTimeout(() => {
+      void voidMutation
+        .mutateAsync({ id: exp.id, reason: 'Deleted by user' })
+        .catch((err) => {
+          setPendingDeleteIds((prev) => prev.filter((id) => id !== exp.id));
+          notify.error(err instanceof Error ? err.message : t('plots.loadError'));
+        });
+    }, 5000);
+
+    notify.undo(
+      t('expensesPage.deletedUndoToast', { amount: formatINR(exp.amount_paise) }),
+      t('common.undo'),
+      () => {
+        window.clearTimeout(timer);
+        setPendingDeleteIds((prev) => prev.filter((id) => id !== exp.id));
+        notify.info(t('expensesPage.deleteUndoneMsg'));
+      },
+      5000
+    );
+  };
 
   const groupedByDate = useMemo(() => {
     const groups = new Map<string, { dateKey: string; items: ExpenseItem[]; totalPaise: number }>();
     for (const item of expenses ?? []) {
+      if (pendingDeleteIds.includes(item.id)) continue;
       const dateKey = item.expense_date.slice(0, 10);
       const bucket = groups.get(dateKey) ?? { dateKey, items: [], totalPaise: 0 };
       bucket.items.push(item);
@@ -123,7 +168,7 @@ export function CycleExpensesSection({
       groups.set(dateKey, bucket);
     }
     return Array.from(groups.values()).sort((a, b) => b.dateKey.localeCompare(a.dateKey));
-  }, [expenses]);
+  }, [expenses, pendingDeleteIds]);
 
   const handleOpenFilters = () => {
     setDraftFilters(appliedFilters);
@@ -303,6 +348,52 @@ export function CycleExpensesSection({
         ) : null}
       </div>
 
+      {offlineQueuedExpenses.length > 0 ? (
+        <SectionCard title={t('offline.pendingSectionTitle', { count: offlineQueuedExpenses.length })}>
+          <div className="divide-y divide-sand-200">
+            {offlineQueuedExpenses.map((item) => {
+              const amountPaise =
+                typeof item.body?.amount_paise === 'number' ? item.body.amount_paise : 0;
+              const desc =
+                typeof item.body?.description === 'string' && item.body.description
+                  ? item.body.description
+                  : t('quickAdd.expenseTitle');
+              const billPhoto =
+                typeof item.body?.bill_photo_url === 'string' ? item.body.bill_photo_url : '';
+              return (
+                <div
+                  key={item.id}
+                  className="py-3 first:pt-0 last:pb-0 flex items-center justify-between gap-3"
+                >
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="text-sm font-semibold text-ink-900">{desc}</span>
+                      <SyncStatusBadge
+                        clientUuid={item.client_uuid}
+                        stateOverride={item.status === 'needs_attention' ? 'failed' : 'pending'}
+                      />
+                    </div>
+                    {billPhoto ? (
+                      <button
+                        type="button"
+                        onClick={() => setPhotoPreviewUrl(billPhoto)}
+                        className="inline-flex items-center gap-1.5 text-xs text-brand-700 font-medium underline"
+                      >
+                        <ImageIcon className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>{t('expensesPage.viewBillPhoto')}</span>
+                      </button>
+                    ) : null}
+                  </div>
+                  <span className="text-base font-bold tabular-nums text-ink-900 shrink-0">
+                    {formatINR(amountPaise)}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        </SectionCard>
+      ) : null}
+
       {isLoading ? (
         <Card className="h-48 animate-pulse bg-sand-100" />
       ) : isError ? (
@@ -361,11 +452,38 @@ export function CycleExpensesSection({
                       ? exp.category_local_name
                       : (exp.category_name ?? 'Expense');
 
+                  const canEditDraft = canWrite && exp.status === 'draft' && !isSettled;
+                  const canDeleteDraft = canVoid && exp.status === 'draft' && !isSettled;
+                  const canReversePosted = canVoid && isPosted && !exp.is_reversal && !isSettled;
+
                   return (
-                    <div
+                    <SwipeableRow
                       key={exp.id}
-                      className="py-3 first:pt-0 last:pb-0 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2"
+                      disabled={isVoid || isSettled || (!canEditDraft && !canDeleteDraft && !canReversePosted)}
+                      editLabel={t('expensesPage.editAction')}
+                      deleteLabel={
+                        canReversePosted ? t('expensesPage.reverseAction') : t('expensesPage.voidAction')
+                      }
+                      onEdit={
+                        canEditDraft
+                          ? () => {
+                              setEditingExpense(exp);
+                              setEntryOpen(true);
+                            }
+                          : undefined
+                      }
+                      onDelete={
+                        canDeleteDraft
+                          ? () => scheduleUndoVoidDraft(exp)
+                          : canReversePosted
+                            ? () => {
+                                setReverseTarget(exp);
+                                setReverseReason('');
+                              }
+                            : undefined
+                      }
                     >
+                    <div className="py-3 first:pt-0 last:pb-0 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
                       <div className="min-w-0 space-y-0.5">
                         <div className="flex items-center gap-2 flex-wrap">
                           <span
@@ -376,6 +494,7 @@ export function CycleExpensesSection({
                             {exp.description || catLabel}
                           </span>
                           <Badge tone="neutral">{catLabel}</Badge>
+                          <SyncStatusBadge recordId={exp.id} clientUuid={exp.client_uuid} compact />
                           {isPendingConfirm ? (
                             <Badge tone="warning">{t('expensesPage.pendingConfirmBadge')}</Badge>
                           ) : null}
@@ -389,7 +508,7 @@ export function CycleExpensesSection({
                             <Badge tone="danger">{t('expensesPage.voidBadge')}</Badge>
                           ) : null}
                         </div>
-                        <div className="text-caption text-ink-500 flex flex-wrap gap-x-3">
+                        <div className="text-caption text-ink-500 flex flex-wrap items-center gap-x-3 gap-y-1">
                           {exp.payer_name ? <span>Paid by: {exp.payer_name}</span> : null}
                           {!cycleId && exp.crop_name ? <span>{exp.crop_name}</span> : null}
                           {exp.applied_split_label ? (
@@ -399,6 +518,20 @@ export function CycleExpensesSection({
                                 label: exp.applied_split_label
                               })}
                             </span>
+                          ) : null}
+                          {exp.bill_photo_url ? (
+                            <button
+                              type="button"
+                              onClick={() => setPhotoPreviewUrl(exp.bill_photo_url)}
+                              className="inline-flex items-center gap-1 text-brand-700 hover:underline font-medium min-h-[28px]"
+                            >
+                              <img
+                                src={exp.bill_photo_url}
+                                alt={t('expensesPage.billPhotoLabel')}
+                                className="w-5 h-5 rounded object-cover border border-sand-200"
+                              />
+                              <span>{t('expensesPage.viewBillPhoto')}</span>
+                            </button>
                           ) : null}
                           {exp.reversal_reason ? <span>({exp.reversal_reason})</span> : null}
                           {exp.void_reason ? <span>({exp.void_reason})</span> : null}
@@ -444,7 +577,7 @@ export function CycleExpensesSection({
                                 </Button>
                               </>
                             ) : null}
-                            {canWrite && exp.status === 'draft' ? (
+                            {canEditDraft ? (
                               <Button
                                 variant="ghost"
                                 size="sm"
@@ -457,7 +590,7 @@ export function CycleExpensesSection({
                                 {t('expensesPage.editAction')}
                               </Button>
                             ) : null}
-                            {canVoid && isPosted && !exp.is_reversal ? (
+                            {canReversePosted ? (
                               <Button
                                 variant="ghost"
                                 size="sm"
@@ -470,18 +603,14 @@ export function CycleExpensesSection({
                                 {t('expensesPage.reverseAction')}
                               </Button>
                             ) : null}
-                            {canVoid && exp.status === 'draft' ? (
+                            {canDeleteDraft ? (
                               <Button
                                 variant="ghost"
                                 size="sm"
                                 leftIcon={
                                   <Trash2 className="w-3.5 h-3.5 text-red-600" aria-hidden="true" />
                                 }
-                                onClick={() => {
-                                  setVoidTarget(exp);
-                                  setVoidReason('');
-                                  setVoidReasonError('');
-                                }}
+                                onClick={() => scheduleUndoVoidDraft(exp)}
                               >
                                 {t('expensesPage.voidAction')}
                               </Button>
@@ -490,6 +619,7 @@ export function CycleExpensesSection({
                         ) : null}
                       </div>
                     </div>
+                    </SwipeableRow>
                   );
                 })}
               </div>
@@ -624,6 +754,28 @@ export function CycleExpensesSection({
           error={voidReasonError}
           required
         />
+      </Modal>
+
+      {/* Bill Photo Lightbox Modal */}
+      <Modal
+        open={Boolean(photoPreviewUrl)}
+        onClose={() => setPhotoPreviewUrl(null)}
+        title={t('expensesPage.billPhotoLabel')}
+        footer={
+          <div className="flex justify-end">
+            <Button variant="primary" onClick={() => setPhotoPreviewUrl(null)}>
+              {t('common.close')}
+            </Button>
+          </div>
+        }
+      >
+        {photoPreviewUrl ? (
+          <img
+            src={photoPreviewUrl}
+            alt={t('expensesPage.billPhotoLabel')}
+            className="w-full max-h-[65vh] object-contain rounded-card border border-sand-200 bg-sand-50"
+          />
+        ) : null}
       </Modal>
 
       {/* Reverse Expense Modal */}

@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { Clock, MessageCircle, Wallet } from 'lucide-react';
+import { Clock, MessageCircle, Plus, Wallet } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import {
   useReceivables,
@@ -27,6 +28,7 @@ function todayYmd(): string {
 
 export function ReceivablesSection() {
   const { t } = useTranslation();
+  const navigate = useNavigate();
   const canWrite = useCapability('sale.write');
   const {
     data,
@@ -80,6 +82,15 @@ export function ReceivablesSection() {
         icon={<Wallet className="w-6 h-6" aria-hidden="true" />}
         title={t('salesPage.receivablesEmptyTitle')}
         hint={t('salesPage.receivablesEmptyHint')}
+        action={
+          <Button
+            variant="primary"
+            leftIcon={<Plus className="w-4 h-4" aria-hidden="true" />}
+            onClick={() => navigate('/crops')}
+          >
+            {t('salesPage.addSale')}
+          </Button>
+        }
       />
     );
   }

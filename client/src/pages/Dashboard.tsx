@@ -445,12 +445,12 @@ export default function Dashboard() {
                 key={act.key}
                 type="button"
                 onClick={act.onClick}
-                className="rounded-card border border-sand-200 bg-surface shadow-soft hover:border-brand-600/50 hover:bg-brand-50/30 active:bg-brand-50/60 px-3.5 py-3 min-h-[58px] flex items-center gap-3 text-left transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600"
+                className="min-w-0 w-full rounded-card border border-sand-200 bg-surface shadow-soft hover:border-brand-600/50 hover:bg-brand-50/30 active:bg-brand-50/60 p-3 min-h-[64px] flex flex-col sm:flex-row items-start sm:items-center gap-2 sm:gap-3 text-left transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600"
               >
-                <div className="w-10 h-10 rounded-full bg-brand-50 text-brand-700 flex items-center justify-center shrink-0">
+                <div className="w-9 h-9 rounded-full bg-brand-50 text-brand-700 flex items-center justify-center shrink-0">
                   <Icon className="w-[18px] h-[18px]" aria-hidden="true" />
                 </div>
-                <span className="text-sm font-semibold text-ink-900 leading-snug break-words">
+                <span className="min-w-0 w-full text-sm font-semibold text-ink-900 leading-snug break-words">
                   {act.label}
                 </span>
               </button>
@@ -758,7 +758,7 @@ export default function Dashboard() {
       </div>
 
       {/* Two Lazy-Rendered Charts */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
         <SectionCard title={t('dashboardPage.costBreakdownTitle')}>
           {categorySeries.length === 0 ? (
             <EmptyState

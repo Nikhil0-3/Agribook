@@ -29,7 +29,9 @@ import {
   updateOutboxItem,
   type OutboxEntry
 } from '../lib/offlineOutbox';
-import { deltaSync, replayOutbox } from '../lib/syncEngine';
+import { resolveExpenseConflictApi } from '../api/expensesAndLedger';
+import { SyncStatusBadge } from '../components/domain/SyncStatusBadge';
+import { OUTBOX_WARN_THRESHOLD, deltaSync, replayOutbox } from '../lib/syncEngine';
 import { useOfflineStore } from '../stores/offlineStore';
 
 function describeOutboxEntity(entry: OutboxEntry): string {
@@ -143,10 +145,49 @@ export default function SyncQueue() {
 
   const handleDiscardConfirm = async () => {
     if (!discardTarget) return;
+    if (discardTarget.serverConflict && discardTarget.url.includes('/expenses/')) {
+      const match = discardTarget.url.match(/\/expenses\/([a-f0-9]{24})/i);
+      if (match?.[1]) {
+        try {
+          await resolveExpenseConflictApi(match[1], {
+            resolution: 'keep_server',
+            loser_payload: discardTarget.body ?? {},
+            expected_updated_at:
+              typeof discardTarget.body?.expected_updated_at === 'string'
+                ? discardTarget.body.expected_updated_at
+                : undefined,
+            note: 'User chose Keep Server in Sync Issues'
+          });
+        } catch {
+          // Best-effort audit record if offline/unavailable
+        }
+      }
+    }
     await removeOutboxItem(discardTarget.id);
     setDiscardTarget(null);
     await refreshOutbox();
+    await deltaSync(queryClient);
     notify.success(t('offline.discardedMsg'));
+  };
+
+  const handleKeepMineOverwrite = async (item: OutboxEntry) => {
+    await updateOutboxItem({
+      ...item,
+      body: {
+        ...(item.body ?? {}),
+        force_overwrite: true,
+        conflict_loser_snapshot: item.serverConflict ?? undefined
+      },
+      status: 'pending',
+      lastError: null,
+      errorCode: null,
+      nextRetryAt: 0
+    });
+    await refreshOutbox();
+    const res = await replayOutbox(queryClient, { forceRetryIds: [item.id] });
+    if (res.synced > 0) {
+      notify.success(t('offline.syncedMsg', { count: res.synced }));
+    }
   };
 
   return (
@@ -190,6 +231,20 @@ export default function SyncQueue() {
         </p>
       ) : null}
 
+      {items.length > OUTBOX_WARN_THRESHOLD ? (
+        <Card className="border-amber-300 bg-amber-50 p-4 flex items-start gap-3">
+          <AlertTriangle className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" aria-hidden="true" />
+          <div className="space-y-1">
+            <div className="text-sm font-semibold text-amber-950">
+              {t('offline.overLimitTitle', { count: items.length, limit: OUTBOX_WARN_THRESHOLD })}
+            </div>
+            <p className="text-xs text-amber-900">
+              {t('offline.overLimitBody', { count: items.length })}
+            </p>
+          </div>
+        </Card>
+      ) : null}
+
       {attentionItems.length > 0 ? (
         <SectionCard
           title={t('offline.attentionSectionTitle', { count: attentionItems.length })}
@@ -199,11 +254,12 @@ export default function SyncQueue() {
               <Card key={item.id} className="border-red-600/30 bg-red-50/40 space-y-3">
                 <div className="flex items-start justify-between gap-3 flex-wrap">
                   <div className="space-y-1">
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 flex-wrap">
                       <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" aria-hidden="true" />
                       <span className="font-semibold text-ink-900">
                         {describeOutboxEntity(item)}
                       </span>
+                      <SyncStatusBadge stateOverride="failed" compact />
                       <Badge tone="danger">{item.errorCode ?? 'ERROR'}</Badge>
                     </div>
                     <p className="text-sm font-medium text-red-700">{item.lastError}</p>
@@ -239,14 +295,33 @@ export default function SyncQueue() {
 
                 <div className="flex items-center gap-2 flex-wrap">
                   {item.serverConflict ? (
-                    <Button
-                      variant="primary"
-                      size="sm"
-                      onClick={() => setDiscardTarget(item)}
-                    >
-                      {t('offline.keepServerBtn')}
-                    </Button>
+                    <>
+                      <Button
+                        variant="primary"
+                        size="sm"
+                        onClick={() => setDiscardTarget(item)}
+                      >
+                        {t('offline.keepServerBtn')}
+                      </Button>
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        disabled={!isOnline || isSyncing}
+                        onClick={() => void handleKeepMineOverwrite(item)}
+                      >
+                        {t('offline.keepMineBtn')}
+                      </Button>
+                    </>
                   ) : null}
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    disabled={!isOnline || isSyncing}
+                    leftIcon={<RefreshCw className="w-4 h-4" aria-hidden="true" />}
+                    onClick={() => void handleRetryItem(item)}
+                  >
+                    {t('common.retry')}
+                  </Button>
                   <Button
                     variant="secondary"
                     size="sm"
@@ -285,11 +360,12 @@ export default function SyncQueue() {
                 className="p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
               >
                 <div className="space-y-1 min-w-0">
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2 flex-wrap">
                     <Clock className="w-4 h-4 text-amber-600 shrink-0" aria-hidden="true" />
                     <span className="font-semibold text-sm text-ink-900">
                       {describeOutboxEntity(item)}
                     </span>
+                    <SyncStatusBadge stateOverride="pending" compact />
                     <Badge tone="neutral">{item.method}</Badge>
                   </div>
                   <div className="text-sm text-ink-700 truncate">{summarizeBody(item.body)}</div>

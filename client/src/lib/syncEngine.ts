@@ -1,6 +1,7 @@
 import axios from 'axios';
 import type { QueryClient } from '@tanstack/react-query';
 import { apiClient } from '../api/client';
+import { uploadCompressedPhoto, type UploadPhotoKind } from '../api/uploads';
 import {
   listOutboxItems,
   removeOutboxItem,
@@ -8,6 +9,37 @@ import {
   type OutboxEntry
 } from './offlineOutbox';
 import { useOfflineStore } from '../stores/offlineStore';
+
+export const OUTBOX_WARN_THRESHOLD = 50;
+
+const PHOTO_FIELDS: Array<{ field: string; kind: UploadPhotoKind }> = [
+  { field: 'bill_photo_url', kind: 'bill' },
+  { field: 'receipt_url', kind: 'receipt' },
+  { field: 'photo_url', kind: 'general' },
+  { field: 'crop_photo_url', kind: 'crop' }
+];
+
+async function resolveQueuedPhotoFields(
+  body: Record<string, unknown> | null
+): Promise<{ nextBody: Record<string, unknown> | null; changed: boolean }> {
+  if (!body || typeof body !== 'object') {
+    return { nextBody: body, changed: false };
+  }
+  let changed = false;
+  const copy: Record<string, unknown> = { ...body };
+  for (const { field, kind } of PHOTO_FIELDS) {
+    const val = copy[field];
+    if (typeof val === 'string' && val.startsWith('data:image/')) {
+      const uploadedUrl = await uploadCompressedPhoto(val, kind, {
+        requireOnline: true,
+        headers: { 'X-Sync-Replay': '1' }
+      });
+      copy[field] = uploadedUrl;
+      changed = true;
+    }
+  }
+  return { nextBody: copy, changed };
+}
 
 const SYNC_INTERVAL_MS = 60_000;
 const BASE_BACKOFF_MS = 2_000;
@@ -133,10 +165,18 @@ export async function replayOutbox(
       }
 
       try {
+        const { nextBody, changed } = await resolveQueuedPhotoFields(item.body);
+        if (changed) {
+          await updateOutboxItem({
+            ...item,
+            body: nextBody
+          });
+        }
+
         await apiClient.request({
           method: item.method,
           url: item.url,
-          data: item.body,
+          data: nextBody,
           headers: {
             'X-Sync-Replay': '1'
           }
@@ -148,14 +188,36 @@ export async function replayOutbox(
         if (axios.isAxiosError(err) && err.response) {
           const status = err.response.status;
           const errData = err.response.data as
-            | { error?: { code?: string; message?: string; fields?: Record<string, string> } }
+            | {
+                error?: {
+                  code?: string;
+                  message?: string;
+                  fields?: Record<string, unknown>;
+                };
+              }
             | undefined;
           const errMsg = errData?.error?.message || `HTTP ${status}`;
           const errCode = errData?.error?.code || `HTTP_${status}`;
-          const fieldErrors = errData?.error?.fields ?? {};
+          const rawFields = errData?.error?.fields ?? {};
+          let inlineServerRecord: Record<string, unknown> | null = null;
+          if (rawFields && typeof rawFields.server_record === 'string') {
+            try {
+              inlineServerRecord = JSON.parse(rawFields.server_record) as Record<string, unknown>;
+            } catch {
+              inlineServerRecord = null;
+            }
+          } else if (rawFields && typeof rawFields.server_record === 'object' && rawFields.server_record !== null) {
+            inlineServerRecord = rawFields.server_record as Record<string, unknown>;
+          }
+          const fieldErrors: Record<string, string> = {};
+          for (const [k, v] of Object.entries(rawFields)) {
+            if (k !== 'server_record' && typeof v === 'string') {
+              fieldErrors[k] = v;
+            }
+          }
 
           const serverConflict =
-            status === 409 ? await fetchConflictingServerRecord(item) : null;
+            inlineServerRecord ?? (status === 409 ? await fetchConflictingServerRecord(item) : null);
 
           await updateOutboxItem({
             ...item,

@@ -24,6 +24,7 @@ import {
   previewAreaSplitForFarm,
   previewExpenseCsvImport,
   rejectPendingExpense,
+  resolveExpenseConflict,
   reverseExpense,
   updateExpense,
   voidExpense,
@@ -490,6 +491,16 @@ router.post(
     const { reason } = rejectSchema.parse(req.body ?? {});
     const rejected = await rejectPendingExpense(String(req.params.id ?? ''), reason, actor);
     ok(res, rejected);
+  })
+);
+
+router.post(
+  '/:id/conflict-resolve',
+  requireCapabilityOrPartner('expense.write'),
+  asyncHandler(async (req, res) => {
+    const actor = buildActor(req);
+    const result = await resolveExpenseConflict(String(req.params.id ?? ''), req.body ?? {}, actor);
+    ok(res, result);
   })
 );
 

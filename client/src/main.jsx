@@ -8,10 +8,12 @@ import { toast } from 'sonner';
 import i18n from './lib/i18n';
 import { applyMoneyQueryDefaults, shouldDehydrateMoneyAwareQuery } from './lib/queryCachePolicy';
 import { registerSessionResetHandler, warmupServerHealth } from './stores/authStore';
+import { syncDocumentUiPreferences } from './stores/uiStore';
 import App from './App.jsx';
-import './index.css';
 import './globals.css';
 
+// Sync dark mode and accessible text scale immediately before initial render
+syncDocumentUiPreferences();
 // Wake the API server immediately while the user reads or enters credentials
 warmupServerHealth();
 

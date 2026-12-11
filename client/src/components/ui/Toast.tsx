@@ -20,5 +20,18 @@ export const notify = {
   success: (message: string) => toast.success(message),
   error: (message: string) => toast.error(message),
   info: (message: string) => toast.info(message),
-  warning: (message: string) => toast.warning(message)
+  warning: (message: string) => toast.warning(message),
+  undo: (
+    message: string,
+    undoLabel: string,
+    onUndo: () => void,
+    duration = 5000
+  ) =>
+    toast(message, {
+      duration,
+      action: {
+        label: undoLabel,
+        onClick: onUndo
+      }
+    })
 };

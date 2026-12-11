@@ -6,47 +6,47 @@ export default {
     extend: {
       colors: {
         brand: {
-          900: '#0F3D26',
-          800: '#14492E',
-          700: '#1F5B3A',
-          600: '#276E47',
-          500: '#2E7D51',
-          100: '#DCEBE1',
-          50: '#EEF6F0',
-          DEFAULT: '#1F5B3A',
-          hover: '#14492E'
+          900: 'rgb(var(--rgb-brand-900) / <alpha-value>)',
+          800: 'rgb(var(--rgb-brand-800) / <alpha-value>)',
+          700: 'rgb(var(--rgb-brand-700) / <alpha-value>)',
+          600: 'rgb(var(--rgb-brand-600) / <alpha-value>)',
+          500: 'rgb(var(--rgb-brand-500) / <alpha-value>)',
+          100: 'rgb(var(--rgb-brand-100) / <alpha-value>)',
+          50: 'rgb(var(--rgb-brand-50) / <alpha-value>)',
+          DEFAULT: 'rgb(var(--rgb-brand-700) / <alpha-value>)',
+          hover: 'rgb(var(--rgb-brand-800) / <alpha-value>)'
         },
         sand: {
-          50: '#FAF8F3',
-          100: '#F4EFE6',
-          200: '#E8E0D2'
+          50: 'rgb(var(--rgb-sand-50) / <alpha-value>)',
+          100: 'rgb(var(--rgb-sand-100) / <alpha-value>)',
+          200: 'rgb(var(--rgb-sand-200) / <alpha-value>)'
         },
         ink: {
-          900: '#10201A',
-          800: '#1D2D26',
-          700: '#2C3A33',
-          600: '#405048',
-          500: '#55655C',
-          400: '#6F7F77',
-          300: '#8A9990',
-          DEFAULT: '#10201A'
+          900: 'rgb(var(--rgb-ink-900) / <alpha-value>)',
+          800: 'rgb(var(--rgb-ink-800) / <alpha-value>)',
+          700: 'rgb(var(--rgb-ink-700) / <alpha-value>)',
+          600: 'rgb(var(--rgb-ink-600) / <alpha-value>)',
+          500: 'rgb(var(--rgb-ink-500) / <alpha-value>)',
+          400: 'rgb(var(--rgb-ink-400) / <alpha-value>)',
+          300: 'rgb(var(--rgb-ink-300) / <alpha-value>)',
+          DEFAULT: 'rgb(var(--rgb-ink-900) / <alpha-value>)'
         },
         amber: {
-          600: '#B45309',
-          50: '#FEF6E7'
+          600: 'rgb(var(--rgb-amber-600) / <alpha-value>)',
+          50: 'rgb(var(--rgb-amber-50) / <alpha-value>)'
         },
         red: {
-          600: '#B42318',
-          50: '#FEF3F2'
+          600: 'rgb(var(--rgb-red-600) / <alpha-value>)',
+          50: 'rgb(var(--rgb-red-50) / <alpha-value>)'
         },
         blue: {
-          600: '#1D4ED8',
-          50: '#EFF4FF'
+          600: 'rgb(var(--rgb-blue-600) / <alpha-value>)',
+          50: 'rgb(var(--rgb-blue-50) / <alpha-value>)'
         },
         clay: {
-          DEFAULT: '#A8492B',
-          50: '#FDF3EF',
-          100: '#F8DFD6'
+          DEFAULT: 'rgb(var(--rgb-clay) / <alpha-value>)',
+          50: 'rgb(var(--rgb-clay-50) / <alpha-value>)',
+          100: 'rgb(var(--rgb-clay-100) / <alpha-value>)'
         },
         canvas: 'var(--color-canvas)',
         surface: 'var(--color-surface)',

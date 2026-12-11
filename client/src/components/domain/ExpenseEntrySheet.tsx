@@ -52,6 +52,32 @@ import {
 } from '../ui';
 
 const LAST_CATEGORY_STORAGE_KEY = 'krishios_last_expense_category_id';
+const CATEGORY_USAGE_STORAGE_KEY = 'agribook_category_usage_v1';
+
+function readCategoryUsageCounts(): Record<string, number> {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = window.localStorage.getItem(CATEGORY_USAGE_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, number>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function recordCategoryUsage(catId: string): Record<string, number> {
+  const counts = readCategoryUsageCounts();
+  const next = { ...counts, [catId]: (counts[catId] ?? 0) + 1 };
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.setItem(CATEGORY_USAGE_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // ignore quota
+    }
+  }
+  return next;
+}
 
 const GROUP_ICONS: Record<string, React.ReactNode> = {
   seeds: <Sprout className="w-4 h-4 shrink-0" aria-hidden="true" />,
@@ -67,7 +93,7 @@ const GROUP_ICONS: Record<string, React.ReactNode> = {
   other: <Hammer className="w-4 h-4 shrink-0" aria-hidden="true" />
 };
 
-const KEYPAD_KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '.', '0', 'BACK'] as const;
+const KEYPAD_KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '00', '0', 'BACK'] as const;
 
 function todayYmd(): string {
   return new Date().toISOString().slice(0, 10);
@@ -125,6 +151,9 @@ export function ExpenseEntrySheet({
   const [description, setDescription] = useState('');
   const [billPhotoUrl, setBillPhotoUrl] = useState('');
   const [compressingPhoto, setCompressingPhoto] = useState(false);
+  const [categoryUsage, setCategoryUsage] = useState<Record<string, number>>(() =>
+    readCategoryUsageCounts()
+  );
   const [clientUuid, setClientUuid] = useState(makeUuid);
   const [sharedAreaMode, setSharedAreaMode] = useState(false);
   const [selectedAreaCycleIds, setSelectedAreaCycleIds] = useState<string[]>([]);
@@ -176,7 +205,7 @@ export function ExpenseEntrySheet({
       setDuplicateCheck(null);
       setCycleId(editingExpense.cycle_id);
       setCategoryId(editingExpense.category_id);
-      const rs = (editingExpense.amount_paise / 100).toFixed(2).replace(/\.00$/, '');
+      const rs = String(Math.round(editingExpense.amount_paise / 100));
       setAmountText(rs);
       setPaidByUserId(editingExpense.paid_by_user_id);
       setPaidFrom(editingExpense.paid_from);
@@ -216,6 +245,16 @@ export function ExpenseEntrySheet({
       setPaidByUserId(farmerUserId);
     }
   }, [hasPartnership, farmerUserId]);
+
+  const frequentCategories = useMemo(() => {
+    if (!categories || categories.length === 0) return [];
+    const sorted = [...categories].sort((a, b) => {
+      const diff = (categoryUsage[b.category_id] ?? 0) - (categoryUsage[a.category_id] ?? 0);
+      if (diff !== 0) return diff;
+      return 0;
+    });
+    return sorted.slice(0, 3);
+  }, [categories, categoryUsage]);
 
   const groupedCategories = useMemo(() => {
     const groups = new Map<string, SplitRuleTemplateItem[]>();
@@ -307,17 +346,13 @@ export function ExpenseEntrySheet({
       setAmountText((prev) => prev.slice(0, -1));
       return;
     }
-    if (key === '.') {
-      setAmountText((prev) => (prev.includes('.') ? prev : `${prev || '0'}.`));
-      return;
-    }
     setAmountText((prev) => {
-      if (prev.includes('.')) {
-        const [, dec] = prev.split('.');
-        if ((dec ?? '').length >= 2) return prev;
+      if (key === '00') {
+        if (!prev || prev === '0') return '0';
+        return `${prev}00`.slice(0, 9);
       }
       if (prev === '0') return key;
-      return `${prev}${key}`;
+      return `${prev}${key}`.slice(0, 9);
     });
   };
 
@@ -391,6 +426,7 @@ export function ExpenseEntrySheet({
     const effectivePayer = hasPartnership ? paidByUserId || farmerUserId : farmerUserId;
     if (typeof window !== 'undefined') {
       window.localStorage.setItem(LAST_CATEGORY_STORAGE_KEY, categoryId);
+      setCategoryUsage(recordCategoryUsage(categoryId));
     }
 
     try {
@@ -404,7 +440,8 @@ export function ExpenseEntrySheet({
             paid_from: paidFrom,
             expense_date: expenseDate,
             description: description.trim(),
-            bill_photo_url: billPhotoUrl
+            bill_photo_url: billPhotoUrl,
+            expected_updated_at: editingExpense.updated_at
           }
         });
         notify.success(
@@ -593,12 +630,12 @@ export function ExpenseEntrySheet({
 
           <Input
             id="expense-amount-input"
-            inputMode="decimal"
+            inputMode="numeric"
             prefix={getCurrencyPrefix()}
             placeholder="0"
             value={amountText}
             onChange={(e) => {
-              const cleaned = e.target.value.replace(/[^0-9.]/g, '');
+              const cleaned = e.target.value.replace(/[^0-9]/g, '').slice(0, 9);
               setAmountText(cleaned);
             }}
             className="text-right text-lg font-bold tabular-nums"
@@ -610,7 +647,7 @@ export function ExpenseEntrySheet({
                 key={key}
                 type="button"
                 onClick={() => handleKeypadPress(key)}
-                className="min-h-[48px] rounded-lg border border-sand-200 bg-surface hover:bg-sand-100 active:bg-brand-50 text-lg font-semibold text-ink-900 tabular-nums flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600"
+                className="min-h-[54px] rounded-lg border border-sand-200 bg-surface hover:bg-sand-100 active:bg-brand-50 text-xl font-semibold text-ink-900 tabular-nums flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600"
               >
                 {key === 'BACK' ? <Delete className="w-5 h-5" aria-hidden="true" /> : key}
               </button>
@@ -622,6 +659,35 @@ export function ExpenseEntrySheet({
         <div className="space-y-3">
           <div className="text-sm font-medium text-ink-900">{t('expensesPage.categoryLabel')}</div>
           <div className="space-y-3 max-h-64 overflow-y-auto pr-1">
+            {frequentCategories.length > 0 ? (
+              <div className="space-y-1.5 pb-1 border-b border-sand-200">
+                <div className="text-caption font-semibold uppercase tracking-wide text-brand-700">
+                  {t('expensesPage.frequentCategoriesLabel')}
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {frequentCategories.map((cat) => {
+                    const selected = cat.category_id === categoryId;
+                    const label = isMarathi && cat.local_name ? cat.local_name : cat.category_name;
+                    return (
+                      <button
+                        key={`top-${cat.category_id}`}
+                        type="button"
+                        onClick={() => handleSelectCategory(cat.category_id)}
+                        className={cn(
+                          'min-h-[44px] px-3 py-1.5 rounded-chip border text-sm font-medium inline-flex items-center gap-1.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600',
+                          selected
+                            ? 'bg-brand-700 text-surface border-brand-700'
+                            : 'bg-brand-50/40 text-ink-900 border-brand-600/30 hover:bg-brand-50'
+                        )}
+                      >
+                        {GROUP_ICONS[cat.group] ?? GROUP_ICONS.other}
+                        <span>{label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : null}
             {groupedCategories.map(([group, items]) => (
               <div key={group} className="space-y-1.5">
                 <div className="text-caption font-semibold uppercase tracking-wide text-ink-500">

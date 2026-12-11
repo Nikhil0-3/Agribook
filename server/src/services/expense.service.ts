@@ -77,8 +77,19 @@ export const createExpenseInputSchema = z.object({
 
 export type CreateExpenseInput = z.infer<typeof createExpenseInputSchema>;
 
-export const updateExpenseInputSchema = createExpenseInputSchema.partial();
+export const updateExpenseInputSchema = createExpenseInputSchema.partial().extend({
+  expected_updated_at: z.string().trim().min(1).optional(),
+  force_overwrite: z.boolean().optional(),
+  conflict_loser_snapshot: z.record(z.unknown()).optional()
+});
 export type UpdateExpenseInput = z.infer<typeof updateExpenseInputSchema>;
+
+export const conflictResolveInputSchema = z.object({
+  resolution: z.enum(['keep_server', 'keep_mine']),
+  loser_payload: z.record(z.unknown()).optional(),
+  expected_updated_at: z.string().trim().optional(),
+  note: z.string().trim().max(500).optional()
+});
 
 async function resolveRuleInSession(
   partnershipId: mongoose.Types.ObjectId,
@@ -684,6 +695,27 @@ export async function updateExpense(id: string, rawPatch: unknown, actor: Servic
     if (existing.status === 'reversed') {
       throw new AppError(409, 'ALREADY_REVERSED', 'Cannot modify a reversed expense');
     }
+
+    const actualUpdatedAtIso = existing.updated_at ? new Date(existing.updated_at).toISOString() : '';
+    if (patch.expected_updated_at && !patch.force_overwrite) {
+      const parsedExpected = new Date(patch.expected_updated_at);
+      const expectedIso = Number.isNaN(parsedExpected.getTime())
+        ? patch.expected_updated_at
+        : parsedExpected.toISOString();
+      if (actualUpdatedAtIso && expectedIso !== actualUpdatedAtIso) {
+        throw new AppError(
+          409,
+          'VERSION_CONFLICT',
+          'This expense was edited on another device. Choose which version to keep.',
+          {
+            server_record: JSON.stringify({ ...existing.toObject(), id: existing._id.toString() }),
+            expected_updated_at: patch.expected_updated_at,
+            actual_updated_at: actualUpdatedAtIso
+          }
+        );
+      }
+    }
+
     if (existing.status === 'posted') {
       throw new AppError(
         409,
@@ -795,26 +827,75 @@ export async function updateExpense(id: string, rawPatch: unknown, actor: Servic
     await existing.save({ session });
     await session.commitTransaction();
 
+    const updatedObj = { ...existing.toObject(), id: existing._id.toString() };
+
     await recordAudit({
       farmId: actor.farmId,
       userId: actor.userId,
-      action: 'UPDATE_EXPENSE',
+      action: patch.force_overwrite ? 'OFFLINE_CONFLICT_RESOLVED' : 'UPDATE_EXPENSE',
       entity: 'expenses',
       entityId: existing._id.toString(),
       before,
-      after: existing.toObject(),
+      after: patch.force_overwrite
+        ? {
+            winner: 'client_overwrite',
+            winning_record: updatedObj,
+            loser: patch.conflict_loser_snapshot ?? before
+          }
+        : updatedObj,
       source: actor.source ?? (actor.role === 'partner' ? 'partner' : 'farmer'),
       ip: actor.ip,
       userAgent: actor.userAgent
     });
 
-    return { ...existing.toObject(), id: existing._id.toString() };
+    return updatedObj;
   } catch (err) {
     if (session.inTransaction()) await session.abortTransaction();
     throw err;
   } finally {
     await session.endSession();
   }
+}
+
+export async function resolveExpenseConflict(
+  id: string,
+  rawBody: unknown,
+  actor: ServiceActor
+) {
+  if (!mongoose.Types.ObjectId.isValid(id)) {
+    throw new AppError(404, 'NOT_FOUND', 'Expense not found');
+  }
+  const input = conflictResolveInputSchema.parse(rawBody ?? {});
+  const existing = await Expense.findOne({ _id: id, farm_id: actor.farmId }).lean();
+  if (!existing) {
+    throw new AppError(404, 'NOT_FOUND', 'Expense not found');
+  }
+
+  const serverSnapshot = { ...existing, id: existing._id.toString() };
+  await recordAudit({
+    farmId: actor.farmId,
+    userId: actor.userId,
+    action: 'OFFLINE_CONFLICT_RESOLVED',
+    entity: 'expenses',
+    entityId: id,
+    before: input.resolution === 'keep_mine' ? serverSnapshot : input.loser_payload ?? null,
+    after: {
+      winner: input.resolution,
+      expected_updated_at: input.expected_updated_at ?? null,
+      note: input.note ?? '',
+      winning_record: input.resolution === 'keep_server' ? serverSnapshot : null,
+      loser: input.loser_payload ?? (input.resolution === 'keep_mine' ? serverSnapshot : null)
+    },
+    source: actor.source ?? (actor.role === 'partner' ? 'partner' : 'farmer'),
+    ip: actor.ip,
+    userAgent: actor.userAgent
+  });
+
+  return {
+    resolved: true,
+    resolution: input.resolution,
+    expense: serverSnapshot
+  };
 }
 
 function normalizeTodayUtc(): Date {

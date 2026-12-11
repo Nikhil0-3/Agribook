@@ -63,6 +63,8 @@ export interface ExpenseItem {
   replaces_expense_id: string | null;
   status: 'draft' | 'pending' | 'posted' | 'reversed' | 'void';
   void_reason: string;
+  client_uuid?: string | null;
+  updated_at?: string;
   applied_split_rule_id?: string | null;
   applied_split_rule_version?: number | null;
   applied_split_mode?: string | null;
@@ -282,11 +284,17 @@ export function useCreateExpense() {
   });
 }
 
+export interface UpdateExpensePatch extends Partial<CreateExpensePayload> {
+  expected_updated_at?: string;
+  force_overwrite?: boolean;
+  conflict_loser_snapshot?: Record<string, unknown>;
+}
+
 export function useUpdateExpense() {
   const queryClient = useQueryClient();
   const refreshAuthContext = useAuthStore((s) => s.refreshAuthContext);
   return useMutation({
-    mutationFn: async (params: { id: string; patch: Partial<CreateExpensePayload> }) => {
+    mutationFn: async (params: { id: string; patch: UpdateExpensePatch }) => {
       const res = await apiClient.patch<ApiEnvelope<ExpenseItem | PartnerPendingOutcome>>(
         `/expenses/${params.id}`,
         params.patch
@@ -301,6 +309,21 @@ export function useUpdateExpense() {
       );
     }
   });
+}
+
+export async function resolveExpenseConflictApi(
+  expenseId: string,
+  payload: {
+    resolution: 'keep_server' | 'keep_mine';
+    loser_payload?: Record<string, unknown>;
+    expected_updated_at?: string;
+    note?: string;
+  }
+) {
+  const res = await apiClient.post<
+    ApiEnvelope<{ resolved: boolean; resolution: string; expense: ExpenseItem }>
+  >(`/expenses/${expenseId}/conflict-resolve`, payload);
+  return res.data.data;
 }
 
 export function useVoidExpense() {

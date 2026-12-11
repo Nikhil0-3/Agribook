@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { CheckCircle2, Download, FileSearch, KeyRound, Lock, MapPin, Plus, Save, Shield, Star, Trash2, Unlock } from 'lucide-react';
+import { CheckCircle2, Download, FileSearch, KeyRound, Lock, MapPin, Moon, Plus, Save, Shield, Star, Trash2, Type, Unlock } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useFarmUsers } from '../api/authUsers';
@@ -41,15 +41,21 @@ import {
   Modal,
   SectionCard,
   Select,
+  Switch,
   notify
 } from '../components/ui';
 import { useAuthStore } from '../stores/authStore';
+import { useUiStore } from '../stores/uiStore';
 
 export default function Settings() {
   const { t } = useTranslation();
   const currentUser = useAuthStore((s) => s.user);
   const farm = useAuthStore((s) => s.farm);
   const refreshAuthContext = useAuthStore((s) => s.refreshAuthContext);
+  const theme = useUiStore((s) => s.theme);
+  const setTheme = useUiStore((s) => s.setTheme);
+  const largeText = useUiStore((s) => s.largeText);
+  const setLargeText = useUiStore((s) => s.setLargeText);
   const isOwner = currentUser?.role === 'owner';
 
   const [farmName, setFarmName] = useState(farm?.name ?? '');
@@ -291,6 +297,35 @@ export default function Settings() {
   return (
     <div className="space-y-6 max-w-3xl">
       <PageHeader title={t('settingsPage.title')} subtitle={t('settingsPage.subtitle')} />
+
+      <SectionCard
+        title={t('settingsPage.appearanceTitle')}
+        subtitle={t('settingsPage.appearanceSubtitle')}
+      >
+        <div className="space-y-3">
+          <div className="flex items-start gap-3 rounded-card border border-sand-200 bg-sand-50 px-4 py-3">
+            <Moon className="w-5 h-5 text-brand-700 shrink-0 mt-2.5" aria-hidden="true" />
+            <Switch
+              className="flex-1"
+              checked={theme === 'dark'}
+              onChange={(checked) => setTheme(checked ? 'dark' : 'light')}
+              label={t('settingsPage.darkModeLabel')}
+              description={t('settingsPage.darkModeHint')}
+            />
+          </div>
+
+          <div className="flex items-start gap-3 rounded-card border border-sand-200 bg-sand-50 px-4 py-3">
+            <Type className="w-5 h-5 text-brand-700 shrink-0 mt-2.5" aria-hidden="true" />
+            <Switch
+              className="flex-1"
+              checked={largeText}
+              onChange={(checked) => setLargeText(checked)}
+              label={t('settingsPage.largeTextLabel')}
+              description={t('settingsPage.largeTextHint')}
+            />
+          </div>
+        </div>
+      </SectionCard>
 
       <SectionCard title={t('settingsPage.farmSectionTitle')}>
         <form onSubmit={(e) => void handleSaveFarm(e)} className="space-y-4">

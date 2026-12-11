@@ -2,6 +2,7 @@ import React from 'react';
 import { AlertTriangle, RefreshCw, WifiOff } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
+import { OUTBOX_WARN_THRESHOLD } from '../../lib/syncEngine';
 import { useOfflineStore } from '../../stores/offlineStore';
 
 export function OfflinePill() {
@@ -25,6 +26,10 @@ export function OfflinePill() {
     Icon = AlertTriangle;
     pillTone = 'bg-red-600 text-surface border-red-700';
     label = t('offline.pillAttention', { count: attentionCount });
+  } else if (totalWaiting > OUTBOX_WARN_THRESHOLD) {
+    Icon = AlertTriangle;
+    pillTone = 'bg-amber-700 text-surface border-amber-800';
+    label = t('offline.pillOverLimit', { count: totalWaiting });
   } else if (!isOnline) {
     Icon = WifiOff;
     pillTone = 'bg-ink-900 text-surface border-ink-700';
@@ -43,7 +48,7 @@ export function OfflinePill() {
   }
 
   return (
-    <div className="fixed top-2 left-1/2 -translate-x-1/2 z-50 print:hidden">
+    <div className="fixed bottom-[76px] left-4 lg:bottom-auto lg:top-2 lg:left-1/2 lg:-translate-x-1/2 z-30 max-w-[calc(100vw-6rem)] print:hidden">
       <button
         type="button"
         onClick={() => navigate('/sync')}

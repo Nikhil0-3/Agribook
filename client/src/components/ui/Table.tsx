@@ -35,7 +35,12 @@ export function Table<T>({
   return (
     <>
       {stackOnMobile ? (
-        <div className={cn('sm:hidden space-y-2.5', className)}>
+        <div
+          className={cn(
+            'sm:hidden [@media(orientation:landscape)_and_(max-height:540px)]:hidden space-y-2.5',
+            className
+          )}
+        >
           {rows.map((row) => (
             <Card
               key={rowKey(row)}
@@ -68,12 +73,13 @@ export function Table<T>({
       <div
         className={cn(
           'rounded-card border border-sand-200 bg-surface shadow-soft overflow-hidden',
-          stackOnMobile && 'hidden sm:block',
+          stackOnMobile &&
+            'hidden sm:block [@media(orientation:landscape)_and_(max-height:540px)]:block',
           className
         )}
       >
-        <div className="overflow-x-auto max-h-[440px]">
-          <table className="w-full border-collapse text-left">
+        <div className="overflow-x-auto overscroll-x-contain max-h-[440px] landscape-table-wrap">
+          <table className="w-full min-w-max border-collapse text-left">
             <thead className="sticky top-0 z-10 bg-sand-100 border-b border-sand-200">
               <tr>
                 {columns.map((col) => (

@@ -22,6 +22,7 @@ import {
   Users,
   X
 } from 'lucide-react';
+import { useQueryClient } from '@tanstack/react-query';
 import { NavLink, useLocation } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useMediaQuery } from '../../hooks/useMediaQuery';
@@ -33,10 +34,13 @@ import { useNotifications } from '../../api/notifications';
 import { useAuthStore } from '../../stores/authStore';
 import { useUiStore } from '../../stores/uiStore';
 import { NotificationsSheet } from '../domain/NotificationsSheet';
+import { OfflineBanner } from '../domain/OfflineBanner';
 import { ProfileMenuButton } from '../domain/ProfileMenuButton';
+import { QuickAddSheet } from '../domain/QuickAddSheet';
 import { Avatar } from '../ui/Avatar';
 import { IconButton } from '../ui/IconButton';
 import { LanguageToggle } from '../ui/LanguageToggle';
+import { PullToRefresh } from '../ui/PullToRefresh';
 import { DesktopSidebar } from './DesktopSidebar';
 
 export interface AppShellProps {
@@ -79,15 +83,27 @@ export function AppShell({
   const marketEnabled = useAuthStore((s) => s.marketEnabled);
   const logout = useAuthStore((s) => s.logout);
 
+  const queryClient = useQueryClient();
   const isDesktop = useMediaQuery('(min-width: 1024px)');
   const location = useLocation();
   const collapsed = useUiStore((s) => s.sidebarCollapsed);
   const toggleCollapsed = useUiStore((s) => s.toggleSidebarCollapsed);
   const expandSidebar = useUiStore((s) => s.expandSidebar);
   const [notifOpen, setNotifOpen] = useState(false);
+  const [quickAddOpen, setQuickAddOpen] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const { data: notifData } = useNotifications(Boolean(user && !previewCapabilities));
   const { season, setSeason, withSeason } = useSeasonFilter();
+  const canShowQuickAdd =
+    Boolean(onQuickAdd) ||
+    Boolean(user && farm?.id && user.role !== 'worker' && !previewCapabilities);
+  const handleTriggerQuickAdd = () => {
+    if (onQuickAdd) {
+      onQuickAdd();
+      return;
+    }
+    setQuickAddOpen(true);
+  };
 
   useEffect(() => {
     setMobileNavOpen(false);
@@ -292,6 +308,17 @@ export function AppShell({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            {canShowQuickAdd ? (
+              <button
+                type="button"
+                onClick={handleTriggerQuickAdd}
+                aria-label={t('nav.quickAdd')}
+                className="hidden lg:inline-flex items-center gap-1.5 min-h-[44px] px-3.5 rounded-[12px] bg-brand-700 hover:bg-brand-800 text-surface text-sm font-semibold shadow-soft transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600"
+              >
+                <Plus className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span>{t('nav.quickAdd')}</span>
+              </button>
+            ) : null}
             <LanguageToggle />
             <div className="relative">
               <IconButton
@@ -322,15 +349,21 @@ export function AppShell({
 
         {/* Page Container */}
         <main className="flex-1 w-full max-w-[1200px] mx-auto px-4 md:px-6 py-4 md:py-6 pb-24 lg:pb-8 space-y-6">
-          {children}
+          <PullToRefresh
+            onRefresh={() => queryClient.invalidateQueries({ refetchType: 'active' })}
+            className="space-y-6"
+          >
+            <OfflineBanner />
+            {children}
+          </PullToRefresh>
         </main>
       </div>
 
       {/* Floating Primary Action Button (Mobile) */}
-      {!isPartnerRole && onQuickAdd ? (
+      {canShowQuickAdd ? (
         <button
           type="button"
-          onClick={onQuickAdd}
+          onClick={handleTriggerQuickAdd}
           aria-label={t('nav.quickAdd')}
           className="lg:hidden fixed right-4 bottom-20 z-30 w-13 h-13 min-w-[52px] min-h-[52px] rounded-chip bg-brand-700 hover:bg-brand-800 active:bg-brand-900 text-surface shadow-cta flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 focus-visible:ring-offset-2 print:hidden"
         >
@@ -381,6 +414,9 @@ export function AppShell({
       ) : null}
 
       <NotificationsSheet open={notifOpen} onClose={() => setNotifOpen(false)} />
+      {!onQuickAdd ? (
+        <QuickAddSheet open={quickAddOpen} onClose={() => setQuickAddOpen(false)} />
+      ) : null}
     </div>
   );
 }

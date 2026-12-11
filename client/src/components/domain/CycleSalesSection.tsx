@@ -24,6 +24,7 @@ import {
   notify
 } from '../ui';
 import { SaleEntrySheet } from './SaleEntrySheet';
+import { SyncStatusBadge } from './SyncStatusBadge';
 
 export interface CycleSalesSectionProps {
   cycleId?: string;
@@ -237,6 +238,7 @@ export function CycleSalesSection({
                             )}
                           </Badge>
                           <Badge tone="neutral">Grade {sale.grade}</Badge>
+                          <SyncStatusBadge recordId={sale.id} compact />
                           {sale.status === 'reversed' ? (
                             <Badge tone="warning">{t('salesPage.reversedBadge')}</Badge>
                           ) : null}

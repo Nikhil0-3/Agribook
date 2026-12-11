@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { RotateCcw, Wallet } from 'lucide-react';
+import { Plus, RotateCcw, Wallet } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import {
@@ -10,6 +10,7 @@ import {
   type WorkerPaymentItem
 } from '../api/workersAndAttendance';
 import { PayWorkerSheet } from '../components/domain/PayWorkerSheet';
+import { SyncStatusBadge } from '../components/domain/SyncStatusBadge';
 import { PageHeader } from '../components/layout/PageHeader';
 import { Badge, Button, Card, EmptyState, Input, Modal, Select, notify } from '../components/ui';
 import { useCapability } from '../hooks/useCapability';
@@ -82,9 +83,20 @@ export default function Payments() {
           icon={<Wallet className="w-6 h-6" aria-hidden="true" />}
           title={t('workersPage.paymentsEmpty')}
           hint={t('workersPage.subtitle')}
+          action={
+            canPay ? (
+              <Button
+                variant="primary"
+                leftIcon={<Plus className="w-4 h-4" aria-hidden="true" />}
+                onClick={() => navigate(withSeason('/workers'))}
+              >
+                {t('workersPage.title')}
+              </Button>
+            ) : undefined
+          }
         />
       ) : (
-        <div className="space-y-2">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           {payments.map((p) => (
             <Card key={p.id} padding="md" className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
               <button
@@ -103,6 +115,7 @@ export default function Payments() {
                     {p.worker_name ?? t('common.workerRole')}
                   </span>
                   <Badge tone="neutral">{p.type}</Badge>
+                  <SyncStatusBadge recordId={p.id} compact />
                   {p.status === 'reversed' ? (
                     <Badge tone="warning">{t('workersPage.reversedBadge')}</Badge>
                   ) : null}
