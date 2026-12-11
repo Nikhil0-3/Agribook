@@ -14,6 +14,7 @@ import {
   type OrchardSummaryMetrics
 } from '../utils/cropYear.js';
 import { AppError } from '../utils/errors.js';
+import { amountToIndianWords } from '../utils/moneyToWords.js';
 import { parseDateInput } from '../utils/pagination.js';
 import { getCycleYearsByScope } from './cycle.service.js';
 import {
@@ -281,7 +282,7 @@ export async function cyclePnl(req: Request, cycleId: string): Promise<CyclePnlR
                 $and: [
                   { $eq: ['$farm_id', '$$fid'] },
                   { $eq: ['$cycle_id', '$$cid'] },
-                  { $ne: ['$status', 'void'] }
+                  { $in: ['$status', ['posted', 'reversed']] }
                 ]
               }
             }
@@ -310,7 +311,7 @@ export async function cyclePnl(req: Request, cycleId: string): Promise<CyclePnlR
                 $and: [
                   { $eq: ['$farm_id', '$$fid'] },
                   { $eq: ['$cycle_id', '$$cid'] },
-                  { $ne: ['$status', 'void'] }
+                  { $in: ['$status', ['posted', 'reversed']] }
                 ]
               }
             }
@@ -764,6 +765,140 @@ export async function partnerStatement(
     balance_paise: running,
     summary_sentence: formatBalanceSentence(doc.partner_name, running),
     summary_sentence_mr: formatMarathiBalanceSentence(doc.partner_name, running)
+  };
+}
+
+export interface SettlementReceiptReport {
+  receipt_id: string;
+  partnership_id: string;
+  farm: {
+    id: string;
+    name: string;
+    village: string;
+    district: string;
+  } | null;
+  cycle: {
+    id: string;
+    crop_name: string;
+    season_label: string;
+  } | null;
+  farmer_name: string;
+  partner_name: string;
+  amount_paise: number;
+  amount_words: string;
+  mode: string;
+  settled_at: Date;
+  period_from: Date | null;
+  period_to: Date | null;
+  note: string;
+  settlement_status: '' | 'pending' | 'attested' | 'disputed';
+  owner_attested_at: Date | null;
+  partner_attested_at: Date | null;
+  direction: 'farmer_pays_partner' | 'partner_pays_farmer';
+  summary_sentence: string;
+  summary_sentence_mr: string;
+}
+
+export async function settlementReceipt(
+  req: Request,
+  partnershipId: string,
+  settlementId?: string
+): Promise<SettlementReceiptReport> {
+  if (!mongoose.Types.ObjectId.isValid(partnershipId)) {
+    throw new AppError(404, 'NOT_FOUND', 'Partnership not found');
+  }
+  const scope = getScope(req);
+  const farmMatch = getAggregateFarmMatch(req);
+  const filter: Record<string, unknown> = {
+    ...farmMatch,
+    _id: new mongoose.Types.ObjectId(partnershipId)
+  };
+  if (scope.role === 'partner') {
+    filter.partner_user_id = new mongoose.Types.ObjectId(scope.userId);
+  }
+
+  const partnership = await Partnership.findOne(filter).lean();
+  if (!partnership) {
+    throw new AppError(404, 'NOT_FOUND', 'Partnership not found');
+  }
+
+  const [farmDoc, cycleDoc, ownerDoc] = await Promise.all([
+    Farm.findById(partnership.farm_id).select('name village district owner_user_id').lean(),
+    CropCycle.findById(partnership.cycle_id).select('crop_name season_label planting_date end_date').lean(),
+    User.findOne({ farm_id: partnership.farm_id, role: 'owner', is_active: true })
+      .select('name')
+      .lean()
+  ]);
+
+  const settlementsList = partnership.settlements ?? [];
+  const chosenSettlement = settlementId
+    ? settlementsList.find((s) => s._id?.toString() === settlementId)
+    : settlementsList[settlementsList.length - 1];
+
+  const amountPaise = chosenSettlement
+    ? chosenSettlement.amount_paise
+    : partnership.settled_paise ?? 0;
+
+  if (amountPaise <= 0 && !partnership.settled_at) {
+    throw new AppError(
+      404,
+      'NO_SETTLEMENT',
+      'No settlement payment has been recorded for this partnership yet'
+    );
+  }
+
+  const direction: 'farmer_pays_partner' | 'partner_pays_farmer' =
+    chosenSettlement && chosenSettlement.balance_before_paise < 0
+      ? 'partner_pays_farmer'
+      : (partnership.balance_paise ?? 0) < 0
+        ? 'partner_pays_farmer'
+        : 'farmer_pays_partner';
+
+  const farmerName = ownerDoc?.name ?? farmDoc?.name ?? 'Farmer';
+  const partnerName = partnership.partner_name;
+  const settledAt = chosenSettlement?.settled_at ?? partnership.settled_at ?? new Date();
+  const periodFrom = partnership.start_date ?? cycleDoc?.planting_date ?? null;
+  const periodTo = settledAt ?? partnership.end_date ?? cycleDoc?.end_date ?? null;
+  const settlementStatus = (chosenSettlement?.settlement_status ??
+    partnership.settlement_status ??
+    'pending') as '' | 'pending' | 'attested' | 'disputed';
+
+  const signedSentenceInput = direction === 'partner_pays_farmer' ? -amountPaise : amountPaise;
+
+  return {
+    receipt_id: chosenSettlement?._id?.toString() ?? partnership._id.toString(),
+    partnership_id: partnership._id.toString(),
+    farm: farmDoc
+      ? {
+          id: farmDoc._id.toString(),
+          name: farmDoc.name,
+          village: farmDoc.village ?? '',
+          district: farmDoc.district ?? ''
+        }
+      : null,
+    cycle: cycleDoc
+      ? {
+          id: cycleDoc._id.toString(),
+          crop_name: cycleDoc.crop_name,
+          season_label: cycleDoc.season_label ?? ''
+        }
+      : null,
+    farmer_name: farmerName,
+    partner_name: partnerName,
+    amount_paise: amountPaise,
+    amount_words: amountToIndianWords(amountPaise),
+    mode: (chosenSettlement?.mode ?? 'cash').toUpperCase(),
+    settled_at: settledAt,
+    period_from: periodFrom,
+    period_to: periodTo,
+    note: chosenSettlement?.note ?? partnership.settlement_note ?? '',
+    settlement_status: settlementStatus,
+    owner_attested_at: chosenSettlement?.owner_attested_at ?? partnership.owner_attested_at ?? null,
+    partner_attested_at:
+      chosenSettlement?.partner_attested_at ?? partnership.partner_attested_at ?? null,
+    direction,
+    summary_sentence: formatBalanceSentence(partnerName, signedSentenceInput),
+    summary_sentence_mr: formatMarathiBalanceSentence(partnerName, signedSentenceInput)
   };
 }
 
@@ -1278,7 +1413,7 @@ export async function cashflow(
               $expr: {
                 $and: [
                   { $eq: ['$farm_id', '$$fid'] },
-                  { $ne: ['$status', 'void'] },
+                  { $in: ['$status', ['posted', 'reversed']] },
                   { $ne: ['$source', 'attendance'] },
                   ...(partnerCycleIds ? [{ $in: ['$cycle_id', partnerCycleIds] }] : []),
                   ...dateCond('$expense_date')
@@ -1566,7 +1701,7 @@ export async function categorySpend(
 
   const matchStage: Record<string, unknown> = {
     ...farmMatch,
-    status: { $ne: 'void' }
+    status: { $in: ['posted', 'reversed'] }
   };
   if (scope.role === 'partner') {
     matchStage.cycle_id = {
@@ -1828,7 +1963,7 @@ async function buildOrchardPdfReportForCycle(
         $match: {
           ...farmMatch,
           cycle_id: cycleDoc._id,
-          status: { $ne: 'void' }
+          status: { $in: ['posted', 'reversed'] }
         }
       },
       {

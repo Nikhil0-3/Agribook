@@ -21,6 +21,7 @@ import {
 } from './ledger.service.js';
 import { normalizeStoredPhotoUrl } from './storage.service.js';
 import { checkPhiWarningForSale } from './spray.service.js';
+import { assertDateNotPeriodLocked } from './periodLock.service.js';
 
 export const ALLOWED_DEDUCTION_TYPES = [
   'transport',
@@ -168,6 +169,7 @@ export async function createSaleWithLedger(rawInput: unknown, actor: ServiceActo
 
     const totals = computeSaleTotals(body.quantity, body.rate_paise, body.deductions);
     const saleDate = body.sale_date ? parseDateInput(body.sale_date) : new Date();
+    await assertDateNotPeriodLocked(actor.farmId, saleDate, session);
     const phiWarning = await checkPhiWarningForSale(
       actor.farmId,
       cycle._id.toString(),
@@ -336,6 +338,154 @@ export async function voidSaleWithLedger(id: string, reason: string, actor: Serv
   }
 }
 
+export async function reverseSaleWithLedger(
+  id: string,
+  reason: string,
+  actor: ServiceActor,
+  options: { reversal_date?: string } = {}
+) {
+  if (!mongoose.Types.ObjectId.isValid(id)) {
+    throw new AppError(404, 'NOT_FOUND', 'Sale record not found');
+  }
+  const cleanReason = reason.trim();
+  if (!cleanReason) {
+    throw new AppError(400, 'VALIDATION_FAILED', 'Reversal reason is required', {
+      reason: 'Reversal reason is required'
+    });
+  }
+
+  const now = new Date();
+  const reversalDate = options.reversal_date
+    ? parseDateInput(options.reversal_date)
+    : new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+
+  const session = await mongoose.startSession();
+  try {
+    session.startTransaction();
+
+    const original = await Sale.findOne({ _id: id, farm_id: actor.farmId }).session(session);
+    if (!original) {
+      throw new AppError(404, 'NOT_FOUND', 'Sale record not found');
+    }
+    if (original.status === 'void') {
+      throw new AppError(409, 'ALREADY_VOID', 'Cannot reverse a voided sale');
+    }
+    if (original.status === 'reversed' || original.is_reversal || original.reversed_by_id) {
+      throw new AppError(409, 'ALREADY_REVERSED', 'Sale record has already been reversed');
+    }
+
+    const cycle = await CropCycle.findOne({ _id: original.cycle_id, farm_id: actor.farmId })
+      .select('status')
+      .session(session)
+      .lean();
+    if (cycle?.status === 'settled') {
+      throw new AppError(409, 'CYCLE_SETTLED', 'Cannot reverse sale on a settled cycle');
+    }
+
+    await assertDateNotPeriodLocked(actor.farmId, reversalDate, session);
+
+    const farm = await Farm.findById(actor.farmId)
+      .select('settings.orchard_year_start_month')
+      .session(session)
+      .lean();
+    const cropYear = resolveCropYear(reversalDate, farm?.settings?.orchard_year_start_month ?? 4);
+
+    const reversalSale = new Sale({
+      farm_id: original.farm_id,
+      cycle_id: original.cycle_id,
+      plot_id: original.plot_id,
+      sale_date: reversalDate,
+      crop_year: cropYear,
+      buyer_name: original.buyer_name
+        ? `Reversal: ${original.buyer_name} (${cleanReason})`
+        : `Reversal (${cleanReason})`,
+      buyer_type: original.buyer_type,
+      lot_no: original.lot_no,
+      grade: original.grade,
+      quantity: -original.quantity,
+      unit: original.unit,
+      rate_paise: original.rate_paise,
+      gross_paise: -original.gross_paise,
+      deductions: [],
+      deductions_total_paise: -original.deductions_total_paise,
+      net_paise: -original.net_paise,
+      received_by_user_id: original.received_by_user_id,
+      payment_status: original.payment_status,
+      receipt_photo_url: '',
+      vehicle_no: original.vehicle_no,
+      status: 'posted',
+      is_reversal: true,
+      reversal_of: original._id,
+      reversal_reason: cleanReason
+    });
+    await reversalSale.save({ session });
+
+    const originalLines = await PartnerLedger.find({
+      farm_id: actor.farmId,
+      ref_type: 'sale',
+      ref_id: original._id,
+      status: { $ne: 'void' },
+      is_reversal: { $ne: true }
+    })
+      .session(session)
+      .lean();
+
+    if (originalLines.length > 0) {
+      const byPartnership = new Map<string, typeof originalLines>();
+      for (const line of originalLines) {
+        const pid = line.partnership_id.toString();
+        const bucket = byPartnership.get(pid) ?? [];
+        bucket.push(line);
+        byPartnership.set(pid, bucket);
+      }
+      for (const [pid, lines] of byPartnership.entries()) {
+        const revLines = buildReversalLines(lines, cleanReason, actor.userId).map((l) => ({
+          ...l,
+          entry_date: reversalDate
+        }));
+        await postLedgerLines(pid, revLines, session);
+      }
+    }
+
+    const beforeOriginal = original.toObject();
+    original.status = 'reversed';
+    original.set('reversed_by_id', reversalSale._id);
+    original.reversed_at = new Date();
+    original.reversal_reason = cleanReason;
+    await original.save({ session });
+
+    await session.commitTransaction();
+
+    await recordAudit({
+      farmId: actor.farmId,
+      userId: actor.userId,
+      action: 'REVERSE_SALE',
+      entity: 'sales',
+      entityId: original._id.toString(),
+      before: beforeOriginal,
+      after: {
+        original_id: original._id.toString(),
+        reversal_id: reversalSale._id.toString(),
+        net_paise: reversalSale.net_paise,
+        reason: cleanReason
+      },
+      source: actor.source ?? (actor.role === 'partner' ? 'partner' : 'farmer'),
+      ip: actor.ip,
+      userAgent: actor.userAgent
+    });
+
+    return {
+      original: { ...original.toObject(), id: original._id.toString() },
+      reversal: { ...reversalSale.toObject(), id: reversalSale._id.toString() }
+    };
+  } catch (err) {
+    if (session.inTransaction()) await session.abortTransaction();
+    throw err;
+  } finally {
+    await session.endSession();
+  }
+}
+
 export async function updateSaleMetadata(id: string, rawPatch: unknown, actor: ServiceActor) {
   const body = updateSaleInputSchema.parse(rawPatch);
   const normalizedReceiptUrl =
@@ -355,6 +505,16 @@ export async function updateSaleMetadata(id: string, rawPatch: unknown, actor: S
   }
   if (sale.status === 'void') {
     throw new AppError(409, 'ALREADY_VOID', 'Cannot modify a voided sale');
+  }
+  if (sale.status === 'reversed') {
+    throw new AppError(409, 'ALREADY_REVERSED', 'Cannot modify a reversed sale');
+  }
+  if (sale.status === 'posted') {
+    throw new AppError(
+      409,
+      'POSTED_ENTRY_IMMUTABLE',
+      'Posted sales cannot be edited. Create a reversal entry instead.'
+    );
   }
   const cycle = await CropCycle.findOne({ _id: sale.cycle_id, farm_id: actor.farmId })
     .select('status')
@@ -463,12 +623,15 @@ export async function recordSaleReceipt(saleId: string, rawInput: unknown, actor
       );
     }
 
+    const receivedOn = body.received_on ? parseDateInput(body.received_on) : new Date();
+    await assertDateNotPeriodLocked(actor.farmId, receivedOn, session);
+
     const receipt = new Receipt({
       farm_id: actor.farmId,
       ...(body.client_uuid ? { client_uuid: body.client_uuid } : {}),
       sale_id: sale._id,
       amount_paise: body.amount_paise,
-      received_on: body.received_on ? parseDateInput(body.received_on) : new Date(),
+      received_on: receivedOn,
       mode: body.mode,
       reference: body.reference,
       recorded_by: actor.userId,

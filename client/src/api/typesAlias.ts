@@ -7,4 +7,5 @@ export type LedgerEntryType =
   | 'cash_received'
   | 'capital_in'
   | 'settlement'
+  | 'opening_balance'
   | 'adjustment';

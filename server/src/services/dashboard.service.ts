@@ -168,9 +168,9 @@ export async function getDashboardSummary(req: Request) {
     scoped(User, req).where({ role: 'worker', is_active: true }).countDocuments(),
     scoped(Plot, req).where({ is_active: { $ne: false } }).countDocuments(),
     scoped(CropCycle, req).countDocuments(),
-    scoped(Expense, req).where({ status: { $ne: 'void' } }).countDocuments(),
+    scoped(Expense, req).where({ status: { $in: ['posted', 'reversed'] } }).countDocuments(),
     Expense.aggregate<AggregateTotal>([
-      { $match: { ...farmMatch, ...cycleMatch, status: { $ne: 'void' } } },
+      { $match: { ...farmMatch, ...cycleMatch, status: { $in: ['posted', 'reversed'] } } },
       { $group: { _id: null, total: { $sum: '$amount_paise' } } }
     ]),
     Sale.aggregate<SaleAggRow>([
@@ -183,7 +183,11 @@ export async function getDashboardSummary(req: Request) {
         }
       }
     ]),
-    ownOnly(req, scoped(Expense, req).where({ ...cycleMatch, status: { $ne: 'void' } }), 'cycle')
+    ownOnly(
+      req,
+      scoped(Expense, req).where({ ...cycleMatch, status: { $in: ['posted', 'reversed'] } }),
+      'cycle'
+    )
       .populate('plot_id', 'name')
       .sort({ expense_date: -1 })
       .limit(5)
@@ -194,7 +198,7 @@ export async function getDashboardSummary(req: Request) {
       .limit(5)
       .lean(),
     Expense.aggregate<CategoryAggRow>([
-      { $match: { ...farmMatch, ...cycleMatch, status: { $ne: 'void' } } },
+      { $match: { ...farmMatch, ...cycleMatch, status: { $in: ['posted', 'reversed'] } } },
       { $group: { _id: '$category_id', total: { $sum: '$amount_paise' } } },
       {
         $lookup: {
@@ -215,7 +219,7 @@ export async function getDashboardSummary(req: Request) {
       { $sort: { total: -1 } }
     ]),
     Expense.aggregate<MonthlyAggRow>([
-      { $match: { ...farmMatch, ...cycleMatch, status: { $ne: 'void' } } },
+      { $match: { ...farmMatch, ...cycleMatch, status: { $in: ['posted', 'reversed'] } } },
       {
         $group: {
           _id: { $dateToString: { format: '%Y-%m', date: '$expense_date' } },
@@ -286,7 +290,7 @@ export async function getDashboardSummary(req: Request) {
       .sort({ updated_at: -1, planting_date: -1 })
       .lean(),
     Expense.aggregate<CycleBalanceAggRow>([
-      { $match: { ...farmMatch, ...cycleMatch, status: { $ne: 'void' } } },
+      { $match: { ...farmMatch, ...cycleMatch, status: { $in: ['posted', 'reversed'] } } },
       { $group: { _id: '$cycle_id', total: { $sum: '$amount_paise' } } }
     ]),
     Sale.aggregate<CycleSaleAggRow>([

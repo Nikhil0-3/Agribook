@@ -5,10 +5,13 @@ import CropCycle from '../db/models/CropCycle.js';
 import ExpenseCategory from '../db/models/ExpenseCategory.js';
 import Farm from '../db/models/Farm.js';
 import User from '../db/models/User.js';
+import WorkerRate from '../db/models/WorkerRate.js';
 import { AppError } from '../utils/errors.js';
 import { parseDateInput } from '../utils/pagination.js';
 import { recordAudit } from './auditService.js';
 import { createExpenseWithSession, type ServiceActor } from './expense.service.js';
+import { assertDateNotPeriodLocked } from './periodLock.service.js';
+import { selectEffectiveWorkerRate } from './worker.service.js';
 
 export interface ComputeWageParams {
   wageType: 'daily' | 'hourly' | 'piece';
@@ -153,6 +156,8 @@ async function markOneInSession(
   }
 
   const workDate = parseDateInput(input.work_date);
+  await assertDateNotPeriodLocked(actor.farmId, workDate, session);
+
   const existingSameDay = await Attendance.findOne({
     worker_id: worker._id,
     work_date: workDate,
@@ -169,16 +174,25 @@ async function markOneInSession(
     );
   }
 
-  const wageType = input.wage_type ?? (worker.wage_type as 'daily' | 'hourly' | 'piece') ?? 'daily';
+  const workerRates = await WorkerRate.find({
+    farm_id: actor.farmId,
+    worker_id: worker._id
+  })
+    .sort({ effective_from: -1 })
+    .session(session)
+    .lean();
+
+  const effectiveRate = selectEffectiveWorkerRate(workerRates, workDate, worker);
+  const wageType = input.wage_type ?? effectiveRate.wage_type ?? 'daily';
   const dayFraction = input.day_fraction ?? 1;
   const hoursWorked = input.hours_worked ?? 0;
   const pieces = input.pieces ?? 0;
 
   const computed = computeWorkerWage({
     wageType,
-    dailyRatePaise: Number(worker.daily_rate_paise ?? 0),
-    hourlyRatePaise: Number(worker.hourly_rate_paise ?? 0),
-    pieceRatePaise: Number(worker.piece_rate_paise ?? 0),
+    dailyRatePaise: effectiveRate.daily_rate_paise,
+    hourlyRatePaise: effectiveRate.hourly_rate_paise,
+    pieceRatePaise: effectiveRate.piece_rate_paise,
     dayFraction,
     hoursWorked,
     pieces,
@@ -382,6 +396,7 @@ export async function approveAttendanceBatch(
     const latestWorkDate = rows
       .map((r) => r.work_date)
       .sort((a, b) => b.getTime() - a.getTime())[0]!;
+    await assertDateNotPeriodLocked(actor.farmId, latestWorkDate, session);
     const expenseDateStr =
       params.expenseDate ?? latestWorkDate.toISOString().slice(0, 10);
     const paidBy =
@@ -501,6 +516,7 @@ export async function updateAttendanceEntry(
   if (body.plot_id !== undefined) row.set('plot_id', body.plot_id || null);
   if (body.cycle_id !== undefined) row.set('cycle_id', body.cycle_id);
   if (body.work_date !== undefined) row.work_date = parseDateInput(body.work_date);
+  await assertDateNotPeriodLocked(actor.farmId, row.work_date);
   if (body.work_type !== undefined) row.work_type = body.work_type;
   if (body.employer_type !== undefined) row.employer_type = body.employer_type;
   if (body.employer_user_id !== undefined) row.set('employer_user_id', body.employer_user_id);
@@ -512,16 +528,23 @@ export async function updateAttendanceEntry(
   if (body.notes !== undefined) row.notes = body.notes;
   if (body.status !== undefined) row.status = body.status;
 
-  const [worker, farm] = await Promise.all([
-    User.findById(row.worker_id).select('daily_rate_paise hourly_rate_paise piece_rate_paise').lean(),
-    Farm.findById(row.farm_id).select('settings').lean()
+  const [worker, farm, workerRates] = await Promise.all([
+    User.findById(row.worker_id)
+      .select('wage_type daily_rate_paise hourly_rate_paise piece_rate_paise')
+      .lean(),
+    Farm.findById(row.farm_id).select('settings').lean(),
+    WorkerRate.find({ farm_id: row.farm_id, worker_id: row.worker_id })
+      .sort({ effective_from: -1 })
+      .lean()
   ]);
 
+  const effectiveRate = selectEffectiveWorkerRate(workerRates, row.work_date, worker ?? {});
+
   const computed = computeWorkerWage({
-    wageType: row.wage_type as 'daily' | 'hourly' | 'piece',
-    dailyRatePaise: Number(worker?.daily_rate_paise ?? 0),
-    hourlyRatePaise: Number(worker?.hourly_rate_paise ?? 0),
-    pieceRatePaise: Number(worker?.piece_rate_paise ?? 0),
+    wageType: (body.wage_type ?? effectiveRate.wage_type) as 'daily' | 'hourly' | 'piece',
+    dailyRatePaise: effectiveRate.daily_rate_paise,
+    hourlyRatePaise: effectiveRate.hourly_rate_paise,
+    pieceRatePaise: effectiveRate.piece_rate_paise,
     dayFraction: (row.day_fraction as 1 | 0.5 | 0.25) ?? 1,
     hoursWorked: row.hours_worked,
     pieces: row.pieces,

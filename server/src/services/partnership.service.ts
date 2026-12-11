@@ -284,7 +284,12 @@ export async function listCyclePartnerships(req: Request, cycleId: string) {
       approval_required: p.approval_required,
       settled_at: p.settled_at,
       settled_paise: p.settled_paise,
-      settlement_note: p.settlement_note
+      settlement_note: p.settlement_note,
+      balance_paise: p.balance_paise ?? 0,
+      opening_balance_set: Boolean(p.opening_balance_set),
+      opening_balance_paise: p.opening_balance_paise ?? 0,
+      opening_balance_note: p.opening_balance_note ?? '',
+      settlements: p.settlements ?? []
     };
   });
 }
@@ -438,6 +443,8 @@ export async function createPartnership(
       partner_pct: partnerPct,
       effective_from: effectiveFrom,
       effective_to: null,
+      version: 1,
+      previous_rule_id: null,
       reason: 'Initial partnership template',
       created_by: new mongoose.Types.ObjectId(scope.userId)
     };
@@ -455,6 +462,8 @@ export async function createPartnership(
         partner_pct: extra.partner_pct,
         effective_from: effectiveFrom,
         effective_to: null,
+        version: 1,
+        previous_rule_id: null,
         reason: 'Initial partnership template',
         created_by: new mongoose.Types.ObjectId(scope.userId)
       });
@@ -483,7 +492,8 @@ export async function createPartnership(
       farmer_pct: r.farmer_pct,
       partner_pct: r.partner_pct,
       effective_from: r.effective_from,
-      effective_to: r.effective_to
+      effective_to: r.effective_to,
+      version: r.version ?? 1
     }))
   };
 }
@@ -515,6 +525,11 @@ export async function getPartnershipById(req: Request, partnershipId: string) {
     settled_at: partnership.settled_at,
     settled_paise: partnership.settled_paise,
     settlement_note: partnership.settlement_note,
+    balance_paise: partnership.balance_paise ?? 0,
+    opening_balance_set: Boolean(partnership.opening_balance_set),
+    opening_balance_paise: partnership.opening_balance_paise ?? 0,
+    opening_balance_note: partnership.opening_balance_note ?? '',
+    settlements: partnership.settlements ?? [],
     cycle_expense_count: cycleExpenseCount,
     rules: rules.active_rules
   };
@@ -578,7 +593,7 @@ export async function getPartnershipRules(req: Request, partnershipId: string) {
       farm_id: partnership.farm_id,
       partnership_id: partnership._id
     })
-      .sort({ effective_from: -1, created_at: -1 })
+      .sort({ effective_from: -1, version: -1, created_at: -1 })
       .lean(),
     loadFarmCategories(partnership.farm_id.toString())
   ]);
@@ -600,6 +615,8 @@ export async function getPartnershipRules(req: Request, partnershipId: string) {
       partner_pct: r.partner_pct,
       effective_from: r.effective_from,
       effective_to: r.effective_to,
+      version: r.version ?? 1,
+      previous_rule_id: r.previous_rule_id ? r.previous_rule_id.toString() : null,
       reason: r.reason
     };
   });
@@ -670,18 +687,33 @@ export async function updatePartnershipRules(
     );
   }
 
-  const docsToInsert = input.rules.map((rule) => ({
-    farm_id: partnership.farm_id,
-    partnership_id: partnership._id,
-    category_id: new mongoose.Types.ObjectId(rule.category_id),
-    bearer: rule.bearer ?? deriveBearer(rule.farmer_pct, rule.partner_pct),
-    farmer_pct: rule.farmer_pct,
-    partner_pct: rule.partner_pct,
-    effective_from: effectiveFrom,
-    effective_to: null,
-    reason: input.reason.trim(),
-    created_by: new mongoose.Types.ObjectId(scope.userId)
-  }));
+  const latestByCat = new Map<string, { id: mongoose.Types.ObjectId; version: number }>();
+  for (const er of existingRules) {
+    const cid = er.category_id.toString();
+    const ver = er.version ?? 1;
+    const prev = latestByCat.get(cid);
+    if (!prev || ver > prev.version) {
+      latestByCat.set(cid, { id: er._id, version: ver });
+    }
+  }
+
+  const docsToInsert = input.rules.map((rule) => {
+    const prev = latestByCat.get(rule.category_id);
+    return {
+      farm_id: partnership.farm_id,
+      partnership_id: partnership._id,
+      category_id: new mongoose.Types.ObjectId(rule.category_id),
+      bearer: rule.bearer ?? deriveBearer(rule.farmer_pct, rule.partner_pct),
+      farmer_pct: rule.farmer_pct,
+      partner_pct: rule.partner_pct,
+      effective_from: effectiveFrom,
+      effective_to: null,
+      version: (prev?.version ?? 0) + 1,
+      previous_rule_id: prev?.id ?? null,
+      reason: input.reason.trim(),
+      created_by: new mongoose.Types.ObjectId(scope.userId)
+    };
+  });
 
   await SplitRule.insertMany(docsToInsert);
 

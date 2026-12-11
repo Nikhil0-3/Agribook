@@ -1,11 +1,16 @@
 import React from 'react';
-import { ArrowLeft, Printer } from 'lucide-react';
+import { ArrowLeft, FileDown, Printer } from 'lucide-react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { usePartnershipLedger } from '../api/expensesAndLedger';
-import { buildPdfLabelsDict, fetchReportPrintHtml } from '../api/reports';
+import {
+  buildPdfLabelsDict,
+  fetchReportPrintHtml,
+  fetchSettlementReceiptHtml,
+  fetchSettlementReceiptPdfBlob
+} from '../api/reports';
 import { PartnerStatementActions } from '../components/domain/PartnerStatementActions';
-import { Badge, Button, Card, UpdatingBadge } from '../components/ui';
+import { Badge, Button, Card, UpdatingBadge, notify } from '../components/ui';
 import { formatINR } from '../lib/money';
 import { openAndPrintAsyncHtml } from '../lib/printHtml';
 import { useSeasonFilter } from '../lib/season';
@@ -55,26 +60,77 @@ export default function PartnerStatement() {
           {t('statement.backToCycle')}
         </Button>
 
-        <Button
-          variant="primary"
-          leftIcon={<Printer className="w-4 h-4" aria-hidden="true" />}
-          onClick={() => {
-            if (i18n.language === 'mr') {
-              void openAndPrintAsyncHtml(
-                () =>
-                  fetchReportPrintHtml(`/reports/partner/${partnership.id}/print`, {
-                    lang: 'mr',
-                    labels: buildPdfLabelsDict(t)
-                  }),
-                { loadingMessage: t('reportsPage.generatingPreview') }
-              ).catch(() => window.print());
-              return;
-            }
-            window.print();
-          }}
-        >
-          {t('statement.printBtn')}
-        </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            {(partnership.settled_at || (partnership.settlements?.length ?? 0) > 0) ? (
+              <>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  leftIcon={<FileDown className="w-4 h-4" aria-hidden="true" />}
+                  onClick={() => {
+                    void fetchSettlementReceiptPdfBlob(partnership.id, {
+                      lang: 'en',
+                      download: true
+                    })
+                      .then((blob) => {
+                        const url = URL.createObjectURL(blob);
+                        const a = document.createElement('a');
+                        a.href = url;
+                        a.download = `settlement-receipt-${partnership.id}.pdf`;
+                        document.body.appendChild(a);
+                        a.click();
+                        a.remove();
+                        URL.revokeObjectURL(url);
+                      })
+                      .catch((err) =>
+                        notify.error(err instanceof Error ? err.message : t('plots.loadError'))
+                      );
+                  }}
+                >
+                  {t('statement.receiptPdfBtn')}
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  leftIcon={<Printer className="w-4 h-4" aria-hidden="true" />}
+                  onClick={() => {
+                    void openAndPrintAsyncHtml(
+                      () =>
+                        fetchSettlementReceiptHtml(partnership.id, {
+                          lang: i18n.language === 'mr' ? 'mr' : 'en'
+                        }),
+                      { loadingMessage: t('reportsPage.generatingPreview') }
+                    ).catch((err) =>
+                      notify.error(err instanceof Error ? err.message : t('plots.loadError'))
+                    );
+                  }}
+                >
+                  {t('statement.receiptPrintBtn')}
+                </Button>
+              </>
+            ) : null}
+
+            <Button
+              variant="primary"
+              leftIcon={<Printer className="w-4 h-4" aria-hidden="true" />}
+              onClick={() => {
+                if (i18n.language === 'mr') {
+                  void openAndPrintAsyncHtml(
+                    () =>
+                      fetchReportPrintHtml(`/reports/partner/${partnership.id}/print`, {
+                        lang: 'mr',
+                        labels: buildPdfLabelsDict(t)
+                      }),
+                    { loadingMessage: t('reportsPage.generatingPreview') }
+                  ).catch(() => window.print());
+                  return;
+                }
+                window.print();
+              }}
+            >
+              {t('statement.printBtn')}
+            </Button>
+          </div>
       </div>
 
       <Card className="space-y-6 print:border-0 print:shadow-none print:p-0">
@@ -124,9 +180,18 @@ export default function PartnerStatement() {
           </div>
           <div>
             <div className="text-caption text-ink-500">{t('ledger.netBalance')}</div>
-            <div className="font-bold text-ink-900 tabular-nums">
+            <div
+              className={`font-bold tabular-nums ${
+                statement.balance_paise < 0 ? 'text-clay' : 'text-ink-900'
+              }`}
+            >
               {formatINR(statement.balance_paise)}
             </div>
+            {(statement.advance_outstanding_paise ?? 0) > 0 ? (
+              <div className="text-caption text-amber-600 tabular-nums mt-0.5">
+                {t('ledger.advanceOutstanding')}: {formatINR(statement.advance_outstanding_paise ?? 0)}
+              </div>
+            ) : null}
           </div>
         </div>
 
@@ -208,12 +273,24 @@ export default function PartnerStatement() {
           </table>
         </div>
 
-        <div className="rounded-card border border-sand-200 bg-sand-50 p-4 space-y-4">
+        <div
+          className={`rounded-card border p-4 space-y-4 ${
+            statement.balance_paise < 0
+              ? 'border-clay/30 bg-clay-50'
+              : 'border-sand-200 bg-sand-50'
+          }`}
+        >
           <div className="space-y-1">
             <div className="text-caption uppercase tracking-wide text-ink-500">
               {t('statement.closingSectionTitle')}
             </div>
-            <div className="text-lg font-bold text-ink-900">{statement.summary_sentence}</div>
+            <div
+              className={`text-lg font-bold ${
+                statement.balance_paise < 0 ? 'text-clay' : 'text-ink-900'
+              }`}
+            >
+              {statement.summary_sentence}
+            </div>
             {partnership.settled_at ? (
               <div className="text-sm text-ink-700">
                 {t('statement.settledOn')}:{' '}

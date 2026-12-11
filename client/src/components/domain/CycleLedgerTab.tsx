@@ -1,15 +1,25 @@
 import React, { useState } from 'react';
-import { BookOpen, CheckCircle2, Plus, Printer } from 'lucide-react';
+import { BookOpen, CheckCircle2, FileDown, Plus, Printer, RotateCcw } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import {
   useCycleLedgers,
-  useRecordManualLedger,
   useSettlePartnershipLedger,
   type PartnerStatementData
 } from '../../api/expensesAndLedger';
+import {
+  usePartnerAdvances,
+  useRecordPartnerAdvance,
+  useReversePartnerAdvance,
+  useSetOpeningBalance
+} from '../../api/partnerships';
+import {
+  fetchSettlementReceiptHtml,
+  fetchSettlementReceiptPdfBlob
+} from '../../api/reports';
 import { useCapability } from '../../hooks/useCapability';
 import { formatINR } from '../../lib/money';
+import { openAndPrintAsyncHtml } from '../../lib/printHtml';
 import { useSeasonFilter } from '../../lib/season';
 import {
   Badge,
@@ -46,16 +56,25 @@ interface PartnershipLedgerViewProps {
 }
 
 function PartnershipLedgerView({ statement, cycleId, isSettled }: PartnershipLedgerViewProps) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { withSeason } = useSeasonFilter();
   const canWrite = useCapability('partnership.write');
   const canSettle = useCapability('partnership.settle');
 
   const [advanceOpen, setAdvanceOpen] = useState(false);
-  const [advType, setAdvType] = useState<'cash_advance' | 'capital_in'>('cash_advance');
+  const [advKind, setAdvKind] = useState<'advance' | 'repayment'>('advance');
   const [advAmountPaise, setAdvAmountPaise] = useState<number | null>(null);
   const [advDate, setAdvDate] = useState(todayYmd);
+  const [advMode, setAdvMode] = useState<'cash' | 'upi' | 'bank'>('cash');
   const [advNote, setAdvNote] = useState('');
+
+  const [openingOpen, setOpeningOpen] = useState(false);
+  const [openingAmountPaise, setOpeningAmountPaise] = useState<number | null>(null);
+  const [openingDir, setOpeningDir] = useState<'farmer_owes_partner' | 'partner_owes_farmer'>(
+    'farmer_owes_partner'
+  );
+  const [openingDate, setOpeningDate] = useState(todayYmd);
+  const [openingNote, setOpeningNote] = useState('');
 
   const [settleOpen, setSettleOpen] = useState(false);
   const [settleAmountPaise, setSettleAmountPaise] = useState<number | null>(
@@ -65,7 +84,10 @@ function PartnershipLedgerView({ statement, cycleId, isSettled }: PartnershipLed
   const [settleDate, setSettleDate] = useState(todayYmd);
   const [settleNote, setSettleNote] = useState('');
 
-  const recordManual = useRecordManualLedger(statement.partnership.id, cycleId);
+  const { data: partnerAdvances } = usePartnerAdvances(statement.partnership.id);
+  const recordPartnerAdvance = useRecordPartnerAdvance(statement.partnership.id, cycleId);
+  const reversePartnerAdvance = useReversePartnerAdvance(statement.partnership.id, cycleId);
+  const setOpeningBalance = useSetOpeningBalance(statement.partnership.id, cycleId);
   const settleMutation = useSettlePartnershipLedger(statement.partnership.id, cycleId);
 
   const isClosed = statement.partnership.status === 'closed' || isSettled;
@@ -75,6 +97,8 @@ function PartnershipLedgerView({ statement, cycleId, isSettled }: PartnershipLed
   const settleMissingPositive = maxSettlePaise > 0 && typedSettlePaise <= 0;
   const isPartialSettle =
     !settleExceedsBalance && typedSettlePaise > 0 && typedSettlePaise < maxSettlePaise;
+  const remainingAfterSettle = Math.max(0, maxSettlePaise - typedSettlePaise);
+  const isNegativeBalance = statement.balance_paise < 0;
   const settleDirectionText =
     statement.balance_paise > 0
       ? t('ledger.settleDirectionFarmerPays', {
@@ -94,11 +118,12 @@ function PartnershipLedgerView({ statement, cycleId, isSettled }: PartnershipLed
       return;
     }
     try {
-      await recordManual.mutateAsync({
-        type: advType,
+      await recordPartnerAdvance.mutateAsync({
+        kind: advKind,
         amount_paise: advAmountPaise,
-        entry_date: advDate,
-        narration: advNote.trim()
+        advance_date: advDate,
+        mode: advMode,
+        note: advNote.trim()
       });
       notify.success(t('ledger.advanceSavedMsg'));
       setAdvanceOpen(false);
@@ -111,6 +136,59 @@ function PartnershipLedgerView({ statement, cycleId, isSettled }: PartnershipLed
           : t('plots.loadError');
       notify.error(msg);
     }
+  };
+
+  const handleSaveOpening = async () => {
+    if (!openingAmountPaise || openingAmountPaise <= 0 || !openingNote.trim()) return;
+    try {
+      await setOpeningBalance.mutateAsync({
+        amount_paise: openingAmountPaise,
+        direction: openingDir,
+        entry_date: openingDate,
+        note: openingNote.trim()
+      });
+      notify.success(t('ledger.openingSavedMsg'));
+      setOpeningOpen(false);
+    } catch (err) {
+      const msg =
+        err && typeof err === 'object' && 'message' in err
+          ? String((err as { message: unknown }).message)
+          : t('plots.loadError');
+      notify.error(msg);
+    }
+  };
+
+  const handleDownloadReceiptPdf = async (settlementId?: string) => {
+    try {
+      const blob = await fetchSettlementReceiptPdfBlob(statement.partnership.id, {
+        lang: 'en',
+        settlement_id: settlementId,
+        download: true
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `settlement-receipt-${statement.partnership.id}.pdf`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      notify.error(err instanceof Error ? err.message : t('plots.loadError'));
+    }
+  };
+
+  const handlePrintReceipt = (settlementId?: string) => {
+    void openAndPrintAsyncHtml(
+      () =>
+        fetchSettlementReceiptHtml(statement.partnership.id, {
+          lang: i18n.language === 'mr' ? 'mr' : 'en',
+          settlement_id: settlementId
+        }),
+      { loadingMessage: t('reportsPage.generatingPreview') }
+    ).catch((err) => {
+      notify.error(err instanceof Error ? err.message : t('plots.loadError'));
+    });
   };
 
   const handleSettleConfirm = async () => {
@@ -195,23 +273,44 @@ function PartnershipLedgerView({ statement, cycleId, isSettled }: PartnershipLed
     statement.balance_paise > 0
       ? ('success' as const)
       : statement.balance_paise < 0
-        ? ('danger' as const)
+        ? ('clay' as const)
         : ('neutral' as const);
+  const advanceOutstandingPaise =
+    partnerAdvances?.advance_outstanding_paise ?? statement.advance_outstanding_paise ?? 0;
 
   return (
     <div className="space-y-4">
-      <Card className="space-y-4">
+      <Card className={`space-y-4 ${isNegativeBalance ? 'border-clay/30 bg-clay-50/40' : ''}`}>
         <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
           <div className="space-y-1">
             <div className="text-caption uppercase tracking-wide text-ink-500">
               {statement.partnership.partner_name} • {statement.partnership.revenue_share_pct}%
             </div>
-            <h3 className="text-display-md font-bold text-ink-900 tabular-nums">
+            <h3
+              className={`text-display-md font-bold tabular-nums ${
+                isNegativeBalance ? 'text-clay' : 'text-ink-900'
+              }`}
+            >
               {statement.summary_sentence}
             </h3>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {!isClosed && canWrite && !statement.partnership.opening_balance_set ? (
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => {
+                  setOpeningAmountPaise(null);
+                  setOpeningDate(todayYmd());
+                  setOpeningNote('');
+                  setOpeningOpen(true);
+                }}
+              >
+                {t('ledger.openingBalanceBtn')}
+              </Button>
+            ) : null}
+
             {!isClosed && canWrite ? (
               <Button
                 variant="secondary"
@@ -219,7 +318,7 @@ function PartnershipLedgerView({ statement, cycleId, isSettled }: PartnershipLed
                 leftIcon={<Plus className="w-4 h-4" aria-hidden="true" />}
                 onClick={() => setAdvanceOpen(true)}
               >
-                {t('ledger.recordAdvance')}
+                {t('ledger.recordAdvanceAction')}
               </Button>
             ) : null}
 
@@ -251,7 +350,7 @@ function PartnershipLedgerView({ statement, cycleId, isSettled }: PartnershipLed
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
           <StatCard
             label={t('ledger.totalCredit')}
             value={formatINR(statement.total_credit_paise)}
@@ -268,8 +367,124 @@ function PartnershipLedgerView({ statement, cycleId, isSettled }: PartnershipLed
             delta={statement.summary_sentence}
             tone={balanceTone}
           />
+          <StatCard
+            label={t('ledger.advanceOutstanding')}
+            value={formatINR(advanceOutstandingPaise)}
+            tone={advanceOutstandingPaise > 0 ? 'warning' : 'neutral'}
+          />
         </div>
       </Card>
+
+      {(statement.partnership.settlements?.length ?? 0) > 0 ? (
+        <SectionCard title={t('ledger.settlementHistoryTitle')}>
+          <div className="divide-y divide-sand-200">
+            {statement.partnership.settlements?.map((s) => (
+              <div
+                key={s.id}
+                className="py-2.5 first:pt-0 last:pb-0 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-sm"
+              >
+                <div className="min-w-0 space-y-0.5">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="font-semibold text-ink-900 tabular-nums">
+                      {formatINR(s.amount_paise)}
+                    </span>
+                    <Badge tone="neutral">{s.mode.toUpperCase()}</Badge>
+                    <Badge tone={s.settlement_status === 'attested' ? 'success' : 'warning'}>
+                      {s.settlement_status}
+                    </Badge>
+                  </div>
+                  <div className="text-caption text-ink-500">
+                    {new Date(s.settled_at).toLocaleDateString('en-IN')}
+                    {s.note ? ` • ${s.note}` : ''}
+                    {` • Rem: ${formatINR(Math.abs(s.balance_after_paise))}`}
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    leftIcon={<FileDown className="w-3.5 h-3.5" aria-hidden="true" />}
+                    onClick={() => void handleDownloadReceiptPdf(s.id)}
+                  >
+                    {t('statement.receiptPdfBtn')}
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    leftIcon={<Printer className="w-3.5 h-3.5" aria-hidden="true" />}
+                    onClick={() => handlePrintReceipt(s.id)}
+                  >
+                    {t('statement.receiptPrintBtn')}
+                  </Button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </SectionCard>
+      ) : null}
+
+      {(partnerAdvances?.items?.length ?? 0) > 0 ? (
+        <SectionCard
+          title={t('ledger.partnerAdvancesTitle')}
+          action={
+            <span className="text-sm font-bold text-amber-600 tabular-nums">
+              {t('ledger.advanceOutstanding')}: {formatINR(advanceOutstandingPaise)}
+            </span>
+          }
+        >
+          <div className="divide-y divide-sand-200">
+            {partnerAdvances?.items.map((adv) => (
+              <div
+                key={adv.id}
+                className="py-2.5 first:pt-0 last:pb-0 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-sm"
+              >
+                <div className="min-w-0 space-y-0.5">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <Badge tone={adv.kind === 'advance' ? 'warning' : 'success'}>
+                      {adv.kind}
+                    </Badge>
+                    <Badge tone="neutral">{adv.mode.toUpperCase()}</Badge>
+                    {adv.status === 'reversed' ? (
+                      <Badge tone="warning">{t('expensesPage.reversedBadge')}</Badge>
+                    ) : null}
+                    {adv.is_reversal ? (
+                      <Badge tone="danger">{t('expensesPage.reversalEntryBadge')}</Badge>
+                    ) : null}
+                    {adv.note ? <span className="text-ink-900">{adv.note}</span> : null}
+                  </div>
+                  <div className="text-caption text-ink-500">
+                    {new Date(adv.advance_date).toLocaleDateString('en-IN')}
+                    {adv.reversal_reason ? ` • ${adv.reversal_reason}` : ''}
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <span
+                    className={`font-bold tabular-nums ${
+                      adv.amount_paise < 0 ? 'text-red-600' : 'text-ink-900'
+                    }`}
+                  >
+                    {formatINR(adv.amount_paise)}
+                  </span>
+                  {canWrite && !isClosed && adv.status === 'posted' && !adv.is_reversal ? (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      leftIcon={<RotateCcw className="w-3.5 h-3.5 text-amber-700" aria-hidden="true" />}
+                      onClick={() =>
+                        void reversePartnerAdvance
+                          .mutateAsync({ advanceId: adv.id, reason: 'Advance reversed' })
+                          .then(() => notify.success(t('expensesPage.reversedMsg')))
+                      }
+                    >
+                      {t('expensesPage.reverseAction')}
+                    </Button>
+                  ) : null}
+                </div>
+              </div>
+            ))}
+          </div>
+        </SectionCard>
+      ) : null}
 
       {statement.lines.length === 0 ? (
         <SectionCard title={statement.partnership.partner_name}>
@@ -311,11 +526,11 @@ function PartnershipLedgerView({ statement, cycleId, isSettled }: PartnershipLed
         </>
       )}
 
-      {/* Advance / Cash Entry Modal */}
+      {/* Advance / Repayment Modal */}
       <Modal
         open={advanceOpen}
         onClose={() => setAdvanceOpen(false)}
-        title={t('ledger.advanceModalTitle')}
+        title={t('ledger.recordAdvanceAction')}
         footer={
           <div className="flex justify-end gap-2">
             <Button variant="ghost" onClick={() => setAdvanceOpen(false)}>
@@ -323,7 +538,7 @@ function PartnershipLedgerView({ statement, cycleId, isSettled }: PartnershipLed
             </Button>
             <Button
               variant="primary"
-              loading={recordManual.isPending}
+              loading={recordPartnerAdvance.isPending}
               onClick={() => void handleSaveAdvance()}
             >
               {t('common.save')}
@@ -334,11 +549,11 @@ function PartnershipLedgerView({ statement, cycleId, isSettled }: PartnershipLed
         <div className="space-y-4">
           <Select
             label={t('ledger.advanceTypeLabel')}
-            value={advType}
-            onChange={(e) => setAdvType(e.target.value as 'cash_advance' | 'capital_in')}
+            value={advKind}
+            onChange={(e) => setAdvKind(e.target.value as 'advance' | 'repayment')}
             options={[
-              { value: 'cash_advance', label: t('ledger.typeCashAdvance') },
-              { value: 'capital_in', label: t('ledger.typeCapitalIn') }
+              { value: 'advance', label: t('ledger.advanceKindAdvance') },
+              { value: 'repayment', label: t('ledger.advanceKindRepayment') }
             ]}
           />
           <MoneyInput
@@ -346,15 +561,79 @@ function PartnershipLedgerView({ statement, cycleId, isSettled }: PartnershipLed
             valuePaise={advAmountPaise}
             onChangePaise={setAdvAmountPaise}
           />
-          <DateField
-            label={t('ledger.advanceDateLabel')}
-            value={advDate}
-            onChange={setAdvDate}
-          />
+          <div className="grid grid-cols-2 gap-3">
+            <Select
+              label={t('ledger.settleModeLabel')}
+              value={advMode}
+              onChange={(e) => setAdvMode(e.target.value as 'cash' | 'upi' | 'bank')}
+              options={[
+                { value: 'cash', label: 'Cash' },
+                { value: 'upi', label: 'UPI' },
+                { value: 'bank', label: 'Bank' }
+              ]}
+            />
+            <DateField
+              label={t('ledger.advanceDateLabel')}
+              value={advDate}
+              onChange={setAdvDate}
+            />
+          </div>
           <Input
             label={t('ledger.advanceNoteLabel')}
             value={advNote}
             onChange={(e) => setAdvNote(e.target.value)}
+          />
+        </div>
+      </Modal>
+
+      {/* One-Time Opening Balance Modal */}
+      <Modal
+        open={openingOpen}
+        onClose={() => setOpeningOpen(false)}
+        title={t('ledger.openingBalanceTitle')}
+        footer={
+          <div className="flex justify-end gap-2">
+            <Button variant="ghost" onClick={() => setOpeningOpen(false)}>
+              {t('common.cancel')}
+            </Button>
+            <Button
+              variant="primary"
+              loading={setOpeningBalance.isPending}
+              disabled={!openingAmountPaise || openingAmountPaise <= 0 || !openingNote.trim()}
+              onClick={() => void handleSaveOpening()}
+            >
+              {t('common.save')}
+            </Button>
+          </div>
+        }
+      >
+        <div className="space-y-4">
+          <Select
+            label={t('ledger.advanceTypeLabel')}
+            value={openingDir}
+            onChange={(e) =>
+              setOpeningDir(e.target.value as 'farmer_owes_partner' | 'partner_owes_farmer')
+            }
+            options={[
+              { value: 'farmer_owes_partner', label: t('ledger.openingDirectionFarmerOwes') },
+              { value: 'partner_owes_farmer', label: t('ledger.openingDirectionPartnerOwes') }
+            ]}
+          />
+          <MoneyInput
+            label={t('ledger.advanceAmountLabel')}
+            valuePaise={openingAmountPaise}
+            onChangePaise={setOpeningAmountPaise}
+          />
+          <DateField
+            label={t('ledger.colDate')}
+            value={openingDate}
+            onChange={setOpeningDate}
+          />
+          <Input
+            label={t('ledger.openingNoteLabel')}
+            value={openingNote}
+            onChange={(e) => setOpeningNote(e.target.value)}
+            required
           />
         </div>
       </Modal>
@@ -395,6 +674,11 @@ function PartnershipLedgerView({ statement, cycleId, isSettled }: PartnershipLed
                 : undefined
             }
           />
+          {isPartialSettle ? (
+            <div className="rounded-lg border border-amber-300 bg-amber-50 p-2.5 text-xs font-medium text-amber-900">
+              {t('ledger.remainingAfterSettle', { amount: formatINR(remainingAfterSettle) })}
+            </div>
+          ) : null}
           <div className="grid grid-cols-2 gap-3">
             <Select
               label={t('ledger.settleModeLabel')}

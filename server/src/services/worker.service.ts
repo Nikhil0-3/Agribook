@@ -6,6 +6,7 @@ import CropCycle from '../db/models/CropCycle.js';
 import Farm from '../db/models/Farm.js';
 import User from '../db/models/User.js';
 import WorkerPayment from '../db/models/WorkerPayment.js';
+import WorkerRate from '../db/models/WorkerRate.js';
 import { getAggregateFarmMatch, getScope, resolveWriteFarmId, scoped, scopedOne } from '../db/scope.js';
 import { AppError } from '../utils/errors.js';
 import { buildMeta, parseDateInput, parsePagination } from '../utils/pagination.js';
@@ -34,8 +35,80 @@ export interface UpdateWorkerInput {
   daily_rate_paise?: number;
   hourly_rate_paise?: number;
   piece_rate_paise?: number;
+  rate_effective_from?: string;
+  rate_note?: string;
   joining_date?: string | null;
   is_active?: boolean;
+}
+
+export interface AddWorkerRateInput {
+  effective_from: string;
+  wage_type: 'daily' | 'hourly' | 'piece';
+  daily_rate_paise?: number;
+  hourly_rate_paise?: number;
+  piece_rate_paise?: number;
+  note?: string;
+}
+
+export interface EffectiveRateSnapshot {
+  rate_id: string | null;
+  wage_type: 'daily' | 'hourly' | 'piece';
+  daily_rate_paise: number;
+  hourly_rate_paise: number;
+  piece_rate_paise: number;
+  effective_from: Date | null;
+}
+
+export function selectEffectiveWorkerRate(
+  rates: ReadonlyArray<{
+    _id?: { toString(): string } | string;
+    wage_type: 'daily' | 'hourly' | 'piece';
+    daily_rate_paise: number;
+    hourly_rate_paise: number;
+    piece_rate_paise: number;
+    effective_from: Date | string;
+  }>,
+  workDate: Date,
+  fallback: {
+    wage_type?: string | null;
+    daily_rate_paise?: number | null;
+    hourly_rate_paise?: number | null;
+    piece_rate_paise?: number | null;
+  }
+): EffectiveRateSnapshot {
+  const targetDayMs = Date.UTC(
+    workDate.getUTCFullYear(),
+    workDate.getUTCMonth(),
+    workDate.getUTCDate()
+  );
+  const matching = [...rates]
+    .filter((r) => {
+      const dt = new Date(r.effective_from);
+      const dayMs = Date.UTC(dt.getUTCFullYear(), dt.getUTCMonth(), dt.getUTCDate());
+      return dayMs <= targetDayMs;
+    })
+    .sort((a, b) => new Date(b.effective_from).getTime() - new Date(a.effective_from).getTime());
+
+  const best = matching[0];
+  if (best) {
+    return {
+      rate_id: best._id ? best._id.toString() : null,
+      wage_type: best.wage_type,
+      daily_rate_paise: Number(best.daily_rate_paise ?? 0),
+      hourly_rate_paise: Number(best.hourly_rate_paise ?? 0),
+      piece_rate_paise: Number(best.piece_rate_paise ?? 0),
+      effective_from: new Date(best.effective_from)
+    };
+  }
+
+  return {
+    rate_id: null,
+    wage_type: (fallback.wage_type as 'daily' | 'hourly' | 'piece') ?? 'daily',
+    daily_rate_paise: Number(fallback.daily_rate_paise ?? 0),
+    hourly_rate_paise: Number(fallback.hourly_rate_paise ?? 0),
+    piece_rate_paise: Number(fallback.piece_rate_paise ?? 0),
+    effective_from: null
+  };
 }
 
 export interface WorkerLedgerEntry {
@@ -217,6 +290,18 @@ export async function createWorker(req: Request, input: CreateWorkerInput) {
     created_by: scope.userId
   });
 
+  await WorkerRate.create({
+    farm_id: farmId,
+    worker_id: worker._id,
+    wage_type: worker.wage_type,
+    daily_rate_paise: worker.daily_rate_paise,
+    hourly_rate_paise: worker.hourly_rate_paise,
+    piece_rate_paise: worker.piece_rate_paise,
+    effective_from: worker.joining_date ?? new Date(Date.UTC(2000, 0, 1)),
+    note: 'Initial worker rate',
+    created_by: scope.userId
+  });
+
   const serialized = serializeWorker(worker.toObject() as unknown as Record<string, unknown>);
   await recordAudit({
     farmId,
@@ -242,6 +327,12 @@ export async function updateWorker(req: Request, workerId: string, input: Update
     throw new AppError(404, 'NOT_FOUND', 'Worker not found');
   }
 
+  const rateChanged =
+    (input.wage_type !== undefined && input.wage_type !== worker.wage_type) ||
+    (input.daily_rate_paise !== undefined && input.daily_rate_paise !== worker.daily_rate_paise) ||
+    (input.hourly_rate_paise !== undefined && input.hourly_rate_paise !== worker.hourly_rate_paise) ||
+    (input.piece_rate_paise !== undefined && input.piece_rate_paise !== worker.piece_rate_paise);
+
   const before = worker.toObject();
   if (input.name !== undefined) worker.name = input.name;
   if (input.phone !== undefined) worker.phone = input.phone;
@@ -257,6 +348,47 @@ export async function updateWorker(req: Request, workerId: string, input: Update
   if (input.is_active !== undefined) worker.is_active = input.is_active;
 
   await worker.save();
+
+  if (rateChanged) {
+    const now = new Date();
+    const effDate = input.rate_effective_from
+      ? parseDateInput(input.rate_effective_from)
+      : new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+
+    const existingCount = await WorkerRate.countDocuments({
+      farm_id: scope.farmId,
+      worker_id: worker._id
+    });
+    if (existingCount === 0) {
+      await WorkerRate.create({
+        farm_id: scope.farmId,
+        worker_id: worker._id,
+        wage_type: before.wage_type,
+        daily_rate_paise: before.daily_rate_paise ?? 0,
+        hourly_rate_paise: before.hourly_rate_paise ?? 0,
+        piece_rate_paise: before.piece_rate_paise ?? 0,
+        effective_from: before.joining_date ?? new Date(Date.UTC(2000, 0, 1)),
+        note: 'Baseline rate prior to rate update',
+        created_by: scope.userId
+      });
+    }
+
+    await WorkerRate.findOneAndUpdate(
+      { farm_id: scope.farmId, worker_id: worker._id, effective_from: effDate },
+      {
+        $set: {
+          wage_type: worker.wage_type,
+          daily_rate_paise: worker.daily_rate_paise,
+          hourly_rate_paise: worker.hourly_rate_paise,
+          piece_rate_paise: worker.piece_rate_paise,
+          note: input.rate_note?.trim() ?? 'Updated rate',
+          created_by: scope.userId
+        }
+      },
+      { upsert: true, new: true }
+    );
+  }
+
   const serialized = serializeWorker(worker.toObject() as unknown as Record<string, unknown>);
 
   await recordAudit({
@@ -311,6 +443,138 @@ export async function getWorkerBalance(farmId: string, workerId: string): Promis
     payments_made_paise: paymentsMade,
     balance_paise: balance,
     advances_outstanding_paise: balance < 0 ? Math.abs(balance) : 0
+  };
+}
+
+export async function listWorkerRates(farmId: string, workerId: string) {
+  if (!mongoose.Types.ObjectId.isValid(workerId)) {
+    throw new AppError(404, 'NOT_FOUND', 'Worker not found');
+  }
+  const worker = await User.findOne({ _id: workerId, farm_id: farmId, role: 'worker' }).lean();
+  if (!worker) {
+    throw new AppError(404, 'NOT_FOUND', 'Worker not found');
+  }
+
+  let rows = await WorkerRate.find({ farm_id: farmId, worker_id: worker._id })
+    .sort({ effective_from: -1, created_at: -1 })
+    .lean();
+
+  if (rows.length === 0) {
+    const baseline = await WorkerRate.create({
+      farm_id: farmId,
+      worker_id: worker._id,
+      wage_type: worker.wage_type,
+      daily_rate_paise: worker.daily_rate_paise ?? 0,
+      hourly_rate_paise: worker.hourly_rate_paise ?? 0,
+      piece_rate_paise: worker.piece_rate_paise ?? 0,
+      effective_from: worker.joining_date ?? new Date(Date.UTC(2000, 0, 1)),
+      note: 'Initial rate'
+    });
+    rows = [baseline.toObject()];
+  }
+
+  return rows.map((r) => ({
+    id: r._id.toString(),
+    worker_id: r.worker_id.toString(),
+    wage_type: r.wage_type,
+    daily_rate_paise: r.daily_rate_paise,
+    hourly_rate_paise: r.hourly_rate_paise,
+    piece_rate_paise: r.piece_rate_paise,
+    effective_from: r.effective_from,
+    note: r.note ?? '',
+    created_at: r.created_at
+  }));
+}
+
+export async function addWorkerRate(
+  req: Request,
+  workerId: string,
+  input: AddWorkerRateInput
+) {
+  if (!mongoose.Types.ObjectId.isValid(workerId)) {
+    throw new AppError(404, 'NOT_FOUND', 'Worker not found');
+  }
+  const scope = getScope(req);
+  const worker = await scopedOne(User, req, { _id: workerId, role: 'worker' });
+  if (!worker) {
+    throw new AppError(404, 'NOT_FOUND', 'Worker not found');
+  }
+
+  const effectiveFrom = parseDateInput(input.effective_from);
+  const farmId = worker.farm_id ? worker.farm_id.toString() : scope.farmId!;
+
+  const existingCount = await WorkerRate.countDocuments({
+    farm_id: farmId,
+    worker_id: worker._id
+  });
+  if (existingCount === 0) {
+    await WorkerRate.create({
+      farm_id: farmId,
+      worker_id: worker._id,
+      wage_type: worker.wage_type,
+      daily_rate_paise: worker.daily_rate_paise ?? 0,
+      hourly_rate_paise: worker.hourly_rate_paise ?? 0,
+      piece_rate_paise: worker.piece_rate_paise ?? 0,
+      effective_from: worker.joining_date ?? new Date(Date.UTC(2000, 0, 1)),
+      note: 'Initial rate',
+      created_by: scope.userId
+    });
+  }
+
+  const rateDoc = await WorkerRate.findOneAndUpdate(
+    { farm_id: farmId, worker_id: worker._id, effective_from: effectiveFrom },
+    {
+      $set: {
+        wage_type: input.wage_type,
+        daily_rate_paise: input.daily_rate_paise ?? 0,
+        hourly_rate_paise: input.hourly_rate_paise ?? 0,
+        piece_rate_paise: input.piece_rate_paise ?? 0,
+        note: input.note?.trim() ?? '',
+        created_by: scope.userId
+      }
+    },
+    { upsert: true, new: true }
+  );
+
+  // Sync User's current display rates to whichever rate is currently effective today
+  const now = new Date();
+  const todayUtc = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+  const allRates = await WorkerRate.find({ farm_id: farmId, worker_id: worker._id }).lean();
+  const currentEffective = selectEffectiveWorkerRate(allRates, todayUtc, worker);
+  worker.wage_type = currentEffective.wage_type;
+  worker.daily_rate_paise = currentEffective.daily_rate_paise;
+  worker.hourly_rate_paise = currentEffective.hourly_rate_paise;
+  worker.piece_rate_paise = currentEffective.piece_rate_paise;
+  await worker.save();
+
+  await recordAudit({
+    farmId,
+    userId: scope.userId,
+    action: 'CREATE_WORKER_RATE',
+    entity: 'worker_rates',
+    entityId: rateDoc._id.toString(),
+    after: {
+      worker_id: worker._id.toString(),
+      effective_from: effectiveFrom.toISOString().slice(0, 10),
+      wage_type: rateDoc.wage_type,
+      daily_rate_paise: rateDoc.daily_rate_paise,
+      hourly_rate_paise: rateDoc.hourly_rate_paise,
+      piece_rate_paise: rateDoc.piece_rate_paise,
+      note: rateDoc.note
+    },
+    ip: req.ip,
+    userAgent: req.get('user-agent') ?? ''
+  });
+
+  return {
+    id: rateDoc._id.toString(),
+    worker_id: rateDoc.worker_id.toString(),
+    wage_type: rateDoc.wage_type,
+    daily_rate_paise: rateDoc.daily_rate_paise,
+    hourly_rate_paise: rateDoc.hourly_rate_paise,
+    piece_rate_paise: rateDoc.piece_rate_paise,
+    effective_from: rateDoc.effective_from,
+    note: rateDoc.note ?? ''
   };
 }
 

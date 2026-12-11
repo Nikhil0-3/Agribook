@@ -12,6 +12,7 @@ import {
   generateOrchardPdfBuffer,
   generatePartnerStatementPdfBuffer,
   generateReceivablesPdfBuffer,
+  generateSettlementReceiptPdfBuffer,
   generateWorkerStatementPdfBuffer
 } from '../services/pdf.service.js';
 import {
@@ -20,6 +21,7 @@ import {
   renderOrchardPrintHtml,
   renderPartnerStatementPrintHtml,
   renderReceivablesPrintHtml,
+  renderSettlementReceiptPrintHtml,
   renderWorkerStatementPrintHtml
 } from '../services/printView.service.js';
 import {
@@ -31,6 +33,7 @@ import {
   orchardReport,
   partnerStatement,
   receivablesReport,
+  settlementReceipt,
   workerStatement
 } from '../services/report.service.js';
 import { compareCyclePrices } from '../services/sale.service.js';
@@ -92,7 +95,14 @@ function throwMarathiPdfUnavailable(printUrl: string, printHtmlUrl: string): nev
 
 async function auditPdfGeneration(
   req: Request,
-  documentType: 'cycle_pnl' | 'partner_statement' | 'worker_statement' | 'receivables' | 'orchard' | 'orchards',
+  documentType:
+    | 'cycle_pnl'
+    | 'partner_statement'
+    | 'settlement_receipt'
+    | 'worker_statement'
+    | 'receivables'
+    | 'orchard'
+    | 'orchards',
   entityId: string,
   meta: Record<string, unknown>
 ): Promise<void> {
@@ -536,6 +546,56 @@ router.post(
       share_token: shareToken,
       expires_in_days: 7
     });
+  })
+);
+
+router.get(
+  '/settlement-receipt/:partnershipId/pdf',
+  requireAnyCapability('report.read', 'partnership.read'),
+  asyncHandler(async (req, res) => {
+    const partnershipId = String(req.params.partnershipId ?? '');
+    const settlementId = queryStr(req, 'settlement_id');
+    const lang = parseReportLang(req.query.lang);
+    const labels = queryStr(req, 'labels');
+    const download = queryStr(req, 'download') === '1';
+
+    const receipt = await settlementReceipt(req, partnershipId, settlementId);
+    if (lang === 'mr') {
+      throwMarathiPdfUnavailable(
+        `/partnerships/${partnershipId}/statement`,
+        `/api/v1/reports/settlement-receipt/${partnershipId}/print${buildQuerySuffix({
+          lang: 'mr',
+          settlement_id: settlementId,
+          labels
+        })}`
+      );
+    }
+
+    const pdfBuffer = await generateSettlementReceiptPdfBuffer(receipt, lang, labels);
+    await auditPdfGeneration(req, 'settlement_receipt', partnershipId, {
+      lang,
+      settlement_id: receipt.receipt_id
+    });
+    sendPdf(res, pdfBuffer, `settlement-receipt-${partnershipId}.pdf`, download);
+  })
+);
+
+router.get(
+  '/settlement-receipt/:partnershipId/print',
+  requireAnyCapability('report.read', 'partnership.read'),
+  asyncHandler(async (req, res) => {
+    const partnershipId = String(req.params.partnershipId ?? '');
+    const settlementId = queryStr(req, 'settlement_id');
+    const lang = parseReportLang(req.query.lang ?? 'mr');
+    const labels = queryStr(req, 'labels');
+
+    const receipt = await settlementReceipt(req, partnershipId, settlementId);
+    await auditPdfGeneration(req, 'settlement_receipt', partnershipId, {
+      lang,
+      settlement_id: receipt.receipt_id,
+      format: 'html_print'
+    });
+    sendPrintHtml(res, renderSettlementReceiptPrintHtml(receipt, lang, labels));
   })
 );
 

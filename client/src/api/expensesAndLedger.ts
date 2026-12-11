@@ -25,10 +25,18 @@ export interface ExpenseAllocationItem {
   share_pct: number;
   amount_paise: number;
   rule_snapshot: {
+    rule_id?: string | null;
+    version?: number;
     farmer_pct: number;
     partner_pct: number;
     effective_from: string;
   };
+}
+
+export interface DuplicateWarningInfo {
+  count: number;
+  existing_id: string | null;
+  message: string;
 }
 
 export interface ExpenseItem {
@@ -52,8 +60,25 @@ export interface ExpenseItem {
   expense_date: string;
   is_labour: boolean;
   replaces_expense_id: string | null;
-  status: 'draft' | 'posted' | 'void';
+  status: 'draft' | 'pending' | 'posted' | 'reversed' | 'void';
   void_reason: string;
+  applied_split_rule_id?: string | null;
+  applied_split_rule_version?: number | null;
+  applied_split_mode?: string | null;
+  applied_split_label?: string | null;
+  shared_batch_id?: string | null;
+  requires_second_confirmation?: boolean;
+  pending_confirmer_role?: 'owner' | 'partner' | null;
+  confirmed_by?: string | null;
+  confirmed_at?: string | null;
+  rejected_by?: string | null;
+  rejected_at?: string | null;
+  rejection_reason?: string;
+  is_reversal?: boolean;
+  reversal_of?: string | null;
+  reversed_by_id?: string | null;
+  reversal_reason?: string;
+  duplicate_warning?: DuplicateWarningInfo | null;
   allocations: ExpenseAllocationItem[];
 }
 
@@ -94,6 +119,7 @@ export interface LedgerLineItem {
   running_balance_paise: number;
   narration: string;
   is_reversal: boolean;
+  reversal_of?: string | null;
   status: 'draft' | 'posted' | 'void';
   created_at: string;
 }
@@ -117,6 +143,17 @@ export interface LedgerIntegrityReport {
   } | null;
 }
 
+export interface PartnershipSettlementHistoryItem {
+  id: string;
+  amount_paise: number;
+  mode: 'cash' | 'upi' | 'bank' | string;
+  settled_at: string;
+  note: string;
+  balance_before_paise: number;
+  balance_after_paise: number;
+  settlement_status: string;
+}
+
 export interface PartnerStatementData {
   partnership: {
     id: string;
@@ -132,6 +169,11 @@ export interface PartnerStatementData {
     settled_paise: number;
     settlement_note: string;
     balance_paise?: number;
+    opening_balance_set?: boolean;
+    opening_balance_paise?: number;
+    opening_balance_note?: string;
+    opening_balance_date?: string | null;
+    settlements?: PartnershipSettlementHistoryItem[];
     settlement_status?: '' | 'pending' | 'attested' | 'disputed';
     settlement_proposed_at?: string | null;
     settlement_dispute_deadline_at?: string | null;
@@ -161,6 +203,7 @@ export interface PartnerStatementData {
   total_debit_paise: number;
   total_credit_paise: number;
   balance_paise: number;
+  advance_outstanding_paise?: number;
   summary_sentence: string;
   integrity?: LedgerIntegrityReport;
 }
@@ -423,6 +466,203 @@ export function useDisputePartnershipSettlement(partnershipId: string, cycleId?:
           refetchType: 'all'
         })
       ]);
+    }
+  });
+}
+
+export interface DuplicateExpenseCheckResult {
+  duplicate: boolean;
+  matches: Array<{
+    id: string;
+    expense_date: string;
+    amount_paise: number;
+    category_id: string;
+    description: string;
+    payer_name: string | null;
+  }>;
+}
+
+export async function checkExpenseDuplicate(params: {
+  cycle_id: string;
+  category_id: string;
+  amount_paise: number;
+  expense_date: string;
+}): Promise<DuplicateExpenseCheckResult> {
+  const res = await apiClient.get<ApiEnvelope<DuplicateExpenseCheckResult>>(
+    '/expenses/check-duplicate',
+    { params }
+  );
+  return res.data.data;
+}
+
+export function useReverseExpense() {
+  const queryClient = useQueryClient();
+  const refreshAuthContext = useAuthStore((s) => s.refreshAuthContext);
+  return useMutation({
+    mutationFn: async (params: { id: string; reason: string; reversal_date?: string }) => {
+      const res = await apiClient.post<
+        ApiEnvelope<{ original: ExpenseItem; reversal: ExpenseItem }>
+      >(`/expenses/${params.id}/reverse`, {
+        reason: params.reason,
+        ...(params.reversal_date ? { reversal_date: params.reversal_date } : {})
+      });
+      return res.data.data;
+    },
+    onSuccess: async (data) => {
+      await invalidateExpenseAndLedgerQueries(
+        queryClient,
+        refreshAuthContext,
+        data.original?.cycle_id
+      );
+    }
+  });
+}
+
+export function useConfirmPendingExpense() {
+  const queryClient = useQueryClient();
+  const refreshAuthContext = useAuthStore((s) => s.refreshAuthContext);
+  return useMutation({
+    mutationFn: async (id: string) => {
+      const res = await apiClient.post<ApiEnvelope<ExpenseItem>>(`/expenses/${id}/confirm`, {});
+      return res.data.data;
+    },
+    onSuccess: async (data) => {
+      await invalidateExpenseAndLedgerQueries(queryClient, refreshAuthContext, data.cycle_id);
+    }
+  });
+}
+
+export function useRejectPendingExpense() {
+  const queryClient = useQueryClient();
+  const refreshAuthContext = useAuthStore((s) => s.refreshAuthContext);
+  return useMutation({
+    mutationFn: async (params: { id: string; reason: string }) => {
+      const res = await apiClient.post<ApiEnvelope<ExpenseItem>>(
+        `/expenses/${params.id}/reject`,
+        { reason: params.reason }
+      );
+      return res.data.data;
+    },
+    onSuccess: async (data) => {
+      await invalidateExpenseAndLedgerQueries(queryClient, refreshAuthContext, data.cycle_id);
+    }
+  });
+}
+
+export interface CsvImportPreviewRow {
+  row_number: number;
+  raw: Record<string, string>;
+  valid: boolean;
+  errors: string[];
+  parsed: {
+    expense_date: string;
+    category_id: string;
+    category_name: string;
+    amount_paise: number;
+    paid_by_user_id: string;
+    payer_name: string;
+    description: string;
+  } | null;
+}
+
+export interface CsvImportPreviewResult {
+  valid: boolean;
+  header_errors: string[];
+  total_rows: number;
+  valid_rows: number;
+  error_count: number;
+  total_paise: number;
+  rows: CsvImportPreviewRow[];
+}
+
+export function usePreviewExpenseCsvImport() {
+  return useMutation({
+    mutationFn: async (payload: { cycle_id: string; csv_text: string }) => {
+      const res = await apiClient.post<ApiEnvelope<CsvImportPreviewResult>>(
+        '/expenses/import/preview',
+        payload
+      );
+      return res.data.data;
+    }
+  });
+}
+
+export function useCommitExpenseCsvImport() {
+  const queryClient = useQueryClient();
+  const refreshAuthContext = useAuthStore((s) => s.refreshAuthContext);
+  return useMutation({
+    mutationFn: async (payload: { cycle_id: string; csv_text: string }) => {
+      const res = await apiClient.post<
+        ApiEnvelope<{ imported_count: number; total_paise: number; expense_ids: string[] }>
+      >('/expenses/import/commit', payload);
+      return res.data.data;
+    },
+    onSuccess: async (_data, vars) => {
+      await invalidateExpenseAndLedgerQueries(queryClient, refreshAuthContext, vars.cycle_id);
+    }
+  });
+}
+
+export interface AreaSplitPreviewResult {
+  total_paise: number;
+  shares: Array<{
+    cycle_id: string | null;
+    plot_id: string | null;
+    plot_name: string;
+    crop_name: string;
+    area: number;
+    area_unit: string;
+    normalized_acres: number;
+    share_pct: number;
+    amount_paise: number;
+  }>;
+}
+
+export function usePreviewAreaSplit() {
+  return useMutation({
+    mutationFn: async (payload: {
+      amount_paise: number;
+      cycle_ids?: string[];
+      custom_plots?: Array<{ name: string; area: number; area_unit?: 'acre' | 'guntha' | 'hectare' }>;
+    }) => {
+      const res = await apiClient.post<ApiEnvelope<AreaSplitPreviewResult>>(
+        '/expenses/preview-area-split',
+        payload
+      );
+      return res.data.data;
+    }
+  });
+}
+
+export function useCreateSharedAreaExpenses() {
+  const queryClient = useQueryClient();
+  const refreshAuthContext = useAuthStore((s) => s.refreshAuthContext);
+  return useMutation({
+    mutationFn: async (payload: {
+      client_uuid?: string;
+      cycle_ids: string[];
+      category_id: string;
+      amount_paise: number;
+      expense_date: string;
+      paid_by_user_id?: string;
+      paid_from?: 'cash' | 'bank' | 'upi' | 'credit';
+      description?: string;
+      vendor_name?: string;
+      bill_no?: string;
+      payment_ref?: string;
+    }) => {
+      const res = await apiClient.post<
+        ApiEnvelope<{
+          shared_batch_id: string;
+          total_paise: number;
+          shares: AreaSplitPreviewResult['shares'];
+          expenses: ExpenseItem[];
+        }>
+      >('/expenses/shared-area', payload);
+      return res.data.data;
+    },
+    onSuccess: async () => {
+      await invalidateExpenseAndLedgerQueries(queryClient, refreshAuthContext);
     }
   });
 }

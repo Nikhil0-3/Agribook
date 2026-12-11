@@ -1,13 +1,18 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowLeft, Calendar, KeyRound, Printer, Trash2, Wallet } from 'lucide-react';
+import { ArrowLeft, Calendar, KeyRound, Plus, Printer, RotateCcw, Trash2, Wallet } from 'lucide-react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import {
+  useAddWorkerRate,
   useArchiveWorker,
   useAttendanceList,
+  useReverseWorkerPayment,
   useUpdateWorker,
   useWorkerLedger,
-  type WorkerFormPayload
+  useWorkerPayments,
+  useWorkerRates,
+  type WorkerFormPayload,
+  type WorkerPaymentItem
 } from '../api/workersAndAttendance';
 import { PayWorkerSheet } from '../components/domain/PayWorkerSheet';
 import {
@@ -24,6 +29,7 @@ import {
   EmptyState,
   Input,
   ListCard,
+  Modal,
   MoneyInput,
   SectionCard,
   Select,
@@ -58,13 +64,28 @@ export default function WorkerDetail() {
     refetch
   } = useWorkerLedger(id);
   const { data: allDays } = useAttendanceList({ worker_id: id });
+  const { data: workerPayments } = useWorkerPayments(id);
+  const { data: workerRates } = useWorkerRates(id);
   const updateWorker = useUpdateWorker(id ?? '');
   const archiveWorker = useArchiveWorker(id ?? '');
+  const reversePayment = useReverseWorkerPayment();
+  const addWorkerRate = useAddWorkerRate(id ?? '');
 
   const [tab, setTab] = useState('days');
   const [payOpen, setPayOpen] = useState(false);
   const [archiveOpen, setArchiveOpen] = useState(false);
   const [resetOpen, setResetOpen] = useState(false);
+
+  const [reversePayTarget, setReversePayTarget] = useState<WorkerPaymentItem | null>(null);
+  const [reversePayReason, setReversePayReason] = useState('');
+
+  const [rateModalOpen, setRateModalOpen] = useState(false);
+  const [rateEffectiveFrom, setRateEffectiveFrom] = useState(() => new Date().toISOString().slice(0, 10));
+  const [rateWageType, setRateWageType] = useState<'daily' | 'hourly' | 'piece'>('daily');
+  const [rateDailyPaise, setRateDailyPaise] = useState<number | null>(40_000);
+  const [rateHourlyPaise, setRateHourlyPaise] = useState<number | null>(0);
+  const [ratePiecePaise, setRatePiecePaise] = useState<number | null>(0);
+  const [rateNote, setRateNote] = useState('');
 
   const [profileForm, setProfileForm] = useState<WorkerFormPayload>({
     name: '',
@@ -117,6 +138,40 @@ export default function WorkerDetail() {
           ? String((err as { message: unknown }).message)
           : t('plots.loadError');
       notify.error(msg);
+    }
+  };
+
+  const handleReversePaymentConfirm = async () => {
+    if (!reversePayTarget || reversePayReason.trim().length < 2) return;
+    try {
+      await reversePayment.mutateAsync({
+        id: reversePayTarget.id,
+        reason: reversePayReason.trim()
+      });
+      notify.success(t('workersPage.reversedPaymentMsg'));
+      setReversePayTarget(null);
+      setReversePayReason('');
+    } catch (err) {
+      notify.error(err instanceof Error ? err.message : t('plots.loadError'));
+    }
+  };
+
+  const handleSaveNewRate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      await addWorkerRate.mutateAsync({
+        effective_from: rateEffectiveFrom,
+        wage_type: rateWageType,
+        daily_rate_paise: rateDailyPaise ?? 0,
+        hourly_rate_paise: rateHourlyPaise ?? 0,
+        piece_rate_paise: ratePiecePaise ?? 0,
+        note: rateNote.trim()
+      });
+      notify.success(t('workersPage.rateAddedMsg'));
+      setRateModalOpen(false);
+      setRateNote('');
+    } catch (err) {
+      notify.error(err instanceof Error ? err.message : t('plots.loadError'));
     }
   };
 
@@ -238,7 +293,7 @@ export default function WorkerDetail() {
         }
       />
 
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <StatCard
           label={t('workersPage.wagesEarned')}
           value={formatINR(ledger.wages_earned_paise)}
@@ -255,6 +310,15 @@ export default function WorkerDetail() {
           }
           value={formatINR(Math.abs(ledger.balance_paise))}
           tone={isDue ? 'success' : isAdvance ? 'warning' : 'neutral'}
+        />
+        <StatCard
+          label={t('workersPage.advanceOutstandingLabel')}
+          value={formatINR(ledger.advances_outstanding_paise ?? worker.advances_outstanding_paise ?? 0)}
+          tone={
+            (ledger.advances_outstanding_paise ?? worker.advances_outstanding_paise ?? 0) > 0
+              ? 'warning'
+              : 'neutral'
+          }
         />
       </div>
 
@@ -316,7 +380,7 @@ export default function WorkerDetail() {
       ) : null}
 
       {tab === 'payments' ? (
-        paymentRows.length === 0 ? (
+        paymentRows.length === 0 && (!workerPayments || workerPayments.length === 0) ? (
           <SectionCard title={t('workersPage.tabPayments')}>
             <EmptyState
               icon={<Wallet className="w-6 h-6" aria-hidden="true" />}
@@ -325,7 +389,62 @@ export default function WorkerDetail() {
             />
           </SectionCard>
         ) : (
-          <>
+          <div className="space-y-4">
+            {workerPayments && workerPayments.length > 0 ? (
+              <SectionCard title={t('workersPage.tabPayments')}>
+                <div className="divide-y divide-sand-200">
+                  {workerPayments.map((p) => (
+                    <div
+                      key={p.id}
+                      className="py-2.5 first:pt-0 last:pb-0 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-sm"
+                    >
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <Badge tone={p.type === 'advance' ? 'warning' : 'neutral'}>{p.type}</Badge>
+                          <span className="text-ink-900 font-medium">
+                            {new Date(p.payment_date).toLocaleDateString('en-IN')} • {p.mode.toUpperCase()}
+                          </span>
+                          {p.status === 'reversed' ? (
+                            <Badge tone="warning">{t('workersPage.reversedBadge')}</Badge>
+                          ) : null}
+                          {p.is_reversal ? (
+                            <Badge tone="danger">{t('expensesPage.reversalEntryBadge')}</Badge>
+                          ) : null}
+                        </div>
+                        {p.notes || p.reversal_reason ? (
+                          <div className="text-caption text-ink-500">
+                            {[p.notes, p.reversal_reason].filter(Boolean).join(' • ')}
+                          </div>
+                        ) : null}
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span
+                          className={`font-bold tabular-nums ${
+                            p.amount_paise < 0 ? 'text-red-600' : 'text-ink-900'
+                          }`}
+                        >
+                          {formatINR(p.amount_paise)}
+                        </span>
+                        {canPay && p.status === 'posted' && !p.is_reversal ? (
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            leftIcon={<RotateCcw className="w-3.5 h-3.5 text-amber-700" aria-hidden="true" />}
+                            onClick={() => {
+                              setReversePayTarget(p);
+                              setReversePayReason('');
+                            }}
+                          >
+                            {t('workersPage.reversePaymentAction')}
+                          </Button>
+                        ) : null}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </SectionCard>
+            ) : null}
+
             <div className="hidden md:block">
               <Table columns={paymentColumns} rows={paymentRows} rowKey={(r) => r.id} />
             </div>
@@ -340,7 +459,7 @@ export default function WorkerDetail() {
                 />
               ))}
             </div>
-          </>
+          </div>
         )
       ) : null}
 
@@ -454,8 +573,150 @@ export default function WorkerDetail() {
               </Button>
             ) : null}
           </form>
+
+          <div className="mt-8 pt-6 border-t border-sand-200 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-base font-semibold text-ink-900">
+                {t('workersPage.rateHistoryTitle')}
+              </h3>
+              {canWrite ? (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  leftIcon={<Plus className="w-4 h-4" aria-hidden="true" />}
+                  onClick={() => {
+                    setRateWageType(worker.wage_type);
+                    setRateDailyPaise(worker.daily_rate_paise);
+                    setRateHourlyPaise(worker.hourly_rate_paise);
+                    setRatePiecePaise(worker.piece_rate_paise);
+                    setRateEffectiveFrom(new Date().toISOString().slice(0, 10));
+                    setRateNote('');
+                    setRateModalOpen(true);
+                  }}
+                >
+                  {t('workersPage.addRateBtn')}
+                </Button>
+              ) : null}
+            </div>
+            {workerRates && workerRates.length > 0 ? (
+              <div className="divide-y divide-sand-200 rounded-card border border-sand-200 bg-sand-50">
+                {workerRates.map((r) => {
+                  const activeRate =
+                    r.wage_type === 'hourly'
+                      ? r.hourly_rate_paise
+                      : r.wage_type === 'piece'
+                        ? r.piece_rate_paise
+                        : r.daily_rate_paise;
+                  return (
+                    <div
+                      key={r.id}
+                      className="p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-sm"
+                    >
+                      <div className="min-w-0">
+                        <div className="font-semibold text-ink-900 tabular-nums">
+                          {t('workersPage.rateEffectiveFrom')}:{' '}
+                          {new Date(r.effective_from).toLocaleDateString('en-IN')}
+                        </div>
+                        {r.note ? <div className="text-caption text-ink-500">{r.note}</div> : null}
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <Badge tone="neutral">{r.wage_type}</Badge>
+                        <span className="font-bold tabular-nums text-brand-800">
+                          {formatINR(activeRate)}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : null}
+          </div>
         </SectionCard>
       ) : null}
+
+      <Modal
+        open={Boolean(reversePayTarget)}
+        onClose={() => setReversePayTarget(null)}
+        title={t('workersPage.reversePaymentTitle')}
+        description={t('workersPage.reversePaymentWarning')}
+        footer={
+          <div className="flex justify-end gap-2">
+            <Button variant="ghost" onClick={() => setReversePayTarget(null)}>
+              {t('common.cancel')}
+            </Button>
+            <Button
+              variant="danger"
+              loading={reversePayment.isPending}
+              disabled={reversePayReason.trim().length < 2}
+              onClick={() => void handleReversePaymentConfirm()}
+            >
+              {t('workersPage.reversePaymentAction')}
+            </Button>
+          </div>
+        }
+      >
+        <Input
+          label={t('expensesPage.reverseReasonLabel')}
+          value={reversePayReason}
+          onChange={(e) => setReversePayReason(e.target.value)}
+          required
+        />
+      </Modal>
+
+      <Modal
+        open={rateModalOpen}
+        onClose={() => setRateModalOpen(false)}
+        title={t('workersPage.addRateBtn')}
+      >
+        <form onSubmit={(e) => void handleSaveNewRate(e)} className="space-y-4">
+          <DateField
+            label={t('workersPage.rateEffectiveFrom')}
+            value={rateEffectiveFrom}
+            onChange={setRateEffectiveFrom}
+          />
+          <Select
+            label={t('workersPage.wageType')}
+            value={rateWageType}
+            onChange={(e) => setRateWageType(e.target.value as 'daily' | 'hourly' | 'piece')}
+            options={[
+              { value: 'daily', label: t('workersPage.wageDaily') },
+              { value: 'hourly', label: t('workersPage.wageHourly') },
+              { value: 'piece', label: t('workersPage.wagePiece') }
+            ]}
+          />
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <MoneyInput
+              label={t('workersPage.dailyRate')}
+              valuePaise={rateDailyPaise}
+              onChangePaise={setRateDailyPaise}
+            />
+            <MoneyInput
+              label={t('workersPage.hourlyRate')}
+              valuePaise={rateHourlyPaise}
+              onChangePaise={setRateHourlyPaise}
+            />
+            <MoneyInput
+              label={t('workersPage.pieceRate')}
+              valuePaise={ratePiecePaise}
+              onChangePaise={setRatePiecePaise}
+            />
+          </div>
+          <Input
+            label={t('workersPage.rateNoteLabel')}
+            value={rateNote}
+            onChange={(e) => setRateNote(e.target.value)}
+          />
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="ghost" onClick={() => setRateModalOpen(false)}>
+              {t('common.cancel')}
+            </Button>
+            <Button type="submit" variant="primary" loading={addWorkerRate.isPending}>
+              {t('common.save')}
+            </Button>
+          </div>
+        </form>
+      </Modal>
 
       <PayWorkerSheet open={payOpen} onClose={() => setPayOpen(false)} worker={worker} />
 

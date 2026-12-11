@@ -201,6 +201,7 @@ export interface FarmUpdateInput {
     mandi_transport_paise_per_qtl_km?: number;
     road_distance_factor?: number;
     orchard_year_start_month?: number;
+    expense_approval_threshold_paise?: number;
   };
 }
 
@@ -250,7 +251,8 @@ export async function updateCurrentFarm(req: Request, input: FarmUpdateInput) {
       worker_self_mark: false,
       mandi_transport_paise_per_qtl_km: 300,
       road_distance_factor: 1.3,
-      orchard_year_start_month: 4
+      orchard_year_start_month: 4,
+      expense_approval_threshold_paise: 1000000
     };
     if (input.settings.day_hours !== undefined) {
       currentSettings.day_hours = input.settings.day_hours;
@@ -275,6 +277,10 @@ export async function updateCurrentFarm(req: Request, input: FarmUpdateInput) {
     }
     if (input.settings.orchard_year_start_month !== undefined) {
       currentSettings.orchard_year_start_month = input.settings.orchard_year_start_month;
+    }
+    if (input.settings.expense_approval_threshold_paise !== undefined) {
+      currentSettings.expense_approval_threshold_paise =
+        input.settings.expense_approval_threshold_paise;
     }
     farm.settings = currentSettings;
   }

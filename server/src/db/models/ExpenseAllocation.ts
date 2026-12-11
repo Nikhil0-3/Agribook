@@ -2,6 +2,8 @@ import mongoose, { Schema, type InferSchemaType, type Model } from 'mongoose';
 
 const ruleSnapshotSchema = new Schema(
   {
+    rule_id: { type: Schema.Types.ObjectId, ref: 'SplitRule', default: null },
+    version: { type: Number, default: 0, min: 0 },
     farmer_pct: { type: Number, required: true, min: 0, max: 100 },
     partner_pct: { type: Number, required: true, min: 0, max: 100 },
     effective_from: { type: Date, required: true }
@@ -16,7 +18,7 @@ const expenseAllocationSchema = new Schema(
     party_type: { type: String, enum: ['farmer', 'partner'], required: true },
     party_user_id: { type: Schema.Types.ObjectId, ref: 'User', required: true },
     share_pct: { type: Number, required: true, min: 0, max: 100 },
-    amount_paise: { type: Number, required: true, min: 0 },
+    amount_paise: { type: Number, required: true },
     rule_snapshot: { type: ruleSnapshotSchema, required: true }
   },
   {

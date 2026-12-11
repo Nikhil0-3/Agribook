@@ -334,6 +334,12 @@ export default function WorkerHome() {
         >
           {balanceSentence}
         </p>
+        {(ledger?.advances_outstanding_paise ?? 0) > 0 ? (
+          <div className="text-[14px] font-semibold text-amber-600 tabular-nums">
+            {t('workersPage.advanceOutstandingLabel')}:{' '}
+            {formatINR(ledger?.advances_outstanding_paise ?? 0)}
+          </div>
+        ) : null}
       </Card>
 
       {/* Days Worked + Earned (shows earlier active month when current month has none) */}

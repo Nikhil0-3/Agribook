@@ -20,6 +20,7 @@ const partnerLedgerSchema = new Schema(
         'cash_advance',
         'cash_received',
         'capital_in',
+        'opening_balance',
         'settlement',
         'adjustment'
       ],
@@ -32,6 +33,7 @@ const partnerLedgerSchema = new Schema(
     narration: { type: String, default: '' },
     created_by: { type: Schema.Types.ObjectId, ref: 'User', default: null },
     is_reversal: { type: Boolean, default: false },
+    reversal_of: { type: Schema.Types.ObjectId, ref: 'PartnerLedger', default: null },
     status: { type: String, enum: ['draft', 'posted', 'void'], default: 'posted' },
     void_reason: { type: String, default: '' },
     voided_by: { type: Schema.Types.ObjectId, ref: 'User', default: null },

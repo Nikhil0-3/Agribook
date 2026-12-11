@@ -8,6 +8,7 @@ import type {
   OrchardPdfReport,
   PartnerStatementReport,
   ReceivablesReportResult,
+  SettlementReceiptReport,
   WorkerStatementReport
 } from './report.service.js';
 
@@ -639,7 +640,8 @@ export async function generatePartnerStatementPdfBuffer(
     y = MARGIN_PT;
   }
 
-  doc.rect(MARGIN_PT, y, CONTENT_WIDTH, 58).fill('#F4EFE6');
+  const isNegative = report.balance_paise < 0;
+  doc.rect(MARGIN_PT, y, CONTENT_WIDTH, 58).fill(isNegative ? '#FDF1EE' : '#F4EFE6');
   const closingText = lang === 'mr' ? report.summary_sentence_mr : report.summary_sentence;
   const attestationLine =
     report.partnership.settlement_status === 'attested'
@@ -650,13 +652,13 @@ export async function generatePartnerStatementPdfBuffer(
 
   drawMixedText(doc, labels.closingStatementLabel, MARGIN_PT + 10, y + 7, {
     size: 8.5,
-    color: '#55655C',
+    color: isNegative ? '#A8492B' : '#55655C',
     width: CONTENT_WIDTH - 20
   });
   drawMixedText(doc, closingText, MARGIN_PT + 10, y + 20, {
     size: 11,
     bold: true,
-    color: '#10201A',
+    color: isNegative ? '#A8492B' : '#10201A',
     width: CONTENT_WIDTH - 20
   });
   drawMixedText(doc, attestationLine, MARGIN_PT + 10, y + 38, {
@@ -1116,6 +1118,124 @@ export async function generateAllOrchardsPdfBuffer(
   payload.orchards.forEach((orchard, index) => {
     appendOrchardToDoc(doc, orchard, labels, lang, index > 0);
   });
+
+  return finalizeFootersAndToBuffer(doc, labels);
+}
+
+export async function generateSettlementReceiptPdfBuffer(
+  receipt: SettlementReceiptReport,
+  lang: ReportLang,
+  customLabels?: unknown
+): Promise<Buffer> {
+  assertEnglishPdfOnly(lang);
+  const labels = resolveReportLabels(lang, customLabels);
+  const doc = createDocContext();
+
+  const farmLoc = [receipt.farm?.village, receipt.farm?.district].filter(Boolean).join(', ');
+  const periodStr =
+    receipt.period_from || receipt.period_to
+      ? `${receipt.period_from ? formatPdfDate(receipt.period_from) : '...'} - ${receipt.period_to ? formatPdfDate(receipt.period_to) : '...'}`
+      : labels.allDatesLabel;
+
+  let y = drawDocumentHeader(doc, {
+    farmName: receipt.farm?.name ?? APP_NAME,
+    farmLocation: farmLoc,
+    title: labels.settlementReceiptTitle,
+    subtitle: `${labels.receiptNoLabel}: #${receipt.receipt_id.slice(-8).toUpperCase()}  •  ${labels.colDate}: ${formatPdfDate(receipt.settled_at)}`
+  });
+
+  const isReversedDir = receipt.direction === 'partner_pays_farmer';
+  doc
+    .rect(MARGIN_PT, y, CONTENT_WIDTH, 68)
+    .fillAndStroke(isReversedDir ? '#FDF1EE' : '#EEF5F0', isReversedDir ? '#A8492B' : '#B7DFC7');
+
+  drawMixedText(doc, labels.amountFiguresLabel, MARGIN_PT + 12, y + 10, {
+    size: 9,
+    color: isReversedDir ? '#A8492B' : '#1F5B3A',
+    width: CONTENT_WIDTH - 24
+  });
+  drawMixedText(doc, formatPdfMoney(receipt.amount_paise, lang), MARGIN_PT + 12, y + 23, {
+    size: 18,
+    bold: true,
+    color: isReversedDir ? '#A8492B' : '#10201A',
+    width: CONTENT_WIDTH - 24
+  });
+  drawMixedText(doc, `${labels.amountWordsLabel}: ${receipt.amount_words}`, MARGIN_PT + 12, y + 46, {
+    size: 9.5,
+    bold: true,
+    color: '#10201A',
+    width: CONTENT_WIDTH - 24
+  });
+  y += 84;
+
+  const attestationText =
+    receipt.settlement_status === 'attested'
+      ? labels.attestedBothPartiesLabel
+      : receipt.settlement_status === 'disputed'
+        ? labels.disputedSettlementLabel
+        : labels.awaitingPartnerConfirmationLabel;
+
+  const directionSummary =
+    receipt.direction === 'partner_pays_farmer'
+      ? `${receipt.partner_name} -> ${receipt.farmer_name}`
+      : `${receipt.farmer_name} -> ${receipt.partner_name}`;
+
+  y = drawTable(
+    doc,
+    y,
+    [
+      { header: labels.colType, width: CONTENT_WIDTH * 0.34 },
+      { header: labels.colNarration, width: CONTENT_WIDTH * 0.66 }
+    ],
+    [
+      [labels.farmerShareLabel, receipt.farmer_name],
+      [labels.partnerShareLabel, receipt.partner_name],
+      [labels.directionLabel, directionSummary],
+      [labels.cropLabel, `${receipt.cycle?.crop_name ?? '-'}${receipt.cycle?.season_label ? ` (${receipt.cycle.season_label})` : ''}`],
+      [labels.periodLabel, periodStr],
+      [labels.modeLabel, receipt.mode],
+      [labels.attestationStateLabel, attestationText],
+      [labels.noteLabel, receipt.note || '-']
+    ]
+  );
+
+  y += 28;
+  drawMixedText(doc, '______________________________', MARGIN_PT, y, {
+    size: 10,
+    color: '#55655C',
+    width: CONTENT_WIDTH / 2 - 20
+  });
+  drawMixedText(doc, '______________________________', MARGIN_PT + CONTENT_WIDTH / 2 + 20, y, {
+    size: 10,
+    color: '#55655C',
+    width: CONTENT_WIDTH / 2 - 20,
+    align: 'right'
+  });
+  y += 16;
+
+  drawMixedText(
+    doc,
+    `${labels.farmerSignature} (${receipt.farmer_name})`,
+    MARGIN_PT,
+    y,
+    {
+      size: 9,
+      color: '#10201A',
+      width: CONTENT_WIDTH / 2 - 20
+    }
+  );
+  drawMixedText(
+    doc,
+    `${labels.partnerSignature} (${receipt.partner_name})`,
+    MARGIN_PT + CONTENT_WIDTH / 2 + 20,
+    y,
+    {
+      size: 9,
+      color: '#10201A',
+      width: CONTENT_WIDTH / 2 - 20,
+      align: 'right'
+    }
+  );
 
   return finalizeFootersAndToBuffer(doc, labels);
 }

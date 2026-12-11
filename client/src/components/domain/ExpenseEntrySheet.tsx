@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   Bug,
   Delete,
   Droplets,
@@ -15,9 +16,14 @@ import {
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import {
+  checkExpenseDuplicate,
   isPartnerPendingOutcome,
   useCreateExpense,
+  useCreateSharedAreaExpenses,
+  usePreviewAreaSplit,
   useUpdateExpense,
+  type AreaSplitPreviewResult,
+  type DuplicateExpenseCheckResult,
   type ExpenseItem
 } from '../../api/expensesAndLedger';
 import {
@@ -35,6 +41,7 @@ import { useSeasonFilter } from '../../lib/season';
 import { useAuthStore } from '../../stores/authStore';
 import {
   Button,
+  Checkbox,
   DateField,
   FileUpload,
   Input,
@@ -119,10 +126,19 @@ export function ExpenseEntrySheet({
   const [billPhotoUrl, setBillPhotoUrl] = useState('');
   const [compressingPhoto, setCompressingPhoto] = useState(false);
   const [clientUuid, setClientUuid] = useState(makeUuid);
+  const [sharedAreaMode, setSharedAreaMode] = useState(false);
+  const [selectedAreaCycleIds, setSelectedAreaCycleIds] = useState<string[]>([]);
+  const [areaPreview, setAreaPreview] = useState<AreaSplitPreviewResult | null>(null);
+  const [duplicateCheck, setDuplicateCheck] = useState<DuplicateExpenseCheckResult | null>(null);
 
   const selectedCycle = useMemo(
     () => cycles?.find((c) => c.id === cycleId) ?? null,
     [cycles, cycleId]
+  );
+
+  const nonSettledCycles = useMemo(
+    () => (cycles ?? []).filter((c) => c.status !== 'settled'),
+    [cycles]
   );
 
   const hasPartnership = Boolean(
@@ -141,14 +157,23 @@ export function ExpenseEntrySheet({
 
   const createExpense = useCreateExpense();
   const updateExpense = useUpdateExpense();
+  const { mutateAsync: runAreaSplitPreview, isPending: isAreaPreviewPending } = usePreviewAreaSplit();
+  const createSharedArea = useCreateSharedAreaExpenses();
 
   const ownerId = typeof farm?.owner_user_id === 'string' ? farm.owner_user_id : '';
   const farmerUserId = ownerId || currentUser?.id || '';
+  const firstCycleId = nonSettledCycles[0]?.id ?? cycles?.[0]?.id ?? '';
+  const firstCategoryId = categories?.[0]?.category_id ?? '';
+  const editingExpenseId = editingExpense?.id ?? '';
 
   useEffect(() => {
     if (!open) return;
 
     if (editingExpense) {
+      setSharedAreaMode(false);
+      setSelectedAreaCycleIds([]);
+      setAreaPreview(null);
+      setDuplicateCheck(null);
       setCycleId(editingExpense.cycle_id);
       setCategoryId(editingExpense.category_id);
       const rs = (editingExpense.amount_paise / 100).toFixed(2).replace(/\.00$/, '');
@@ -161,15 +186,17 @@ export function ExpenseEntrySheet({
       return;
     }
 
-    const defaultCycleId = lockedCycleId || cycles?.[0]?.id || '';
+    const defaultCycleId = lockedCycleId || firstCycleId;
+    setSharedAreaMode(false);
+    setSelectedAreaCycleIds([]);
+    setAreaPreview(null);
+    setDuplicateCheck(null);
     setCycleId(defaultCycleId);
 
     const savedCatId =
       typeof window !== 'undefined' ? window.localStorage.getItem(LAST_CATEGORY_STORAGE_KEY) : null;
     const validSaved = categories?.some((c) => c.category_id === savedCatId);
-    setCategoryId(
-      validSaved && savedCatId ? savedCatId : (categories?.[0]?.category_id ?? '')
-    );
+    setCategoryId(validSaved && savedCatId ? savedCatId : firstCategoryId);
 
     setAmountText('');
     setPaidByUserId(
@@ -180,17 +207,8 @@ export function ExpenseEntrySheet({
     setDescription('');
     setBillPhotoUrl('');
     setClientUuid(makeUuid());
-  }, [
-    open,
-    editingExpense,
-    lockedCycleId,
-    cycles,
-    categories,
-    farmerUserId,
-    currentUser?.id,
-    currentUser?.role,
-    hasPartnership
-  ]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, editingExpenseId, lockedCycleId]);
 
   // If cycle switches to solo (non-partnered), ensure payer defaults back to farmer
   useEffect(() => {
@@ -210,6 +228,58 @@ export function ExpenseEntrySheet({
   }, [categories]);
 
   const amountPaise = toPaise(amountText);
+
+  useEffect(() => {
+    if (!open || editingExpense || sharedAreaMode || !cycleId || !categoryId || amountPaise <= 0 || !expenseDate) {
+      setDuplicateCheck(null);
+      return;
+    }
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      void checkExpenseDuplicate({
+        cycle_id: cycleId,
+        category_id: categoryId,
+        amount_paise: amountPaise,
+        expense_date: expenseDate
+      })
+        .then((res) => {
+          if (!cancelled) {
+            setDuplicateCheck(res.duplicate ? res : null);
+          }
+        })
+        .catch(() => {
+          if (!cancelled) setDuplicateCheck(null);
+        });
+    }, 320);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [open, editingExpense, sharedAreaMode, cycleId, categoryId, amountPaise, expenseDate]);
+
+  useEffect(() => {
+    if (!open || !sharedAreaMode || amountPaise <= 0 || selectedAreaCycleIds.length < 2) {
+      setAreaPreview(null);
+      return;
+    }
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      void runAreaSplitPreview({
+        amount_paise: amountPaise,
+        cycle_ids: selectedAreaCycleIds
+      })
+        .then((res) => {
+          if (!cancelled) setAreaPreview(res);
+        })
+        .catch(() => {
+          if (!cancelled) setAreaPreview(null);
+        });
+    }, 250);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [open, sharedAreaMode, amountPaise, selectedAreaCycleIds, runAreaSplitPreview]);
 
   const activeRuleForCategory = useMemo(() => {
     const cat = categories?.find((c) => c.category_id === categoryId);
@@ -276,6 +346,43 @@ export function ExpenseEntrySheet({
   };
 
   const saveEntry = async (keepOpenForAnother: boolean) => {
+    if (sharedAreaMode) {
+      if (selectedAreaCycleIds.length < 2 || !categoryId || amountPaise <= 0) {
+        notify.error(t('expensesPage.amountLabel'));
+        return;
+      }
+      if (typeof window !== 'undefined') {
+        window.localStorage.setItem(LAST_CATEGORY_STORAGE_KEY, categoryId);
+      }
+      try {
+        const res = await createSharedArea.mutateAsync({
+          client_uuid: clientUuid,
+          cycle_ids: selectedAreaCycleIds,
+          category_id: categoryId,
+          amount_paise: amountPaise,
+          expense_date: expenseDate,
+          paid_by_user_id: farmerUserId || undefined,
+          paid_from: paidFrom,
+          description: description.trim()
+        });
+        notify.success(t('expensesPage.sharedAreaSaved', { count: res.expenses.length }));
+        if (keepOpenForAnother) {
+          setAmountText('');
+          setDescription('');
+          setClientUuid(makeUuid());
+        } else {
+          onClose();
+        }
+      } catch (err) {
+        const msg =
+          err && typeof err === 'object' && 'message' in err
+            ? String((err as { message: unknown }).message)
+            : t('plots.loadError');
+        notify.error(msg);
+      }
+      return;
+    }
+
     if (!cycleId || !categoryId || amountPaise <= 0) {
       notify.error(t('expensesPage.amountLabel'));
       return;
@@ -322,16 +429,19 @@ export function ExpenseEntrySheet({
         expense_date: expenseDate
       });
 
-      notify.success(
-        isPartnerPendingOutcome(res)
-          ? t('requests.submittedForApproval')
-          : t('expensesPage.savedMsg')
-      );
+      if (isPartnerPendingOutcome(res)) {
+        notify.success(t('requests.submittedForApproval'));
+      } else if (res.status === 'pending') {
+        notify.info(t('expensesPage.pendingApprovalSavedMsg'));
+      } else {
+        notify.success(t('expensesPage.savedMsg'));
+      }
       if (keepOpenForAnother) {
         setAmountText('');
         setDescription('');
         setBillPhotoUrl('');
         setClientUuid(makeUuid());
+        setDuplicateCheck(null);
       } else {
         onClose();
       }
@@ -348,7 +458,10 @@ export function ExpenseEntrySheet({
   const farmerSharePaise = amountPaise - partnerSharePaise;
   const partnerPaid = Boolean(activePartner && paidByUserId === activePartner.partner_user_id);
 
-  const isSaving = createExpense.isPending || updateExpense.isPending;
+  const isSaving = createExpense.isPending || updateExpense.isPending || createSharedArea.isPending;
+  const canSave = sharedAreaMode
+    ? amountPaise > 0 && selectedAreaCycleIds.length >= 2 && Boolean(categoryId) && !compressingPhoto
+    : amountPaise > 0 && Boolean(cycleId) && Boolean(categoryId) && !compressingPhoto;
 
   return (
     <Sheet
@@ -364,7 +477,7 @@ export function ExpenseEntrySheet({
           {!editingExpense ? (
             <Button
               variant="secondary"
-              disabled={amountPaise <= 0 || !cycleId || !categoryId || compressingPhoto}
+              disabled={!canSave}
               loading={isSaving}
               onClick={() => void saveEntry(true)}
             >
@@ -373,7 +486,7 @@ export function ExpenseEntrySheet({
           ) : null}
           <Button
             variant="primary"
-            disabled={amountPaise <= 0 || !cycleId || !categoryId || compressingPhoto}
+            disabled={!canSave}
             loading={isSaving}
             onClick={() => void saveEntry(false)}
           >
@@ -383,18 +496,87 @@ export function ExpenseEntrySheet({
       }
     >
       <div className="space-y-5">
-        {!lockedCycleId ? (
+        {!lockedCycleId && !editingExpense && nonSettledCycles.length >= 2 ? (
+          <div className="rounded-card border border-sand-200 bg-sand-50 p-3 space-y-2.5">
+            <Checkbox
+              checked={sharedAreaMode}
+              onChange={(checked) => {
+                setSharedAreaMode(checked);
+                if (checked && selectedAreaCycleIds.length === 0) {
+                  setSelectedAreaCycleIds(nonSettledCycles.slice(0, 2).map((c) => c.id));
+                }
+              }}
+              label={t('expensesPage.sharedAreaMode')}
+            />
+            {sharedAreaMode ? (
+              <div className="space-y-2 pt-1">
+                <div className="text-caption font-medium text-ink-700">
+                  {t('expensesPage.sharedAreaSelectCycles')}
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {nonSettledCycles.map((c) => {
+                    const checked = selectedAreaCycleIds.includes(c.id);
+                    return (
+                      <Checkbox
+                        key={c.id}
+                        checked={checked}
+                        onChange={(next) => {
+                          setSelectedAreaCycleIds((prev) =>
+                            next ? [...prev, c.id] : prev.filter((id) => id !== c.id)
+                          );
+                        }}
+                        label={`${c.plot_name || c.crop_name} (${c.area} ${c.plot_area_unit || 'acre'})`}
+                      />
+                    );
+                  })}
+                </div>
+                {areaPreview ? (
+                  <div className="rounded-lg border border-brand-200 bg-brand-50/70 p-3 space-y-1.5">
+                    <div className="text-caption font-semibold text-brand-800">
+                      {t('expensesPage.sharedAreaPreviewTitle')}
+                    </div>
+                    <div className="divide-y divide-brand-100">
+                      {areaPreview.shares.map((s) => (
+                        <div
+                          key={s.cycle_id ?? s.plot_name}
+                          className="py-1.5 flex items-center justify-between gap-2 text-sm"
+                        >
+                          <div className="min-w-0">
+                            <div className="font-medium text-ink-900 truncate">
+                              {s.plot_name || s.crop_name}
+                            </div>
+                            <div className="text-caption text-ink-500">
+                              {t('expensesPage.sharedAreaAcres', {
+                                acres: s.normalized_acres.toFixed(2),
+                                pct: s.share_pct.toFixed(1)
+                              })}
+                            </div>
+                          </div>
+                          <span className="font-bold tabular-nums text-brand-800">
+                            {formatINR(s.amount_paise)}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ) : isAreaPreviewPending ? (
+                  <div className="h-14 animate-pulse rounded-lg bg-sand-100" />
+                ) : null}
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+
+        {!lockedCycleId && !sharedAreaMode ? (
           <Select
             label={t('expensesPage.filterCycle')}
             value={cycleId}
             disabled={Boolean(editingExpense)}
             onChange={(e) => setCycleId(e.target.value)}
-            options={(cycles ?? [])
-              .filter((c) => c.status !== 'settled')
-              .map((c) => ({
-                value: c.id,
-                label: `${c.crop_name}${c.plot_name ? ` • ${c.plot_name}` : ''}`
-              }))}
+            options={nonSettledCycles.map((c) => ({
+              value: c.id,
+              label: `${c.crop_name}${c.plot_name ? ` • ${c.plot_name}` : ''}`
+            }))}
           />
         ) : null}
 
@@ -412,7 +594,7 @@ export function ExpenseEntrySheet({
           <Input
             id="expense-amount-input"
             inputMode="decimal"
-            prefix="Rs"
+            prefix={getCurrencyPrefix()}
             placeholder="0"
             value={amountText}
             onChange={(e) => {
@@ -567,6 +749,24 @@ export function ExpenseEntrySheet({
           value={description}
           onChange={(e) => setDescription(e.target.value)}
         />
+
+        {duplicateCheck?.duplicate ? (
+          <div className="rounded-card border border-amber-300 bg-amber-50 p-3 flex items-start gap-2.5 text-sm">
+            <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" aria-hidden="true" />
+            <div>
+              <div className="font-semibold text-amber-900">
+                {t('expensesPage.duplicateWarningTitle')}
+              </div>
+              <div className="text-caption text-amber-800">
+                {t('expensesPage.duplicateWarningBody', {
+                  message: duplicateCheck.matches[0]
+                    ? `${formatINR(duplicateCheck.matches[0].amount_paise)} on ${duplicateCheck.matches[0].expense_date.slice(0, 10)}`
+                    : ''
+                })}
+              </div>
+            </div>
+          </div>
+        ) : null}
 
         <FileUpload
           label={t('expensesPage.billPhotoLabel')}

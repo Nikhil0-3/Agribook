@@ -11,10 +11,12 @@ import { markAttendance } from '../services/attendance.service.js';
 import { recordAudit } from '../services/auditService.js';
 import { notify } from '../services/notification.service.js';
 import {
+  addWorkerRate,
   archiveWorker,
   createWorker,
   getWorkerBalance,
   getWorkerLedger,
+  listWorkerRates,
   listWorkersWithBalances,
   serializeWorker,
   updateWorker
@@ -40,7 +42,18 @@ const createWorkerSchema = z.object({
 });
 
 const updateWorkerSchema = createWorkerSchema.partial().extend({
-  is_active: z.boolean().optional()
+  is_active: z.boolean().optional(),
+  rate_effective_from: z.string().trim().optional(),
+  rate_note: z.string().trim().optional()
+});
+
+const addWorkerRateSchema = z.object({
+  effective_from: z.string().trim().min(1, 'Effective date is required'),
+  wage_type: z.enum(['daily', 'hourly', 'piece']),
+  daily_rate_paise: z.coerce.number().int().nonnegative().optional().default(0),
+  hourly_rate_paise: z.coerce.number().int().nonnegative().optional().default(0),
+  piece_rate_paise: z.coerce.number().int().nonnegative().optional().default(0),
+  note: z.string().trim().max(300).optional().default('')
 });
 
 const voidBodySchema = z.object({
@@ -309,6 +322,31 @@ router.get(
     const to = typeof req.query.to === 'string' ? req.query.to : undefined;
     const statement = await getWorkerLedger(scope.farmId, workerId, { from, to });
     ok(res, statement);
+  })
+);
+
+router.get(
+  '/:id/rates',
+  requireAnyCapability('worker.read', 'attendance.read'),
+  asyncHandler(async (req, res) => {
+    const scope = getScope(req);
+    const workerId = String(req.params.id ?? '');
+    if (scope.role === 'worker' && scope.userId !== workerId) {
+      throw new AppError(404, 'NOT_FOUND', 'Worker not found');
+    }
+    const farmId = resolveWriteFarmId(req);
+    const rates = await listWorkerRates(farmId, workerId);
+    ok(res, rates);
+  })
+);
+
+router.post(
+  '/:id/rates',
+  requireCapability('worker.write'),
+  asyncHandler(async (req, res) => {
+    const body = addWorkerRateSchema.parse(req.body);
+    const created = await addWorkerRate(req, String(req.params.id ?? ''), body);
+    ok(res, created, undefined, 201);
   })
 );
 

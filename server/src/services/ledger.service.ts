@@ -4,6 +4,7 @@ import mongoose, { type ClientSession } from 'mongoose';
 import CropCycle from '../db/models/CropCycle.js';
 import Farm from '../db/models/Farm.js';
 import PartnerLedger, { type PartnerLedgerDoc } from '../db/models/PartnerLedger.js';
+import PartnerAdvance from '../db/models/PartnerAdvance.js';
 import Partnership from '../db/models/Partnership.js';
 import Plot from '../db/models/Plot.js';
 import User from '../db/models/User.js';
@@ -13,6 +14,7 @@ import { AppError } from '../utils/errors.js';
 import { parseDateInput } from '../utils/pagination.js';
 import { getLastResetByUserIds, recordAudit, type LastResetInfo } from './auditService.js';
 import { notify } from './notification.service.js';
+import { assertDateNotPeriodLocked } from './periodLock.service.js';
 
 export const LEDGER_HASH_GENESIS = crypto
   .createHash('sha256')
@@ -87,6 +89,20 @@ export interface LedgerLineInput {
   narration: string;
   created_by?: mongoose.Types.ObjectId | string | null;
   is_reversal?: boolean;
+  reversal_of?: mongoose.Types.ObjectId | string | null;
+}
+
+export interface PartnershipSettlementHistoryItem {
+  id: string;
+  amount_paise: number;
+  mode: 'cash' | 'upi' | 'bank';
+  settled_at: Date;
+  note: string;
+  balance_before_paise: number;
+  balance_after_paise: number;
+  settlement_status: 'pending' | 'attested' | 'disputed';
+  owner_attested_at: Date | null;
+  partner_attested_at: Date | null;
 }
 
 export interface LedgerLineWithBalance {
@@ -132,6 +148,12 @@ export interface LedgerStatementResult {
     partner_attested_at: Date | null;
     partner_attested_by: string | null;
     partner_attested_method: string;
+    opening_balance_set: boolean;
+    opening_balance_paise: number;
+    opening_balance_note: string;
+    opening_balance_date: Date | null;
+    advance_outstanding_paise: number;
+    settlements: PartnershipSettlementHistoryItem[];
   };
   cycle: {
     id: string;
@@ -166,10 +188,10 @@ export function formatRupeesFromPaise(paise: number): string {
 
 export function formatBalanceSentence(partnerName: string, balancePaise: number): string {
   if (balancePaise > 0) {
-    return `Farmer pays ${partnerName} ${formatRupeesFromPaise(balancePaise)}`;
+    return `Farmer owes ${partnerName} ${formatRupeesFromPaise(balancePaise)}`;
   }
   if (balancePaise < 0) {
-    return `${partnerName} pays farmer ${formatRupeesFromPaise(balancePaise)}`;
+    return `${partnerName} owes the farmer ${formatRupeesFromPaise(balancePaise)}`;
   }
   return `Settled with ${partnerName} Rs 0`;
 }
@@ -276,6 +298,7 @@ export function buildSaleLedgerLines(params: {
 
 export function buildReversalLines(
   originals: ReadonlyArray<{
+    _id?: mongoose.Types.ObjectId | string;
     farm_id: mongoose.Types.ObjectId | string;
     partnership_id: mongoose.Types.ObjectId | string;
     entry_date: Date;
@@ -300,7 +323,8 @@ export function buildReversalLines(
     credit_paise: orig.debit_paise,
     narration: `Reversal: ${orig.narration} (${reason})`,
     created_by: actorUserId,
-    is_reversal: true
+    is_reversal: true,
+    reversal_of: orig._id ?? null
   }));
 }
 
@@ -360,6 +384,7 @@ export async function postLedgerLines(
       narration: l.narration,
       created_by: l.created_by ?? null,
       is_reversal: Boolean(l.is_reversal),
+      ...(l.reversal_of ? { reversal_of: l.reversal_of } : {}),
       status: 'posted' as const,
       prev_hash: prevHash,
       record_hash: recordHash,
@@ -552,7 +577,7 @@ export async function getLedger(
     ledgerFilter.entry_date = dateCond;
   }
 
-  const [rows, partnerUser, cycle, farm, integrity] = await Promise.all([
+  const [rows, partnerUser, cycle, farm, integrity, advanceAgg] = await Promise.all([
     PartnerLedger.find(ledgerFilter).sort({ entry_date: 1, created_at: 1, _id: 1 }).lean(),
     User.findById(partnership.partner_user_id).select('phone name').lean(),
     CropCycle.findOne({ _id: partnership.cycle_id, farm_id: partnership.farm_id })
@@ -561,10 +586,38 @@ export async function getLedger(
     Farm.findById(partnership.farm_id).select('name village district').lean(),
     verifyPartnerLedgerChain(partnership._id.toString(), {
       farmId: partnership.farm_id.toString()
-    })
+    }),
+    PartnerAdvance.aggregate<{ _id: string; total_paise: number }>([
+      {
+        $match: {
+          farm_id: partnership.farm_id,
+          partnership_id: partnership._id,
+          status: { $in: ['posted', 'reversed'] }
+        }
+      },
+      { $group: { _id: '$kind', total_paise: { $sum: '$amount_paise' } } }
+    ])
   ]);
 
+  const totalAdvGiven = advanceAgg.find((a) => a._id === 'advance')?.total_paise ?? 0;
+  const totalAdvRepaid = advanceAgg.find((a) => a._id === 'repayment')?.total_paise ?? 0;
+  const advanceOutstandingPaise = Math.max(0, totalAdvGiven - totalAdvRepaid);
+
   const computed = computeLedgerRunningBalances(rows, partnership.partner_name);
+  const settlementHistory: PartnershipSettlementHistoryItem[] = (partnership.settlements ?? []).map(
+    (s) => ({
+      id: s._id?.toString() ?? '',
+      amount_paise: s.amount_paise,
+      mode: s.mode,
+      settled_at: s.settled_at,
+      note: s.note ?? '',
+      balance_before_paise: s.balance_before_paise,
+      balance_after_paise: s.balance_after_paise,
+      settlement_status: s.settlement_status,
+      owner_attested_at: s.owner_attested_at ?? null,
+      partner_attested_at: s.partner_attested_at ?? null
+    })
+  );
 
   return {
     partnership: {
@@ -595,7 +648,13 @@ export async function getLedger(
       partner_attested_by: partnership.partner_attested_by
         ? partnership.partner_attested_by.toString()
         : null,
-      partner_attested_method: partnership.partner_attested_method ?? ''
+      partner_attested_method: partnership.partner_attested_method ?? '',
+      opening_balance_set: Boolean(partnership.opening_balance_set),
+      opening_balance_paise: partnership.opening_balance_paise ?? 0,
+      opening_balance_note: partnership.opening_balance_note ?? '',
+      opening_balance_date: partnership.opening_balance_date ?? null,
+      advance_outstanding_paise: advanceOutstandingPaise,
+      settlements: settlementHistory
     },
     cycle: cycle
       ? {
@@ -666,7 +725,7 @@ export async function getPartnerMineOverview(req: Request) {
   const partnershipIds = partnerships.map((p) => p._id);
   const cycleIds = partnerships.map((p) => p.cycle_id);
 
-  const [cycles, ledgerAgg] = await Promise.all([
+  const [cycles, ledgerAgg, advanceAgg] = await Promise.all([
     CropCycle.find({ _id: { $in: cycleIds } })
       .select('crop_name variety season_label status planting_date expected_harvest_date area plot_id')
       .lean(),
@@ -688,8 +747,38 @@ export async function getPartnerMineOverview(req: Request) {
           debit_paise: { $sum: '$debit_paise' }
         }
       }
+    ]),
+    PartnerAdvance.aggregate<{
+      _id: { partnership_id: mongoose.Types.ObjectId; kind: string };
+      total_paise: number;
+    }>([
+      {
+        $match: {
+          partnership_id: { $in: partnershipIds },
+          status: { $in: ['posted', 'reversed'] }
+        }
+      },
+      {
+        $group: {
+          _id: { partnership_id: '$partnership_id', kind: '$kind' },
+          total_paise: { $sum: '$amount_paise' }
+        }
+      }
     ])
   ]);
+
+  const advOutByPartnership = new Map<string, number>();
+  for (const pid of partnershipIds) {
+    const pidStr = pid.toString();
+    const given =
+      advanceAgg.find((a) => a._id.partnership_id.toString() === pidStr && a._id.kind === 'advance')
+        ?.total_paise ?? 0;
+    const repaid =
+      advanceAgg.find(
+        (a) => a._id.partnership_id.toString() === pidStr && a._id.kind === 'repayment'
+      )?.total_paise ?? 0;
+    advOutByPartnership.set(pidStr, Math.max(0, given - repaid));
+  }
 
   const plotIds = Array.from(
     new Set(cycles.map((c) => c.plot_id?.toString()).filter((v): v is string => Boolean(v)))
@@ -707,14 +796,17 @@ export async function getPartnerMineOverview(req: Request) {
 
   let totalCredit = 0;
   let totalDebit = 0;
+  let totalAdvanceOutstanding = 0;
 
   const items = partnerships.map((p) => {
     const agg = ledgerMap.get(p._id.toString());
     const creditPaise = agg?.credit_paise ?? 0;
     const debitPaise = agg?.debit_paise ?? 0;
     const balancePaise = creditPaise - debitPaise;
+    const advOutstanding = advOutByPartnership.get(p._id.toString()) ?? 0;
     totalCredit += creditPaise;
     totalDebit += debitPaise;
+    totalAdvanceOutstanding += advOutstanding;
 
     const cycle = cycleMap.get(p.cycle_id.toString());
     const plot = cycle?.plot_id ? plotMap.get(cycle.plot_id.toString()) : undefined;
@@ -735,6 +827,7 @@ export async function getPartnerMineOverview(req: Request) {
       credit_paise: creditPaise,
       debit_paise: debitPaise,
       balance_paise: balancePaise,
+      advance_outstanding_paise: advOutstanding,
       crop_name: cycle?.crop_name ?? null,
       variety: cycle?.variety ?? '',
       season_label: cycle?.season_label ?? '',
@@ -752,6 +845,7 @@ export async function getPartnerMineOverview(req: Request) {
     total_credit_paise: totalCredit,
     total_debit_paise: totalDebit,
     total_balance_paise: totalCredit - totalDebit,
+    total_advance_outstanding_paise: totalAdvanceOutstanding,
     partnerships: items
   };
 }
@@ -785,6 +879,9 @@ export async function recordManualLedgerTransaction(
       throw new AppError(409, 'PARTNERSHIP_CLOSED', 'Closed partnership is read-only');
     }
 
+    const entryDate = parseDateInput(input.entry_date);
+    await assertDateNotPeriodLocked(partnership.farm_id.toString(), entryDate, session);
+
     const isCredit =
       input.type === 'capital_in' ||
       (input.type === 'adjustment' && input.direction === 'credit');
@@ -792,7 +889,7 @@ export async function recordManualLedgerTransaction(
     const line: LedgerLineInput = {
       farm_id: partnership.farm_id,
       partnership_id: partnership._id,
-      entry_date: parseDateInput(input.entry_date),
+      entry_date: entryDate,
       type: input.type,
       ref_type: 'manual',
       ref_id: null,
@@ -863,6 +960,7 @@ export async function settlePartnership(
       throw new AppError(409, 'ALREADY_SETTLED', 'Partnership is already settled and closed');
     }
     farmIdStr = partnership.farm_id.toString();
+    await assertDateNotPeriodLocked(farmIdStr, settleDate, session);
 
     const currentRows = await PartnerLedger.find({
       farm_id: partnership.farm_id,
@@ -924,6 +1022,25 @@ export async function settlePartnership(
 
     const now = new Date();
     const isFullSettlement = input.amountPaise === maxSettlePaise;
+    const balanceAfterPaise =
+      currentBalance >= 0
+        ? currentBalance - input.amountPaise
+        : currentBalance + input.amountPaise;
+
+    if (input.amountPaise > 0) {
+      partnership.settlements.push({
+        amount_paise: input.amountPaise,
+        mode: input.mode,
+        settled_at: settleDate,
+        note: input.note?.trim() ?? '',
+        recorded_by: new mongoose.Types.ObjectId(actor.userId),
+        balance_before_paise: currentBalance,
+        balance_after_paise: balanceAfterPaise,
+        settlement_status: 'pending',
+        owner_attested_at: now,
+        partner_attested_at: null
+      });
+    }
     if (isFullSettlement) {
       partnership.status = 'closed';
       partnership.end_date = settleDate;
@@ -1013,6 +1130,12 @@ export async function confirmPartnershipSettlement(
   partnership.partner_attested_at = now;
   partnership.partner_attested_by = new mongoose.Types.ObjectId(actor.userId);
   partnership.partner_attested_method = method;
+  for (const s of partnership.settlements ?? []) {
+    if (s.settlement_status === 'pending') {
+      s.settlement_status = 'attested';
+      s.partner_attested_at = now;
+    }
+  }
   await partnership.save();
 
   const farmIdStr = partnership.farm_id.toString();
@@ -1142,6 +1265,11 @@ export async function disputePartnershipSettlement(
     partnership.partner_attested_at = null;
     partnership.partner_attested_by = null;
     partnership.partner_attested_method = '';
+    for (const s of partnership.settlements ?? []) {
+      if (s.settlement_status === 'pending') {
+        s.settlement_status = 'disputed';
+      }
+    }
     await partnership.save({ session });
 
     await session.commitTransaction();
@@ -1193,6 +1321,7 @@ export interface PartnerDirectoryEntry {
   last_reset: LastResetInfo | null;
   registered_devices_count: number;
   total_balance_paise: number;
+  advance_outstanding_paise: number;
   summary_sentence: string;
   primary_partnership_id: string | null;
   cycles: Array<{
@@ -1204,6 +1333,7 @@ export interface PartnerDirectoryEntry {
     settlement_status: string;
     revenue_share_pct: number;
     balance_paise: number;
+    advance_outstanding_paise: number;
     summary_sentence: string;
   }>;
 }
@@ -1239,7 +1369,7 @@ export async function listFarmPartnersDirectory(farmId: string): Promise<Partner
   const cycleIds = partnerships.map((p) => p.cycle_id);
   const partnershipIds = partnerships.map((p) => p._id);
 
-  const [cycles, ledgerAgg] = await Promise.all([
+  const [cycles, ledgerAgg, advanceAgg] = await Promise.all([
     cycleIds.length > 0
       ? CropCycle.find({ _id: { $in: cycleIds }, farm_id: farmId })
           .select('crop_name season_label status')
@@ -1266,22 +1396,57 @@ export async function listFarmPartnersDirectory(farmId: string): Promise<Partner
             }
           }
         ])
+      : Promise.resolve([]),
+    partnershipIds.length > 0
+      ? PartnerAdvance.aggregate<{
+          _id: { partnership_id: mongoose.Types.ObjectId; kind: string };
+          total_paise: number;
+        }>([
+          {
+            $match: {
+              farm_id: new mongoose.Types.ObjectId(farmId),
+              partnership_id: { $in: partnershipIds },
+              status: { $in: ['posted', 'reversed'] }
+            }
+          },
+          {
+            $group: {
+              _id: { partnership_id: '$partnership_id', kind: '$kind' },
+              total_paise: { $sum: '$amount_paise' }
+            }
+          }
+        ])
       : Promise.resolve([])
   ]);
 
   const cycleMap = new Map(cycles.map((c) => [c._id.toString(), c]));
   const ledgerMap = new Map(ledgerAgg.map((l) => [l._id.toString(), l]));
   const credMap = new Map(credCounts.map((c) => [c._id.toString(), c.count]));
+  const advOutMap = new Map<string, number>();
+  for (const pid of partnershipIds) {
+    const pidStr = pid.toString();
+    const given =
+      advanceAgg.find((a) => a._id.partnership_id.toString() === pidStr && a._id.kind === 'advance')
+        ?.total_paise ?? 0;
+    const repaid =
+      advanceAgg.find(
+        (a) => a._id.partnership_id.toString() === pidStr && a._id.kind === 'repayment'
+      )?.total_paise ?? 0;
+    advOutMap.set(pidStr, Math.max(0, given - repaid));
+  }
 
   return partnerUsers.map((u) => {
     const uid = u._id.toString();
     const userPartnerships = partnerships.filter((p) => p.partner_user_id.toString() === uid);
     let totalBalance = 0;
+    let totalAdvanceOutstanding = 0;
 
     const cycleEntries = userPartnerships.map((p) => {
       const agg = ledgerMap.get(p._id.toString());
       const bal = (agg?.credit_paise ?? 0) - (agg?.debit_paise ?? 0);
+      const advOut = advOutMap.get(p._id.toString()) ?? 0;
       totalBalance += bal;
+      totalAdvanceOutstanding += advOut;
       const cycleDoc = cycleMap.get(p.cycle_id.toString());
       return {
         partnership_id: p._id.toString(),
@@ -1292,6 +1457,7 @@ export async function listFarmPartnersDirectory(farmId: string): Promise<Partner
         settlement_status: p.settlement_status ?? '',
         revenue_share_pct: p.revenue_share_pct,
         balance_paise: bal,
+        advance_outstanding_paise: advOut,
         summary_sentence: formatBalanceSentence(u.name, bal)
       };
     });
@@ -1303,6 +1469,7 @@ export async function listFarmPartnersDirectory(farmId: string): Promise<Partner
       last_reset: lastResetMap.get(uid) ?? null,
       registered_devices_count: credMap.get(uid) ?? 0,
       total_balance_paise: totalBalance,
+      advance_outstanding_paise: totalAdvanceOutstanding,
       summary_sentence: formatBalanceSentence(u.name, totalBalance),
       primary_partnership_id: cycleEntries[0]?.partnership_id ?? null,
       cycles: cycleEntries
@@ -1356,4 +1523,407 @@ export async function invitePartnerDevice(
     partner_name: partner.name,
     partner_phone: partner.phone
   };
+}
+
+export async function setPartnershipOpeningBalance(
+  partnershipId: string,
+  input: {
+    amount_paise: number;
+    direction: 'farmer_owes_partner' | 'partner_owes_farmer';
+    entry_date: string;
+    note: string;
+  },
+  actor: { farmId: string | null; userId: string; ip?: string; userAgent?: string }
+): Promise<LedgerStatementResult> {
+  if (!mongoose.Types.ObjectId.isValid(partnershipId)) {
+    throw new AppError(404, 'NOT_FOUND', 'Partnership not found');
+  }
+  if (!Number.isInteger(input.amount_paise) || input.amount_paise <= 0) {
+    throw new AppError(400, 'VALIDATION_FAILED', 'Opening balance must be a positive integer in paise');
+  }
+  const cleanNote = input.note.trim();
+  if (!cleanNote) {
+    throw new AppError(400, 'VALIDATION_FAILED', 'Opening balance note is required', {
+      note: 'Please enter a note describing the carried-forward balance'
+    });
+  }
+
+  const entryDate = parseDateInput(input.entry_date);
+  const session = await mongoose.startSession();
+  let farmIdStr = '';
+
+  try {
+    session.startTransaction();
+
+    const pFilter: Record<string, unknown> = { _id: partnershipId };
+    if (actor.farmId) pFilter.farm_id = actor.farmId;
+
+    const partnership = await Partnership.findOne(pFilter).session(session);
+    if (!partnership) {
+      throw new AppError(404, 'NOT_FOUND', 'Partnership not found');
+    }
+    if (partnership.opening_balance_set) {
+      throw new AppError(
+        409,
+        'OPENING_BALANCE_ALREADY_SET',
+        'Opening balance has already been set for this partnership'
+      );
+    }
+    if (partnership.status === 'closed') {
+      throw new AppError(409, 'PARTNERSHIP_CLOSED', 'Closed partnership is read-only');
+    }
+
+    farmIdStr = partnership.farm_id.toString();
+    await assertDateNotPeriodLocked(farmIdStr, entryDate, session);
+
+    const isCredit = input.direction === 'farmer_owes_partner';
+    const signedPaise = isCredit ? input.amount_paise : -input.amount_paise;
+    const narration = `Opening balance: ${cleanNote}`;
+
+    await postLedgerLines(
+      partnership._id.toString(),
+      [
+        {
+          farm_id: partnership.farm_id,
+          partnership_id: partnership._id,
+          entry_date: entryDate,
+          type: 'opening_balance',
+          ref_type: 'opening_balance',
+          ref_id: partnership._id,
+          debit_paise: isCredit ? 0 : input.amount_paise,
+          credit_paise: isCredit ? input.amount_paise : 0,
+          narration,
+          created_by: actor.userId,
+          is_reversal: false
+        }
+      ],
+      session
+    );
+
+    partnership.opening_balance_set = true;
+    partnership.opening_balance_paise = signedPaise;
+    partnership.opening_balance_note = cleanNote;
+    partnership.opening_balance_date = entryDate;
+    await partnership.save({ session });
+
+    await session.commitTransaction();
+
+    await recordAudit({
+      farmId: farmIdStr,
+      userId: actor.userId,
+      action: 'SET_OPENING_BALANCE',
+      entity: 'partnerships',
+      entityId: partnership._id.toString(),
+      after: {
+        opening_balance_paise: signedPaise,
+        direction: input.direction,
+        entry_date: entryDate.toISOString().slice(0, 10),
+        note: cleanNote
+      },
+      source: 'farmer',
+      ip: actor.ip,
+      userAgent: actor.userAgent
+    });
+  } catch (err) {
+    if (session.inTransaction()) await session.abortTransaction();
+    throw err;
+  } finally {
+    await session.endSession();
+  }
+
+  return getLedger(partnershipId, { farmId: actor.farmId });
+}
+
+export async function listPartnerAdvances(
+  farmId: string,
+  options: { partnershipId?: string; partnerUserId?: string } = {}
+) {
+  const filter: Record<string, unknown> = { farm_id: farmId };
+  if (options.partnershipId) filter.partnership_id = options.partnershipId;
+  if (options.partnerUserId) filter.partner_user_id = options.partnerUserId;
+
+  const rows = await PartnerAdvance.find(filter)
+    .populate('partner_user_id', 'name phone')
+    .sort({ advance_date: -1, created_at: -1 })
+    .lean();
+
+  let totalAdvancePaise = 0;
+  let totalRepaidPaise = 0;
+  const serialized = rows.map((row) => {
+    const partnerObj = row.partner_user_id as unknown as { _id?: unknown; name?: string } | null;
+    if (row.status === 'posted' || row.status === 'reversed') {
+      if (row.kind === 'repayment') {
+        totalRepaidPaise += row.amount_paise;
+      } else {
+        totalAdvancePaise += row.amount_paise;
+      }
+    }
+    return {
+      ...row,
+      id: row._id.toString(),
+      partnership_id: row.partnership_id.toString(),
+      partner_user_id:
+        partnerObj && typeof partnerObj === 'object' && '_id' in partnerObj
+          ? String(partnerObj._id)
+          : row.partner_user_id.toString(),
+      partner_name:
+        partnerObj && typeof partnerObj === 'object' && 'name' in partnerObj
+          ? partnerObj.name ?? ''
+          : '',
+      cycle_id: row.cycle_id.toString(),
+      reversal_of: row.reversal_of ? row.reversal_of.toString() : null,
+      reversed_by_id: row.reversed_by_id ? row.reversed_by_id.toString() : null
+    };
+  });
+
+  return {
+    items: serialized,
+    total_advance_paise: totalAdvancePaise,
+    total_repaid_paise: totalRepaidPaise,
+    advance_outstanding_paise: Math.max(0, totalAdvancePaise - totalRepaidPaise)
+  };
+}
+
+export async function recordPartnerAdvance(
+  partnershipId: string,
+  input: {
+    client_uuid?: string;
+    kind: 'advance' | 'repayment';
+    amount_paise: number;
+    advance_date: string;
+    mode: 'cash' | 'upi' | 'bank';
+    reference?: string;
+    note?: string;
+  },
+  actor: { farmId: string | null; userId: string; ip?: string; userAgent?: string }
+) {
+  if (!mongoose.Types.ObjectId.isValid(partnershipId)) {
+    throw new AppError(404, 'NOT_FOUND', 'Partnership not found');
+  }
+  if (!Number.isInteger(input.amount_paise) || input.amount_paise <= 0) {
+    throw new AppError(400, 'VALIDATION_FAILED', 'Amount must be a positive integer in paise');
+  }
+
+  const advDate = parseDateInput(input.advance_date);
+  const session = await mongoose.startSession();
+  try {
+    session.startTransaction();
+
+    const pFilter: Record<string, unknown> = { _id: partnershipId };
+    if (actor.farmId) pFilter.farm_id = actor.farmId;
+    const partnership = await Partnership.findOne(pFilter).session(session);
+    if (!partnership) {
+      throw new AppError(404, 'NOT_FOUND', 'Partnership not found');
+    }
+    if (partnership.status === 'closed') {
+      throw new AppError(409, 'PARTNERSHIP_CLOSED', 'Closed partnership is read-only');
+    }
+
+    const farmIdStr = partnership.farm_id.toString();
+    if (input.client_uuid) {
+      const existing = await PartnerAdvance.findOne({
+        farm_id: farmIdStr,
+        client_uuid: input.client_uuid
+      })
+        .session(session)
+        .lean();
+      if (existing) {
+        await session.commitTransaction();
+        return { created: false, advance: { ...existing, id: existing._id.toString() } };
+      }
+    }
+
+    await assertDateNotPeriodLocked(farmIdStr, advDate, session);
+
+    const advDoc = new PartnerAdvance({
+      farm_id: partnership.farm_id,
+      partnership_id: partnership._id,
+      partner_user_id: partnership.partner_user_id,
+      cycle_id: partnership.cycle_id,
+      kind: input.kind,
+      amount_paise: input.amount_paise,
+      advance_date: advDate,
+      mode: input.mode,
+      reference: input.reference?.trim() ?? '',
+      note: input.note?.trim() ?? '',
+      status: 'posted',
+      is_reversal: false,
+      created_by: actor.userId,
+      ...(input.client_uuid ? { client_uuid: input.client_uuid } : {})
+    });
+
+    const narration =
+      input.kind === 'advance'
+        ? `Partner advance (${input.mode.toUpperCase()})${input.note?.trim() ? ` - ${input.note.trim()}` : ''}`
+        : `Partner advance repayment (${input.mode.toUpperCase()})${input.note?.trim() ? ` - ${input.note.trim()}` : ''}`;
+
+    const [ledgerEntry] = await postLedgerLines(
+      partnership._id.toString(),
+      [
+        {
+          farm_id: partnership.farm_id,
+          partnership_id: partnership._id,
+          entry_date: advDate,
+          type: input.kind === 'advance' ? 'cash_advance' : 'cash_received',
+          ref_type: 'partner_advance',
+          ref_id: advDoc._id,
+          debit_paise: input.kind === 'advance' ? input.amount_paise : 0,
+          credit_paise: input.kind === 'advance' ? 0 : input.amount_paise,
+          narration,
+          created_by: actor.userId,
+          is_reversal: false
+        }
+      ],
+      session
+    );
+
+    if (ledgerEntry) {
+      advDoc.ledger_entry_id = ledgerEntry._id;
+    }
+    await advDoc.save({ session });
+    await session.commitTransaction();
+
+    await recordAudit({
+      farmId: farmIdStr,
+      userId: actor.userId,
+      action: input.kind === 'advance' ? 'CREATE_PARTNER_ADVANCE' : 'REPAY_PARTNER_ADVANCE',
+      entity: 'partner_advances',
+      entityId: advDoc._id.toString(),
+      after: advDoc.toObject(),
+      source: 'farmer',
+      ip: actor.ip,
+      userAgent: actor.userAgent
+    });
+
+    return {
+      created: true,
+      advance: {
+        ...advDoc.toObject(),
+        id: advDoc._id.toString()
+      }
+    };
+  } catch (err) {
+    if (session.inTransaction()) await session.abortTransaction();
+    throw err;
+  } finally {
+    await session.endSession();
+  }
+}
+
+export async function reversePartnerAdvance(
+  advanceId: string,
+  reason: string,
+  actor: { farmId: string; userId: string; ip?: string; userAgent?: string }
+) {
+  if (!mongoose.Types.ObjectId.isValid(advanceId)) {
+    throw new AppError(404, 'NOT_FOUND', 'Partner advance not found');
+  }
+  const cleanReason = reason.trim();
+  if (!cleanReason) {
+    throw new AppError(400, 'VALIDATION_FAILED', 'Reversal reason is required', {
+      reason: 'Reversal reason is required'
+    });
+  }
+
+  const session = await mongoose.startSession();
+  try {
+    session.startTransaction();
+
+    const original = await PartnerAdvance.findOne({
+      _id: advanceId,
+      farm_id: actor.farmId
+    }).session(session);
+    if (!original) {
+      throw new AppError(404, 'NOT_FOUND', 'Partner advance not found');
+    }
+    if (original.status === 'reversed' || original.is_reversal) {
+      throw new AppError(409, 'ALREADY_REVERSED', 'This partner advance is already reversed');
+    }
+    if (original.status === 'void') {
+      throw new AppError(409, 'ALREADY_VOID', 'Cannot reverse a voided advance');
+    }
+
+    const revDate = normalizeUtcTodayDate();
+    await assertDateNotPeriodLocked(actor.farmId, revDate, session);
+
+    const reversalDoc = new PartnerAdvance({
+      farm_id: original.farm_id,
+      partnership_id: original.partnership_id,
+      partner_user_id: original.partner_user_id,
+      cycle_id: original.cycle_id,
+      kind: original.kind,
+      amount_paise: -original.amount_paise,
+      advance_date: revDate,
+      mode: original.mode,
+      reference: original.reference,
+      note: `Reversal: ${cleanReason}`,
+      status: 'posted',
+      is_reversal: true,
+      reversal_of: original._id,
+      created_by: actor.userId
+    });
+
+    const originalLedger = await PartnerLedger.find({
+      farm_id: actor.farmId,
+      ref_type: 'partner_advance',
+      ref_id: original._id,
+      status: { $ne: 'void' },
+      is_reversal: { $ne: true }
+    })
+      .session(session)
+      .lean();
+
+    if (originalLedger.length > 0) {
+      const revLines = buildReversalLines(originalLedger, cleanReason, actor.userId).map((l) => ({
+        ...l,
+        entry_date: revDate
+      }));
+      const [createdLedger] = await postLedgerLines(
+        original.partnership_id.toString(),
+        revLines,
+        session
+      );
+      if (createdLedger) reversalDoc.ledger_entry_id = createdLedger._id;
+    }
+
+    await reversalDoc.save({ session });
+    original.status = 'reversed';
+    original.reversed_by_id = reversalDoc._id;
+    original.reversed_at = new Date();
+    original.reversal_reason = cleanReason;
+    await original.save({ session });
+
+    await session.commitTransaction();
+
+    await recordAudit({
+      farmId: actor.farmId,
+      userId: actor.userId,
+      action: 'REVERSE_PARTNER_ADVANCE',
+      entity: 'partner_advances',
+      entityId: original._id.toString(),
+      after: {
+        original_id: original._id.toString(),
+        reversal_id: reversalDoc._id.toString(),
+        reason: cleanReason
+      },
+      source: 'farmer',
+      ip: actor.ip,
+      userAgent: actor.userAgent
+    });
+
+    return {
+      original: { ...original.toObject(), id: original._id.toString() },
+      reversal: { ...reversalDoc.toObject(), id: reversalDoc._id.toString() }
+    };
+  } catch (err) {
+    if (session.inTransaction()) await session.abortTransaction();
+    throw err;
+  } finally {
+    await session.endSession();
+  }
+}
+
+function normalizeUtcTodayDate(): Date {
+  const now = new Date();
+  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
 }

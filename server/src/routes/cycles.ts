@@ -1,13 +1,16 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { authenticate, requireCapability } from '../middleware/auth.js';
+import { authenticate, authorize, requireCapability } from '../middleware/auth.js';
+import { resolveWriteFarmId } from '../db/scope.js';
 import {
   closeCycle,
+  closeCropYear,
   createCycle,
   getCycleDetail,
   getCycleYears,
   getOrchardSummary,
   harvestCycle,
+  listCropYearClosings,
   listCycleSeasons,
   listCycles,
   updateCycle
@@ -203,6 +206,35 @@ router.get(
     const to = typeof req.query.to === 'string' ? req.query.to : undefined;
     const ledgers = await getCycleLedgers(req, String(req.params.id ?? ''), { from, to });
     ok(res, ledgers);
+  })
+);
+
+const closeCropYearBodySchema = z.object({
+  crop_year: z.coerce.number().int().min(2000).max(2100),
+  next_cycle_id: z.string().trim().nullable().optional().default(null),
+  note: z.string().trim().max(300).optional().default('')
+});
+
+router.get(
+  '/:id/year-end-closings',
+  requireCapability('cycle.read'),
+  asyncHandler(async (req, res) => {
+    const farmId = resolveWriteFarmId(req);
+    const rows = await listCropYearClosings(farmId, String(req.params.id ?? ''));
+    ok(res, rows);
+  })
+);
+
+router.post(
+  '/:id/year-end-close',
+  authorize('owner'),
+  asyncHandler(async (req, res) => {
+    const body = closeCropYearBodySchema.parse(req.body);
+    const result = await closeCropYear(req, {
+      ...body,
+      cycle_id: String(req.params.id ?? '')
+    });
+    ok(res, result, undefined, 201);
   })
 );
 

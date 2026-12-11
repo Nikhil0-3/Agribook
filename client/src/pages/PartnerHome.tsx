@@ -60,13 +60,27 @@ export default function PartnerHome() {
         <>
           {/* Hero Total Balance */}
           <Card variant="elevated" className="p-5 md:p-6 space-y-5">
-            <div className="rounded-card bg-brand-50 border border-brand-100 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+            <div
+              className={`rounded-card border p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 ${
+                totalBalance < 0
+                  ? 'bg-clay-50 border-clay/30'
+                  : 'bg-brand-50 border-brand-100'
+              }`}
+            >
               <div className="space-y-1.5">
                 <div className="flex items-center gap-2 flex-wrap">
-                  <span className="w-8 h-8 rounded-full bg-surface text-brand-700 flex items-center justify-center shrink-0">
+                  <span
+                    className={`w-8 h-8 rounded-full bg-surface flex items-center justify-center shrink-0 ${
+                      totalBalance < 0 ? 'text-clay' : 'text-brand-700'
+                    }`}
+                  >
                     <Wallet className="w-4 h-4" aria-hidden="true" />
                   </span>
-                  <div className="text-caption font-semibold text-brand-800 uppercase tracking-wide">
+                  <div
+                    className={`text-caption font-semibold uppercase tracking-wide ${
+                      totalBalance < 0 ? 'text-clay' : 'text-brand-800'
+                    }`}
+                  >
                     {t('partnerApp.totalBalanceLabel')}
                   </div>
                   <UpdatingBadge
@@ -77,7 +91,11 @@ export default function PartnerHome() {
                     dataUpdatedAt={dataUpdatedAt}
                   />
                 </div>
-                <div className="text-[32px] sm:text-[36px] leading-tight tracking-[-0.02em] font-bold text-ink-900 tabular-nums">
+                <div
+                  className={`text-[32px] sm:text-[36px] leading-tight tracking-[-0.02em] font-bold tabular-nums ${
+                    totalBalance < 0 ? 'text-clay' : 'text-ink-900'
+                  }`}
+                >
                   {formatINR(Math.abs(totalBalance))}
                 </div>
                 <p
@@ -85,12 +103,20 @@ export default function PartnerHome() {
                     totalBalance > 0
                       ? 'text-brand-800'
                       : totalBalance < 0
-                        ? 'text-amber-600'
+                        ? 'text-clay'
                         : 'text-ink-700'
                   }`}
                 >
                   {balanceSentence}
                 </p>
+                {((overview as { advance_outstanding_paise?: number } | undefined)?.advance_outstanding_paise ?? 0) > 0 ? (
+                  <p className="text-xs font-semibold text-amber-600 tabular-nums">
+                    {t('ledger.advanceOutstanding')}:{' '}
+                    {formatINR(
+                      (overview as { advance_outstanding_paise?: number }).advance_outstanding_paise ?? 0
+                    )}
+                  </p>
+                ) : null}
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <Button
@@ -209,12 +235,20 @@ export default function PartnerHome() {
                           {t('partnerApp.shareBadge', { pct: item.revenue_share_pct })}
                         </Badge>
                         <div className="text-right">
-                          <div className="text-caption text-ink-500">
+                          <div
+                            className={`text-caption ${
+                              cycBalance < 0 ? 'text-clay font-medium' : 'text-ink-500'
+                            }`}
+                          >
                             {cycBalance >= 0
                               ? t('partnerApp.cycleFarmerPays')
                               : t('partnerApp.cycleYouPay')}
                           </div>
-                          <div className="text-sm font-bold text-ink-900 tabular-nums">
+                          <div
+                            className={`text-sm font-bold tabular-nums ${
+                              cycBalance < 0 ? 'text-clay' : 'text-ink-900'
+                            }`}
+                          >
                             {formatINR(Math.abs(cycBalance))}
                           </div>
                         </div>

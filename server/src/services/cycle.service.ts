@@ -4,10 +4,14 @@ import Attendance from '../db/models/Attendance.js';
 import ChangeRequest from '../db/models/ChangeRequest.js';
 import Crop from '../db/models/Crop.js';
 import CropCycle from '../db/models/CropCycle.js';
+import CropYearClosing from '../db/models/CropYearClosing.js';
 import Expense from '../db/models/Expense.js';
+import Farm from '../db/models/Farm.js';
+import PartnerLedger from '../db/models/PartnerLedger.js';
 import Partnership from '../db/models/Partnership.js';
 import Plot from '../db/models/Plot.js';
 import Sale from '../db/models/Sale.js';
+import SplitRule from '../db/models/SplitRule.js';
 import {
   assertPartnerCycleAccess,
   getAggregateFarmMatch,
@@ -19,11 +23,15 @@ import {
 } from '../db/scope.js';
 import {
   buildOrchardSummaryMetrics,
+  cropYearDateRange,
   type OrchardSummaryMetrics,
   type OrchardYearMetrics
 } from '../utils/cropYear.js';
 import { AppError } from '../utils/errors.js';
 import { buildMeta, parseDateInput, parsePagination } from '../utils/pagination.js';
+import { recordAudit } from './auditService.js';
+import { postLedgerLines } from './ledger.service.js';
+import { createPeriodLock } from './periodLock.service.js';
 import { assertNoActivePhiWindow } from './spray.service.js';
 
 export interface CycleCreateInput {
@@ -204,7 +212,7 @@ export async function listCycles(req: Request) {
                   $and: [
                     { $eq: ['$farm_id', '$$fid'] },
                     { $eq: ['$cycle_id', '$$cid'] },
-                    { $ne: ['$status', 'void'] }
+                    { $in: ['$status', ['posted', 'reversed']] }
                   ]
                 }
               }
@@ -225,7 +233,7 @@ export async function listCycles(req: Request) {
                   $and: [
                     { $eq: ['$farm_id', '$$fid'] },
                     { $eq: ['$cycle_id', '$$cid'] },
-                    { $ne: ['$status', 'void'] }
+                    { $in: ['$status', ['posted', 'reversed']] }
                   ]
                 }
               }
@@ -329,7 +337,7 @@ export async function getCycleDetail(req: Request, cycleId: string) {
                 $and: [
                   { $eq: ['$farm_id', '$$fid'] },
                   { $eq: ['$cycle_id', '$$cid'] },
-                  { $ne: ['$status', 'void'] }
+                  { $in: ['$status', ['posted', 'reversed']] }
                 ]
               }
             }
@@ -423,7 +431,7 @@ export async function getCycleDetail(req: Request, cycleId: string) {
                 $and: [
                   { $eq: ['$farm_id', '$$fid'] },
                   { $eq: ['$cycle_id', '$$cid'] },
-                  { $ne: ['$status', 'void'] }
+                  { $in: ['$status', ['posted', 'reversed']] }
                 ]
               }
             }
@@ -474,7 +482,7 @@ export async function getCycleDetail(req: Request, cycleId: string) {
                 $and: [
                   { $eq: ['$farm_id', '$$fid'] },
                   { $eq: ['$cycle_id', '$$cid'] },
-                  { $ne: ['$status', 'void'] }
+                  { $in: ['$status', ['posted', 'reversed']] }
                 ]
               }
             }
@@ -954,7 +962,7 @@ export async function getCycleYearsByScope(
                 $and: [
                   { $eq: ['$farm_id', '$$fid'] },
                   { $eq: ['$cycle_id', '$$cid'] },
-                  { $ne: ['$status', 'void'] }
+                  { $in: ['$status', ['posted', 'reversed']] }
                 ]
               }
             }
@@ -1034,7 +1042,7 @@ export async function getCycleYearsByScope(
                 $and: [
                   { $eq: ['$farm_id', '$$fid'] },
                   { $eq: ['$cycle_id', '$$cid'] },
-                  { $ne: ['$status', 'void'] }
+                  { $in: ['$status', ['posted', 'reversed']] }
                 ]
               }
             }
@@ -1167,4 +1175,374 @@ export async function getOrchardSummary(
 ): Promise<OrchardSummaryMetrics> {
   const years = await getCycleYears(req, cycleId);
   return buildOrchardSummaryMetrics(years);
+}
+
+export async function listCropYearClosings(farmId: string, cycleId?: string) {
+  const filter: Record<string, unknown> = { farm_id: farmId };
+  if (cycleId && mongoose.Types.ObjectId.isValid(cycleId)) {
+    filter.cycle_id = cycleId;
+  }
+  const rows = await CropYearClosing.find(filter)
+    .populate('lock_id', 'is_active lock_date label')
+    .sort({ crop_year: -1, closed_at: -1 })
+    .lean();
+
+  return rows.map((r) => {
+    const lockObj = r.lock_id as unknown as {
+      _id?: unknown;
+      is_active?: boolean;
+      lock_date?: Date;
+      label?: string;
+    } | null;
+    return {
+      ...r,
+      id: r._id.toString(),
+      farm_id: r.farm_id.toString(),
+      cycle_id: r.cycle_id ? r.cycle_id.toString() : null,
+      next_cycle_id: r.next_cycle_id ? r.next_cycle_id.toString() : null,
+      lock_id: lockObj && typeof lockObj === 'object' && '_id' in lockObj ? String(lockObj._id) : r.lock_id.toString(),
+      lock_active: lockObj && typeof lockObj === 'object' ? Boolean(lockObj.is_active) : true
+    };
+  });
+}
+
+export async function closeCropYear(
+  req: Request,
+  input: {
+    crop_year: number;
+    cycle_id?: string | null;
+    next_cycle_id?: string | null;
+    note?: string;
+  }
+) {
+  const scope = getScope(req);
+  const farmId = resolveWriteFarmId(req);
+  const farm = await Farm.findById(farmId).select('settings.orchard_year_start_month name').lean();
+  if (!farm) {
+    throw new AppError(404, 'NOT_FOUND', 'Farm not found');
+  }
+
+  const startMonth = farm.settings?.orchard_year_start_month ?? 4;
+  const { start: yearStart, end: nextYearStart } = cropYearDateRange(input.crop_year, startMonth);
+  const closingDate = new Date(nextYearStart.getTime() - 86_400_000);
+  const closingDateYmd = closingDate.toISOString().slice(0, 10);
+  const nextYearStartYmd = nextYearStart.toISOString().slice(0, 10);
+
+  if (input.cycle_id && !mongoose.Types.ObjectId.isValid(input.cycle_id)) {
+    throw new AppError(404, 'NOT_FOUND', 'Cycle not found');
+  }
+  if (input.next_cycle_id && !mongoose.Types.ObjectId.isValid(input.next_cycle_id)) {
+    throw new AppError(404, 'NOT_FOUND', 'Target next crop cycle not found');
+  }
+
+  const existingClose = await CropYearClosing.findOne({
+    farm_id: farmId,
+    crop_year: input.crop_year,
+    cycle_id: input.cycle_id ? new mongoose.Types.ObjectId(input.cycle_id) : null
+  }).lean();
+  if (existingClose) {
+    throw new AppError(
+      409,
+      'YEAR_ALREADY_CLOSED',
+      `Crop year ${input.crop_year} has already been closed`
+    );
+  }
+
+  const session = await mongoose.startSession();
+  try {
+    session.startTransaction();
+
+    let sourceCycle = null;
+    if (input.cycle_id) {
+      sourceCycle = await CropCycle.findOne({ _id: input.cycle_id, farm_id: farmId }).session(session);
+      if (!sourceCycle) {
+        throw new AppError(404, 'NOT_FOUND', 'Source crop cycle not found');
+      }
+    }
+
+    let nextCycle = null;
+    if (input.next_cycle_id) {
+      nextCycle = await CropCycle.findOne({ _id: input.next_cycle_id, farm_id: farmId }).session(session);
+      if (!nextCycle) {
+        throw new AppError(404, 'NOT_FOUND', 'Next year crop cycle not found');
+      }
+      if (nextCycle.status === 'settled') {
+        throw new AppError(409, 'CYCLE_SETTLED', 'Target next year cycle is already settled');
+      }
+    }
+
+    const expMatch: Record<string, unknown> = {
+      farm_id: new mongoose.Types.ObjectId(farmId),
+      status: { $in: ['posted', 'reversed'] },
+      $or: [
+        { crop_year: input.crop_year },
+        { expense_date: { $gte: yearStart, $lt: nextYearStart } }
+      ]
+    };
+    const saleMatch: Record<string, unknown> = {
+      farm_id: new mongoose.Types.ObjectId(farmId),
+      status: { $ne: 'void' },
+      $or: [
+        { crop_year: input.crop_year },
+        { sale_date: { $gte: yearStart, $lt: nextYearStart } }
+      ]
+    };
+    if (sourceCycle) {
+      expMatch.cycle_id = sourceCycle._id;
+      saleMatch.cycle_id = sourceCycle._id;
+    }
+
+    const [expTotals, saleTotals] = await Promise.all([
+      Expense.aggregate<{ total: number }>([
+        { $match: expMatch },
+        { $group: { _id: null, total: { $sum: '$amount_paise' } } }
+      ]).session(session),
+      Sale.aggregate<{ total: number }>([
+        { $match: saleMatch },
+        { $group: { _id: null, total: { $sum: '$net_paise' } } }
+      ]).session(session)
+    ]);
+
+    const totalExpensePaise = expTotals[0]?.total ?? 0;
+    const totalRevenuePaise = saleTotals[0]?.total ?? 0;
+    const netPaise = totalRevenuePaise - totalExpensePaise;
+
+    const shortNextYear = String((input.crop_year + 1) % 100).padStart(2, '0');
+    const yearLabel = `Crop Year ${input.crop_year}-${shortNextYear}`;
+
+    const lock = await createPeriodLock(
+      {
+        scope_type: 'year',
+        label: yearLabel,
+        lock_date: closingDateYmd,
+        crop_year: input.crop_year,
+        note: input.note?.trim() || `Year-end close (${yearLabel})`
+      },
+      {
+        farmId,
+        userId: scope.userId,
+        ip: req.ip,
+        userAgent: req.get('user-agent') ?? ''
+      },
+      session
+    );
+
+    const partnershipFilter: Record<string, unknown> = {
+      farm_id: farmId,
+      status: { $ne: 'closed' }
+    };
+    if (sourceCycle) {
+      partnershipFilter.cycle_id = sourceCycle._id;
+    }
+    const openPartnerships = await Partnership.find(partnershipFilter).session(session);
+
+    const carriedBalances: Array<{
+      partnership_id: mongoose.Types.ObjectId;
+      next_partnership_id: mongoose.Types.ObjectId | null;
+      partner_user_id: mongoose.Types.ObjectId;
+      partner_name: string;
+      balance_paise: number;
+      closing_entry_id: mongoose.Types.ObjectId | null;
+      opening_entry_id: mongoose.Types.ObjectId | null;
+    }> = [];
+
+    for (const p of openPartnerships) {
+      const ledgerLines = await PartnerLedger.find({
+        farm_id: farmId,
+        partnership_id: p._id,
+        status: { $ne: 'void' },
+        entry_date: { $lt: nextYearStart }
+      })
+        .session(session)
+        .lean();
+
+      const bal = ledgerLines.reduce((sum, l) => sum + l.credit_paise - l.debit_paise, 0);
+      let closingEntryId: mongoose.Types.ObjectId | null = null;
+      let openingEntryId: mongoose.Types.ObjectId | null = null;
+      let nextPartnershipId: mongoose.Types.ObjectId | null = null;
+
+      if (nextCycle && bal !== 0) {
+        let targetPartnership = await Partnership.findOne({
+          farm_id: farmId,
+          cycle_id: nextCycle._id,
+          partner_user_id: p.partner_user_id
+        }).session(session);
+
+        if (!targetPartnership) {
+          targetPartnership = new Partnership({
+            farm_id: farmId,
+            cycle_id: nextCycle._id,
+            partner_user_id: p.partner_user_id,
+            partner_name: p.partner_name,
+            revenue_share_pct: p.revenue_share_pct,
+            start_date: nextYearStart,
+            status: 'active',
+            approval_required: p.approval_required
+          });
+          await targetPartnership.save({ session });
+          if (!nextCycle.has_partnership) {
+            nextCycle.has_partnership = true;
+            await nextCycle.save({ session });
+          }
+          const oldRules = await SplitRule.find({
+            partnership_id: p._id,
+            effective_to: null
+          })
+            .session(session)
+            .lean();
+          if (oldRules.length > 0) {
+            await SplitRule.insertMany(
+              oldRules.map((r) => ({
+                farm_id: r.farm_id,
+                partnership_id: targetPartnership!._id,
+                category_id: r.category_id,
+                bearer: r.bearer,
+                farmer_pct: r.farmer_pct,
+                partner_pct: r.partner_pct,
+                effective_from: nextYearStart,
+                effective_to: null,
+                version: 1,
+                reason: `Carried forward from ${yearLabel}`,
+                created_by: scope.userId
+              })),
+              { session }
+            );
+          }
+        }
+        nextPartnershipId = targetPartnership._id;
+
+        // Clear closing partnership's balance on closingDate and open next partnership on nextYearStart
+        const absBal = Math.abs(bal);
+        const [closingEntry] = await postLedgerLines(
+          p._id.toString(),
+          [
+            {
+              farm_id: p.farm_id,
+              partnership_id: p._id,
+              entry_date: closingDate,
+              type: 'adjustment',
+              ref_type: 'year_close',
+              ref_id: nextCycle._id,
+              debit_paise: bal > 0 ? absBal : 0,
+              credit_paise: bal < 0 ? absBal : 0,
+              narration: `Year-end closing carry-forward from ${yearLabel} to ${nextYearStartYmd}`,
+              created_by: scope.userId,
+              is_reversal: false
+            }
+          ],
+          session
+        );
+        closingEntryId = closingEntry?._id ?? null;
+
+        const [openingEntry] = await postLedgerLines(
+          targetPartnership._id.toString(),
+          [
+            {
+              farm_id: targetPartnership.farm_id,
+              partnership_id: targetPartnership._id,
+              entry_date: nextYearStart,
+              type: 'opening_balance',
+              ref_type: 'year_close',
+              ref_id: p._id,
+              debit_paise: bal < 0 ? absBal : 0,
+              credit_paise: bal > 0 ? absBal : 0,
+              narration: `Opening balance carried forward from ${yearLabel}`,
+              created_by: scope.userId,
+              is_reversal: false
+            }
+          ],
+          session
+        );
+        openingEntryId = openingEntry?._id ?? null;
+
+        targetPartnership.opening_balance_set = true;
+        targetPartnership.opening_balance_paise = bal;
+        targetPartnership.opening_balance_date = nextYearStart;
+        targetPartnership.opening_balance_note = `Carried forward from ${yearLabel}`;
+        await targetPartnership.save({ session });
+      }
+
+      carriedBalances.push({
+        partnership_id: p._id,
+        next_partnership_id: nextPartnershipId,
+        partner_user_id: p.partner_user_id,
+        partner_name: p.partner_name,
+        balance_paise: bal,
+        closing_entry_id: closingEntryId,
+        opening_entry_id: openingEntryId
+      });
+    }
+
+    const closingDoc = new CropYearClosing({
+      farm_id: farmId,
+      crop_year: input.crop_year,
+      cycle_id: sourceCycle?._id ?? null,
+      next_cycle_id: nextCycle?._id ?? null,
+      lock_id: new mongoose.Types.ObjectId(lock.id),
+      closing_date: closingDate,
+      next_year_start_date: nextYearStart,
+      total_revenue_paise: totalRevenuePaise,
+      total_expense_paise: totalExpensePaise,
+      net_paise: netPaise,
+      carried_balances: carriedBalances,
+      note: input.note?.trim() ?? '',
+      closed_by: scope.userId,
+      closed_at: new Date()
+    });
+    await closingDoc.save({ session });
+
+    await session.commitTransaction();
+
+    await recordAudit({
+      farmId,
+      userId: scope.userId,
+      action: 'CLOSE_CROP_YEAR',
+      entity: 'crop_year_closings',
+      entityId: closingDoc._id.toString(),
+      after: {
+        crop_year: input.crop_year,
+        label: yearLabel,
+        lock_id: lock.id,
+        closing_date: closingDateYmd,
+        next_year_start_date: nextYearStartYmd,
+        cycle_id: sourceCycle?._id?.toString() ?? null,
+        next_cycle_id: nextCycle?._id?.toString() ?? null,
+        carried_balances: carriedBalances.map((cb) => ({
+          partnership_id: cb.partnership_id.toString(),
+          next_partnership_id: cb.next_partnership_id?.toString() ?? null,
+          partner_name: cb.partner_name,
+          balance_paise: cb.balance_paise
+        }))
+      },
+      source: 'farmer',
+      ip: req.ip,
+      userAgent: req.get('user-agent') ?? ''
+    });
+
+    return {
+      id: closingDoc._id.toString(),
+      crop_year: input.crop_year,
+      label: yearLabel,
+      closing_date: closingDateYmd,
+      next_year_start_date: nextYearStartYmd,
+      lock,
+      total_revenue_paise: totalRevenuePaise,
+      total_expense_paise: totalExpensePaise,
+      net_paise: netPaise,
+      carried_balances: carriedBalances.map((cb) => ({
+        partnership_id: cb.partnership_id.toString(),
+        next_partnership_id: cb.next_partnership_id?.toString() ?? null,
+        partner_user_id: cb.partner_user_id.toString(),
+        partner_name: cb.partner_name,
+        balance_paise: cb.balance_paise,
+        closing_entry_id: cb.closing_entry_id?.toString() ?? null,
+        opening_entry_id: cb.opening_entry_id?.toString() ?? null
+      }))
+    };
+  } catch (err) {
+    if (session.inTransaction()) await session.abortTransaction();
+    throw err;
+  } finally {
+    await session.endSession();
+  }
 }

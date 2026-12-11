@@ -95,7 +95,23 @@ export interface WorkerPaymentItem {
   covers_from: string | null;
   covers_to: string | null;
   notes: string;
-  status: 'draft' | 'posted' | 'void';
+  status: 'draft' | 'posted' | 'reversed' | 'void';
+  is_reversal?: boolean;
+  reversal_of?: string | null;
+  reversed_by_id?: string | null;
+  reversal_reason?: string;
+}
+
+export interface WorkerRateItem {
+  id: string;
+  worker_id: string;
+  effective_from: string;
+  wage_type: 'daily' | 'hourly' | 'piece';
+  daily_rate_paise: number;
+  hourly_rate_paise: number;
+  piece_rate_paise: number;
+  note: string;
+  created_at: string;
 }
 
 export interface WorkerFormPayload {
@@ -109,6 +125,8 @@ export interface WorkerFormPayload {
   hourly_rate_paise: number;
   piece_rate_paise: number;
   joining_date?: string | null;
+  rate_effective_from?: string;
+  rate_note?: string;
 }
 
 export function useWorkers() {
@@ -372,6 +390,69 @@ export function useVoidWorkerPayment() {
       void queryClient.invalidateQueries({ queryKey: ['worker-ledger'] });
       void queryClient.invalidateQueries({ queryKey: ['worker-payments'] });
       void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+    }
+  });
+}
+
+export function useReverseWorkerPayment() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (params: { id: string; reason: string; reversal_date?: string }) => {
+      const res = await apiClient.post<
+        ApiEnvelope<{
+          original: WorkerPaymentItem;
+          reversal: WorkerPaymentItem;
+          balance: { wages_earned_paise: number; payments_made_paise: number; balance_paise: number; advances_outstanding_paise: number };
+        }>
+      >(`/worker-payments/${params.id}/reverse`, {
+        reason: params.reason,
+        ...(params.reversal_date ? { reversal_date: params.reversal_date } : {})
+      });
+      return res.data.data;
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['workers'] });
+      void queryClient.invalidateQueries({ queryKey: ['worker'] });
+      void queryClient.invalidateQueries({ queryKey: ['worker-ledger'] });
+      void queryClient.invalidateQueries({ queryKey: ['worker-payments'] });
+      void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+    }
+  });
+}
+
+export function useWorkerRates(workerId: string | undefined) {
+  return useQuery({
+    queryKey: ['worker-rates', workerId],
+    enabled: Boolean(workerId),
+    queryFn: async () => {
+      const res = await apiClient.get<ApiEnvelope<WorkerRateItem[]>>(`/workers/${workerId}/rates`);
+      return res.data.data;
+    }
+  });
+}
+
+export function useAddWorkerRate(workerId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (payload: {
+      effective_from: string;
+      wage_type: 'daily' | 'hourly' | 'piece';
+      daily_rate_paise: number;
+      hourly_rate_paise: number;
+      piece_rate_paise: number;
+      note?: string;
+    }) => {
+      const res = await apiClient.post<ApiEnvelope<WorkerRateItem>>(
+        `/workers/${workerId}/rates`,
+        payload
+      );
+      return res.data.data;
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['worker-rates', workerId] });
+      void queryClient.invalidateQueries({ queryKey: ['workers'] });
+      void queryClient.invalidateQueries({ queryKey: ['worker', workerId] });
+      void queryClient.invalidateQueries({ queryKey: ['worker-ledger', workerId] });
     }
   });
 }

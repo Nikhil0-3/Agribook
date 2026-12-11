@@ -16,7 +16,15 @@ import {
   requireCapabilityOrPartner
 } from '../middleware/auth.js';
 import {
+  commitExpenseCsvImport,
+  confirmPendingExpense,
   createExpense,
+  createSharedAreaExpenses,
+  findDuplicateExpenseMatches,
+  previewAreaSplitForFarm,
+  previewExpenseCsvImport,
+  rejectPendingExpense,
+  reverseExpense,
   updateExpense,
   voidExpense,
   type ServiceActor
@@ -36,6 +44,50 @@ const voidRequiredSchema = z.object({
 
 const voidOptionalSchema = z.object({
   reason: z.string().trim().min(1).optional()
+});
+
+const reverseSchema = z.object({
+  reason: z.string().trim().min(1, 'Reversal reason is required'),
+  reversal_date: z.string().trim().optional()
+});
+
+const rejectSchema = z.object({
+  reason: z.string().trim().min(1, 'Rejection reason is required')
+});
+
+const csvImportSchema = z.object({
+  cycle_id: z.string().trim().min(1, 'Cycle ID is required'),
+  csv_text: z.string().min(1, 'CSV content is required')
+});
+
+const areaPreviewSchema = z.object({
+  amount_paise: z.coerce.number().int().positive('Amount must be positive integer paise'),
+  cycle_ids: z.array(z.string().trim().min(1)).optional(),
+  custom_plots: z
+    .array(
+      z.object({
+        cycle_id: z.string().optional(),
+        plot_id: z.string().optional(),
+        plot_name: z.string().trim().min(1),
+        area: z.coerce.number().positive(),
+        area_unit: z.enum(['guntha', 'acre', 'hectare']).default('acre')
+      })
+    )
+    .optional()
+});
+
+const sharedAreaCreateSchema = z.object({
+  client_uuid: z.string().trim().min(1).optional(),
+  cycle_ids: z.array(z.string().trim().min(1)).min(1, 'Select at least one crop cycle'),
+  category_id: z.string().trim().min(1, 'Category ID is required'),
+  amount_paise: z.coerce.number().int().positive('Amount must be positive integer paise'),
+  expense_date: z.string().trim().min(1, 'Expense date is required'),
+  paid_by_user_id: z.string().trim().optional(),
+  paid_from: z.enum(['cash', 'bank', 'upi', 'credit']).optional().default('cash'),
+  description: z.string().optional().default(''),
+  vendor_name: z.string().optional().default(''),
+  bill_no: z.string().optional().default(''),
+  payment_ref: z.string().optional().default('')
 });
 
 interface PopulatedRef {
@@ -197,7 +249,91 @@ router.post(
       return;
     }
     const result = await createExpense(normalizedInput, actor);
-    ok(res, result.expense, undefined, result.created ? 201 : 200);
+    const responseData = result.duplicate_warning
+      ? { ...result.expense, duplicate_warning: result.duplicate_warning }
+      : result.expense;
+    ok(res, responseData, undefined, result.created ? 201 : 200);
+  })
+);
+
+router.get(
+  '/check-duplicate',
+  requireCapability('expense.read'),
+  asyncHandler(async (req, res) => {
+    const farmId = resolveWriteFarmId(req);
+    const cycleId = typeof req.query.cycle_id === 'string' ? req.query.cycle_id : '';
+    const categoryId = typeof req.query.category_id === 'string' ? req.query.category_id : '';
+    const amountPaise = Number(req.query.amount_paise ?? 0);
+    const expenseDateStr = typeof req.query.expense_date === 'string' ? req.query.expense_date : '';
+    const excludeId = typeof req.query.exclude_id === 'string' ? req.query.exclude_id : undefined;
+
+    if (!cycleId || !categoryId || !Number.isInteger(amountPaise) || amountPaise <= 0 || !expenseDateStr) {
+      ok(res, { duplicate: false, matches: [] });
+      return;
+    }
+
+    const matches = await findDuplicateExpenseMatches({
+      farmId,
+      cycleId,
+      categoryId,
+      amountPaise,
+      expenseDate: parseDateInput(expenseDateStr),
+      excludeId
+    });
+    ok(res, { duplicate: matches.length > 0, matches });
+  })
+);
+
+router.post(
+  '/import/preview',
+  requireCapability('expense.write'),
+  asyncHandler(async (req, res) => {
+    const actor = buildActor(req);
+    const body = csvImportSchema.parse(req.body);
+    const preview = await previewExpenseCsvImport(body.csv_text, body.cycle_id, actor);
+    ok(res, preview);
+  })
+);
+
+router.post(
+  '/import/commit',
+  requireCapability('expense.write'),
+  asyncHandler(async (req, res) => {
+    const actor = buildActor(req);
+    const body = csvImportSchema.parse(req.body);
+    const result = await commitExpenseCsvImport(body.csv_text, body.cycle_id, actor);
+    ok(res, result, undefined, 201);
+  })
+);
+
+router.post(
+  '/preview-area-split',
+  requireCapabilityOrPartner('expense.write'),
+  asyncHandler(async (req, res) => {
+    const farmId = resolveWriteFarmId(req);
+    const body = areaPreviewSchema.parse(req.body);
+    const shares = await previewAreaSplitForFarm(farmId, body);
+    ok(res, {
+      total_paise: body.amount_paise,
+      shares
+    });
+  })
+);
+
+router.post(
+  '/shared-area',
+  requireCapability('expense.write'),
+  asyncHandler(async (req, res) => {
+    const actor = buildActor(req);
+    const body = sharedAreaCreateSchema.parse(req.body);
+    const result = await createSharedAreaExpenses(
+      {
+        ...body,
+        paid_by_user_id: body.paid_by_user_id || actor.userId
+      },
+      actor
+    );
+    ok(res, result, undefined, 201);
   })
 );
 
@@ -320,6 +456,40 @@ router.delete(
     }
     const expense = await voidExpense(expenseId, reason, actor);
     ok(res, expense);
+  })
+);
+
+router.post(
+  '/:id/reverse',
+  requireCapability('expense.write'),
+  asyncHandler(async (req, res) => {
+    const actor = buildActor(req);
+    const body = reverseSchema.parse(req.body);
+    const result = await reverseExpense(String(req.params.id ?? ''), body.reason, actor, {
+      reversal_date: body.reversal_date
+    });
+    ok(res, result, undefined, 201);
+  })
+);
+
+router.post(
+  '/:id/confirm',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    const actor = buildActor(req);
+    const confirmed = await confirmPendingExpense(String(req.params.id ?? ''), actor);
+    ok(res, confirmed);
+  })
+);
+
+router.post(
+  '/:id/reject',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    const actor = buildActor(req);
+    const { reason } = rejectSchema.parse(req.body ?? {});
+    const rejected = await rejectPendingExpense(String(req.params.id ?? ''), reason, actor);
+    ok(res, rejected);
   })
 );
 

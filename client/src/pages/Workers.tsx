@@ -212,6 +212,12 @@ export default function Workers() {
                           ? t('workersPage.advanceOutstanding')
                           : t('workersPage.settled')}
                     </Badge>
+                    {(worker.advances_outstanding_paise ?? 0) > 0 && !isAdvance ? (
+                      <div className="text-[11px] font-medium text-amber-600 tabular-nums mt-0.5">
+                        {t('workersPage.advanceOutstandingLabel')}:{' '}
+                        {formatINR(worker.advances_outstanding_paise)}
+                      </div>
+                    ) : null}
                   </div>
                 </div>
 

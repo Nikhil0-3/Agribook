@@ -405,13 +405,35 @@ All `/api/v1/market/*` mandi endpoints return `503 MARKET_NOT_CONFIGURED` when `
   - Streams A4 (`12mm` margins) `application/pdf` generated via `pdfkit` for English (`?lang=en`, default), with right-aligned money columns, page-numbered footer, generation date, optional `?labels=` dictionary overrides, `?download=1`, and writes a `GENERATE_REPORT_PDF` audit row. When `?lang=mr`, returns HTTP `409 PDF_NOT_AVAILABLE_IN_LANGUAGE` with `error.fields.print_url` and `error.fields.print_html_url` rather than shipping broken PDFKit Devanagari glyph ordering. Supports verified `?share_token=` scoped to the exact PDF path.
 - `GET /api/v1/reports/cycle/:id/print`, `GET /api/v1/reports/partner/:id/print`, `GET /api/v1/reports/worker/:id/print`, `GET /api/v1/reports/receivables/print`, `GET /api/v1/reports/orchard/print?cycle_id=`, `GET /api/v1/reports/orchards/print`
   - Serves standalone A4 print-ready HTML (`text/html; charset=utf-8`) for browser Print → Save as PDF with native Devanagari script shaping (`?lang=mr` default or `?lang=en`), optional `?labels=` / `?from=` / `?to=`, and verified `?share_token=` support.
+- `GET /api/v1/reports/settlement-receipt/:partnershipId/pdf` & `GET /api/v1/reports/settlement-receipt/:partnershipId/print` (`report.read | partnership.read`, optional `?settlement_id=&lang=en|mr`)
+  - Generates a one-page Settlement Receipt (English PDF via `pdfkit` or Marathi/English print HTML) containing farmer & partner names, amount in figures and Indian words, period covered, attestation state, and both signature blocks.
 - `POST /api/v1/reports/share-link` (`report.read | cycle.read | partnership.read | worker.read | sale.read`)
   - Supports `type`: `cycle | partner | worker | receivables | orchard` and `lang`: `en | mr`. Generates a 7-day path-locked `share_token` URL pointing to `.pdf` for `lang=en` and `/print` HTML for `lang=mr` for sharing via WhatsApp (`wa.me`).
 
 ## Farm Settings & Export
 
 - `GET /api/v1/farms/current` (`farm.manage`) & `PATCH /api/v1/farms/current` (`settings.manage`)
-  - Read or update farm metadata and `settings` (`day_hours`, `overtime_multiplier`, `labour_advance_limit_paise`, `transport_as_deduction`, `worker_self_mark`, `mandi_transport_paise_per_qtl_km`, `road_distance_factor`, `orchard_year_start_month`).
+  - Read or update farm metadata and `settings` (`day_hours`, `overtime_multiplier`, `labour_advance_limit_paise`, `transport_as_deduction`, `worker_self_mark`, `mandi_transport_paise_per_qtl_km`, `road_distance_factor`, `orchard_year_start_month`, `expense_approval_threshold_paise`).
+- `GET /api/v1/farms/current/period-locks` (`authenticated`), `POST /api/v1/farms/current/period-locks` (`owner`), & `POST /api/v1/farms/current/period-locks/:id/unlock` (`owner`)
+  - List, create (month/season/year), or unlock period locks. Dated entries on or before an active lock date fail with `409 PERIOD_LOCKED`. Unlocking requires a reason and writes an `UNLOCK_PERIOD` audit row.
+- `GET /api/v1/farms/current/year-end-closings` (`owner`), `POST /api/v1/farms/current/year-end-close` (`owner`), `GET /api/v1/cycles/:id/year-end-closings` (`cycle.read`), & `POST /api/v1/cycles/:id/year-end-close` (`owner`)
+  - Close a crop year, lock the closed year via `period_locks`, and carry forward open partner balances into the next year as explicit `opening_balance` entries.
+- `GET /api/v1/expenses/check-duplicate?cycle_id=&category_id=&amount_paise=&expense_date=` (`expense.read`)
+  - Non-blocking warning check for matching non-void expenses with the same cycle, category, date, and amount. `POST /api/v1/expenses` also returns `duplicate_warning` when matched.
+- `POST /api/v1/expenses/import/preview` & `POST /api/v1/expenses/import/commit` (`expense.write`)
+  - Validate and atomically import expenses from CSV columns `date,category,amount,paid_by,note`; rejects the entire file if any row fails validation or hits a locked period.
+- `POST /api/v1/expenses/preview-area-split` (`expense.write`) & `POST /api/v1/expenses/shared-area` (`expense.write`)
+  - Preview and atomically post a shared expense allocated proportionally by normalized plot area using exact integer-paise largest-remainder rounding.
+- `POST /api/v1/expenses/:id/confirm` & `POST /api/v1/expenses/:id/reject` (`authenticated`, other party only)
+  - Second-party confirmation/rejection for high-value expenses above `expense_approval_threshold_paise` (default `1000000` paise / Rs 10,000), held as `status: "pending"` and excluded from balances until confirmed.
+- `POST /api/v1/expenses/:id/reverse` (`expense.write`), `POST /api/v1/sales/:id/reverse` & `POST /api/v1/revenue/:id/reverse` (`sale.write`), `POST /api/v1/payments/:id/reverse` (`payment.write`)
+  - Creates an equal-and-opposite entry linked via `reversal_of` and marks the original `status: "reversed"` (and reverses linked partner ledger lines cleanly). Editing posted entries is blocked with `409 POSTED_ENTRY_IMMUTABLE`.
+- `POST /api/v1/partnerships/:id/opening-balance` (`owner`)
+  - One-time carried-forward opening balance entry with direction and note (`409 OPENING_BALANCE_ALREADY_SET` on repeat).
+- `GET /api/v1/partnerships/advances`, `GET /api/v1/partnerships/:id/advances` (`partnership.read`), `POST /api/v1/partnerships/:id/advances` (`owner`), & `POST /api/v1/partnerships/advances/:advanceId/reverse` (`owner`)
+  - Dedicated partner advance & repayment tracking excluded from crop costs (`expenses`), surfaced separately as `advance_outstanding_paise`.
+- `GET /api/v1/workers/:id/rates` (`worker.read | attendance.read`) & `POST /api/v1/workers/:id/rates` (`worker.write`)
+  - Dated worker wage rate history (`effective_from`), resolved by attendance `work_date` rather than current rate.
 - `GET /api/v1/farms/current/export?format=json|csv` (`owner` only)
   - Streams a PKZIP archive (`application/zip`) containing `expenses`, `sales`, `attendance`, `worker_payments`, `ledger_entries`, `sprays`, and `cycles` scoped to the caller's farm in JSON or CSV format, and records an `EXPORT_FARM_DATA` audit row with per-collection record counts.
 

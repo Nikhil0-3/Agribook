@@ -1,9 +1,19 @@
 import React, { useEffect, useState } from 'react';
-import { CheckCircle2, Download, KeyRound, MapPin, Plus, Save, Star, Trash2 } from 'lucide-react';
+import { CheckCircle2, Download, KeyRound, Lock, MapPin, Plus, Save, Star, Trash2, Unlock } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useFarmUsers } from '../api/authUsers';
 import { apiClient } from '../api/client';
-import { downloadCurrentFarmExport, type FarmExportResult } from '../api/farms';
+import {
+  downloadCurrentFarmExport,
+  useCloseCropYear,
+  useCreatePeriodLock,
+  useCropYearClosings,
+  usePeriodLocks,
+  useUnlockPeriodLock,
+  type FarmExportResult,
+  type PeriodLockItem
+} from '../api/farms';
+import { useCycles } from '../api/plotsAndCycles';
 import {
   getPlaceSourceLabel,
   useCreatePlace,
@@ -64,12 +74,35 @@ export default function Settings() {
         ?.orchard_year_start_month ?? 4
     )
   );
+  const [approvalThresholdRs, setApprovalThresholdRs] = useState(
+    String(
+      ((farm?.settings as { expense_approval_threshold_paise?: number } | undefined)
+        ?.expense_approval_threshold_paise ?? 1_000_000) / 100
+    )
+  );
   const [savingFarm, setSavingFarm] = useState(false);
   const [exportingFormat, setExportingFormat] = useState<'json' | 'csv' | null>(null);
   const [lastExport, setLastExport] = useState<FarmExportResult | null>(null);
   const [resetTarget, setResetTarget] = useState<ResetTargetUser | null>(null);
 
+  const [lockScope, setLockScope] = useState<'month' | 'season' | 'year'>('month');
+  const [lockLabel, setLockLabel] = useState('');
+  const [lockDate, setLockDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [lockNote, setLockNote] = useState('');
+  const [unlockTarget, setUnlockTarget] = useState<PeriodLockItem | null>(null);
+  const [unlockReason, setUnlockReason] = useState('');
+
+  const [closeCropYear, setCloseCropYear] = useState(() => String(new Date().getFullYear() - 1));
+  const [nextCycleId, setNextCycleId] = useState('');
+  const [closeYearNote, setCloseYearNote] = useState('');
+
   const { data: farmUsers } = useFarmUsers(isOwner);
+  const { data: periodLocks } = usePeriodLocks();
+  const { data: yearClosings } = useCropYearClosings();
+  const { data: cycles } = useCycles();
+  const createPeriodLock = useCreatePeriodLock();
+  const unlockPeriodLock = useUnlockPeriodLock();
+  const closeYearMutation = useCloseCropYear();
   const { data: places } = usePlaces();
   const createPlace = useCreatePlace();
   const setDefaultPlace = useSetDefaultPlace();
@@ -110,6 +143,12 @@ export default function Settings() {
             ?.orchard_year_start_month ?? 4
         )
       );
+      setApprovalThresholdRs(
+        String(
+          ((farm.settings as { expense_approval_threshold_paise?: number } | undefined)
+            ?.expense_approval_threshold_paise ?? 1_000_000) / 100
+        )
+      );
     }
   }, [farm]);
 
@@ -121,6 +160,9 @@ export default function Settings() {
     const factorNum = Number(roadDistanceFactor);
     const clampedFactor =
       Number.isFinite(factorNum) && factorNum >= 1 && factorNum <= 5 ? factorNum : 1.3;
+    const thresholdNum = Number(approvalThresholdRs);
+    const thresholdPaise =
+      Number.isFinite(thresholdNum) && thresholdNum >= 0 ? Math.round(thresholdNum * 100) : 1_000_000;
     setSavingFarm(true);
     try {
       await apiClient.patch('/farms/current', {
@@ -131,7 +173,8 @@ export default function Settings() {
           worker_self_mark: workerSelfMark,
           mandi_transport_paise_per_qtl_km: ratePaise,
           road_distance_factor: clampedFactor,
-          orchard_year_start_month: Math.min(12, Math.max(1, Number(orchardStartMonth) || 4))
+          orchard_year_start_month: Math.min(12, Math.max(1, Number(orchardStartMonth) || 4)),
+          expense_approval_threshold_paise: thresholdPaise
         }
       });
       await refreshAuthContext();
@@ -140,6 +183,53 @@ export default function Settings() {
       notify.error(err instanceof Error ? err.message : t('plots.loadError'));
     } finally {
       setSavingFarm(false);
+    }
+  };
+
+  const handleCreateLock = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!lockLabel.trim() || !lockDate) return;
+    try {
+      await createPeriodLock.mutateAsync({
+        scope_type: lockScope,
+        label: lockLabel.trim(),
+        lock_date: lockDate,
+        note: lockNote.trim()
+      });
+      notify.success(t('settingsPage.periodLockedMsg'));
+      setLockLabel('');
+      setLockNote('');
+    } catch (err) {
+      notify.error(err instanceof Error ? err.message : t('plots.loadError'));
+    }
+  };
+
+  const handleUnlockConfirm = async () => {
+    if (!unlockTarget || unlockReason.trim().length < 2) return;
+    try {
+      await unlockPeriodLock.mutateAsync({ id: unlockTarget.id, reason: unlockReason.trim() });
+      notify.success(t('settingsPage.periodUnlockedMsg'));
+      setUnlockTarget(null);
+      setUnlockReason('');
+    } catch (err) {
+      notify.error(err instanceof Error ? err.message : t('plots.loadError'));
+    }
+  };
+
+  const handleCloseYear = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const yr = Number(closeCropYear);
+    if (!Number.isInteger(yr) || yr < 2000 || yr > 2100) return;
+    try {
+      await closeYearMutation.mutateAsync({
+        crop_year: yr,
+        ...(nextCycleId ? { next_cycle_id: nextCycleId } : {}),
+        ...(closeYearNote.trim() ? { note: closeYearNote.trim() } : {})
+      });
+      notify.success(t('settingsPage.yearEndClosedMsg', { year: yr }));
+      setCloseYearNote('');
+    } catch (err) {
+      notify.error(err instanceof Error ? err.message : t('plots.loadError'));
     }
   };
 
@@ -250,16 +340,27 @@ export default function Settings() {
             />
           </div>
 
-          <Select
-            label={t('settingsPage.orchardStartMonthLabel')}
-            hint={t('settingsPage.orchardStartMonthHint')}
-            value={orchardStartMonth}
-            onChange={(e) => setOrchardStartMonth(e.target.value)}
-            options={[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map((m) => ({
-              value: String(m),
-              label: t(`settingsPage.months.${m}`)
-            }))}
-          />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <Select
+              label={t('settingsPage.orchardStartMonthLabel')}
+              hint={t('settingsPage.orchardStartMonthHint')}
+              value={orchardStartMonth}
+              onChange={(e) => setOrchardStartMonth(e.target.value)}
+              options={[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map((m) => ({
+                value: String(m),
+                label: t(`settingsPage.months.${m}`)
+              }))}
+            />
+            <Input
+              label={t('settingsPage.approvalThresholdLabel')}
+              hint={t('settingsPage.approvalThresholdHint')}
+              type="number"
+              min="0"
+              step="100"
+              value={approvalThresholdRs}
+              onChange={(e) => setApprovalThresholdRs(e.target.value)}
+            />
+          </div>
 
           <Button
             type="submit"
@@ -440,6 +541,164 @@ export default function Settings() {
                       </div>
                     ))}
                 </div>
+              </div>
+            ) : null}
+          </div>
+        </SectionCard>
+      ) : null}
+
+      {isOwner ? (
+        <SectionCard title={t('settingsPage.periodLocksTitle')} subtitle={t('settingsPage.periodLocksSubtitle')}>
+          <div className="space-y-4">
+            <form onSubmit={(e) => void handleCreateLock(e)} className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <Select
+                label={t('settingsPage.periodLockScope')}
+                value={lockScope}
+                onChange={(e) => setLockScope(e.target.value as 'month' | 'season' | 'year')}
+                options={[
+                  { value: 'month', label: 'Month' },
+                  { value: 'season', label: 'Season' },
+                  { value: 'year', label: 'Year' }
+                ]}
+              />
+              <Input
+                label={t('settingsPage.periodLockDate')}
+                type="date"
+                value={lockDate}
+                onChange={(e) => setLockDate(e.target.value)}
+                required
+              />
+              <Input
+                label={t('settingsPage.periodLockLabel')}
+                placeholder="Nov 2026 / Kharif 2026"
+                value={lockLabel}
+                onChange={(e) => setLockLabel(e.target.value)}
+                required
+              />
+              <Input
+                label={t('settingsPage.periodLockNote')}
+                value={lockNote}
+                onChange={(e) => setLockNote(e.target.value)}
+              />
+              <div className="sm:col-span-2">
+                <Button
+                  type="submit"
+                  variant="primary"
+                  size="sm"
+                  loading={createPeriodLock.isPending}
+                  leftIcon={<Lock className="w-4 h-4" aria-hidden="true" />}
+                >
+                  {t('settingsPage.lockPeriodBtn')}
+                </Button>
+              </div>
+            </form>
+
+            {periodLocks && periodLocks.length > 0 ? (
+              <div className="divide-y divide-sand-200 rounded-card border border-sand-200 bg-sand-50">
+                {periodLocks.map((lock) => (
+                  <div
+                    key={lock.id}
+                    className="p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-sm"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="font-semibold text-ink-900">{lock.label}</span>
+                        <Badge tone={lock.is_active ? 'warning' : 'neutral'}>
+                          {lock.is_active
+                            ? t('settingsPage.activeBadge')
+                            : t('settingsPage.unlockedBadge')}
+                        </Badge>
+                        <Badge tone="neutral">{lock.scope_type}</Badge>
+                      </div>
+                      <div className="text-caption text-ink-500 tabular-nums">
+                        {t('settingsPage.periodLockDate')}: {lock.lock_date.slice(0, 10)}
+                        {lock.unlock_reason ? ` • ${lock.unlock_reason}` : ''}
+                      </div>
+                    </div>
+                    {lock.is_active ? (
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        leftIcon={<Unlock className="w-3.5 h-3.5" aria-hidden="true" />}
+                        onClick={() => {
+                          setUnlockTarget(lock);
+                          setUnlockReason('');
+                        }}
+                      >
+                        {t('settingsPage.unlockPeriodBtn')}
+                      </Button>
+                    ) : null}
+                  </div>
+                ))}
+              </div>
+            ) : null}
+          </div>
+        </SectionCard>
+      ) : null}
+
+      {isOwner ? (
+        <SectionCard title={t('settingsPage.yearEndCloseTitle')} subtitle={t('settingsPage.yearEndCloseHint')}>
+          <div className="space-y-4">
+            <form onSubmit={(e) => void handleCloseYear(e)} className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <Input
+                label={t('settingsPage.yearEndCropYearLabel')}
+                type="number"
+                min="2000"
+                max="2100"
+                value={closeCropYear}
+                onChange={(e) => setCloseCropYear(e.target.value)}
+                required
+              />
+              <Select
+                label={t('settingsPage.yearEndNextCycleLabel')}
+                value={nextCycleId}
+                onChange={(e) => setNextCycleId(e.target.value)}
+                options={[
+                  { value: '', label: '—' },
+                  ...(cycles ?? [])
+                    .filter((c) => c.status !== 'settled')
+                    .map((c) => ({
+                      value: c.id,
+                      label: `${c.crop_name}${c.plot_name ? ` • ${c.plot_name}` : ''}`
+                    }))
+                ]}
+              />
+              <div className="sm:col-span-2">
+                <Input
+                  label={t('settingsPage.periodLockNote')}
+                  value={closeYearNote}
+                  onChange={(e) => setCloseYearNote(e.target.value)}
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <Button
+                  type="submit"
+                  variant="secondary"
+                  size="sm"
+                  loading={closeYearMutation.isPending}
+                  leftIcon={<Lock className="w-4 h-4" aria-hidden="true" />}
+                >
+                  {t('settingsPage.yearEndCloseBtn')}
+                </Button>
+              </div>
+            </form>
+
+            {yearClosings && yearClosings.length > 0 ? (
+              <div className="divide-y divide-sand-200 rounded-card border border-sand-200 bg-sand-50">
+                {yearClosings.map((yc) => (
+                  <div key={yc.id} className="p-3 text-sm space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-ink-900">
+                        {t('orchard.colYear')} {yc.crop_year}
+                      </span>
+                      <span className="text-caption text-ink-500 tabular-nums">
+                        {yc.lock_date.slice(0, 10)}
+                      </span>
+                    </div>
+                    {yc.note ? <div className="text-caption text-ink-600">{yc.note}</div> : null}
+                  </div>
+                ))}
               </div>
             ) : null}
           </div>
@@ -632,6 +891,34 @@ export default function Settings() {
         endpointMode="auth"
         isSelf={Boolean(resetTarget && currentUser && resetTarget.id === currentUser.id)}
       />
+
+      <Modal
+        open={Boolean(unlockTarget)}
+        onClose={() => setUnlockTarget(null)}
+        title={t('settingsPage.unlockPeriodTitle')}
+        footer={
+          <div className="flex justify-end gap-2">
+            <Button variant="ghost" onClick={() => setUnlockTarget(null)}>
+              {t('common.cancel')}
+            </Button>
+            <Button
+              variant="danger"
+              loading={unlockPeriodLock.isPending}
+              disabled={unlockReason.trim().length < 2}
+              onClick={() => void handleUnlockConfirm()}
+            >
+              {t('settingsPage.unlockPeriodBtn')}
+            </Button>
+          </div>
+        }
+      >
+        <Input
+          label={t('settingsPage.unlockPeriodReasonLabel')}
+          value={unlockReason}
+          onChange={(e) => setUnlockReason(e.target.value)}
+          required
+        />
+      </Modal>
     </div>
   );
 }

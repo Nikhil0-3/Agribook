@@ -18,6 +18,8 @@ export interface SplitRuleTemplateItem {
 export interface PartnershipRuleItem extends SplitRuleTemplateItem {
   id: string;
   partnership_id: string;
+  version?: number;
+  previous_rule_id?: string | null;
   sort_order: number;
   effective_from: string;
   effective_to: string | null;
@@ -39,6 +41,21 @@ export interface PartnershipListItem {
   settled_at: string | null;
   settled_paise: number;
   settlement_note: string;
+  balance_paise?: number;
+  opening_balance_set?: boolean;
+  opening_balance_paise?: number;
+  opening_balance_note?: string;
+  opening_balance_date?: string | null;
+  settlements?: Array<{
+    id: string;
+    amount_paise: number;
+    mode: string;
+    settled_at: string;
+    note: string;
+    balance_before_paise: number;
+    balance_after_paise: number;
+    settlement_status: string;
+  }>;
 }
 
 export interface PartnershipDetail extends PartnershipListItem {
@@ -92,6 +109,7 @@ export interface PartnerDirectoryItem {
   last_reset: LastResetSummary | null;
   registered_devices_count: number;
   total_balance_paise: number;
+  advance_outstanding_paise?: number;
   summary_sentence: string;
   primary_partnership_id: string | null;
   cycles: Array<{
@@ -336,6 +354,127 @@ export function useInvitePartnerDevice() {
         ApiEnvelope<{ invited: boolean; partner_name: string; partner_phone: string }>
       >(`/partnerships/partners/${partnerUserId}/invite-device`, {});
       return res.data.data;
+    }
+  });
+}
+
+export interface PartnerAdvanceItem {
+  id: string;
+  farm_id: string;
+  partnership_id: string;
+  cycle_id: string;
+  partner_user_id: string;
+  partner_name: string | null;
+  kind: 'advance' | 'repayment';
+  amount_paise: number;
+  advance_date: string;
+  mode: 'cash' | 'upi' | 'bank';
+  reference: string;
+  note: string;
+  status: 'posted' | 'reversed';
+  is_reversal: boolean;
+  reversal_of: string | null;
+  reversed_by_id: string | null;
+  reversal_reason: string;
+  created_at: string;
+}
+
+export interface PartnerAdvanceListData {
+  items: PartnerAdvanceItem[];
+  total_advance_paise: number;
+  total_repaid_paise: number;
+  advance_outstanding_paise: number;
+}
+
+export function usePartnerAdvances(partnershipId?: string) {
+  return useQuery({
+    queryKey: ['partner-advances', partnershipId ?? 'all'],
+    queryFn: async () => {
+      const url = partnershipId ? `/partnerships/${partnershipId}/advances` : '/partnerships/advances';
+      const res = await apiClient.get<ApiEnvelope<PartnerAdvanceListData>>(url);
+      return res.data.data;
+    }
+  });
+}
+
+export function useRecordPartnerAdvance(partnershipId: string, cycleId?: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (payload: {
+      client_uuid?: string;
+      kind: 'advance' | 'repayment';
+      amount_paise: number;
+      advance_date: string;
+      mode: 'cash' | 'upi' | 'bank';
+      reference?: string;
+      note?: string;
+    }) => {
+      const res = await apiClient.post<ApiEnvelope<PartnerAdvanceItem>>(
+        `/partnerships/${partnershipId}/advances`,
+        payload
+      );
+      return res.data.data;
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['partner-advances'] });
+      void queryClient.invalidateQueries({ queryKey: ['partnership-ledger', partnershipId] });
+      void queryClient.invalidateQueries({ queryKey: ['cycle-ledger', cycleId] });
+      void queryClient.invalidateQueries({ queryKey: ['partners-directory'] });
+      void queryClient.invalidateQueries({ queryKey: ['partner-mine'] });
+      void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+    }
+  });
+}
+
+export function useReversePartnerAdvance(partnershipId?: string, cycleId?: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (params: { advanceId: string; reason: string }) => {
+      const res = await apiClient.post<
+        ApiEnvelope<{ original: PartnerAdvanceItem; reversal: PartnerAdvanceItem }>
+      >(`/partnerships/advances/${params.advanceId}/reverse`, { reason: params.reason });
+      return res.data.data;
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['partner-advances'] });
+      if (partnershipId) {
+        void queryClient.invalidateQueries({ queryKey: ['partnership-ledger', partnershipId] });
+      }
+      if (cycleId) {
+        void queryClient.invalidateQueries({ queryKey: ['cycle-ledger', cycleId] });
+      }
+      void queryClient.invalidateQueries({ queryKey: ['partners-directory'] });
+      void queryClient.invalidateQueries({ queryKey: ['partner-mine'] });
+      void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+    }
+  });
+}
+
+export function useSetOpeningBalance(partnershipId: string, cycleId?: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (payload: {
+      amount_paise: number;
+      direction: 'farmer_owes_partner' | 'partner_owes_farmer';
+      entry_date: string;
+      note: string;
+    }) => {
+      const res = await apiClient.post(
+        `/partnerships/${partnershipId}/opening-balance`,
+        payload
+      );
+      return res.data.data;
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['partnership', partnershipId] });
+      void queryClient.invalidateQueries({ queryKey: ['partnership-ledger', partnershipId] });
+      if (cycleId) {
+        void queryClient.invalidateQueries({ queryKey: ['cycle-ledger', cycleId] });
+      }
+      void queryClient.invalidateQueries({ queryKey: ['partners-directory'] });
+      void queryClient.invalidateQueries({ queryKey: ['partner-mine'] });
+      void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      void queryClient.invalidateQueries({ queryKey: ['reports'] });
     }
   });
 }

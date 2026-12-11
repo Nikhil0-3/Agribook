@@ -1,8 +1,9 @@
 import React, { useMemo, useState } from 'react';
-import { Plus, ReceiptIndianRupee, Trash2 } from 'lucide-react';
+import { Plus, ReceiptIndianRupee, RotateCcw, Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import {
   useRecordSaleReceipt,
+  useReverseSale,
   useSales,
   useVoidSale,
   type SaleItem
@@ -57,6 +58,9 @@ export function CycleSalesSection({
   const [voidTarget, setVoidTarget] = useState<SaleItem | null>(null);
   const [voidReason, setVoidReason] = useState('');
 
+  const [reverseTarget, setReverseTarget] = useState<SaleItem | null>(null);
+  const [reverseReason, setReverseReason] = useState('');
+
   const { data: sales, isLoading } = useSales({
     ...(cycleId ? { cycle_id: cycleId } : {}),
     ...(cropYear !== null ? { crop_year: cropYear } : {}),
@@ -66,6 +70,7 @@ export function CycleSalesSection({
 
   const recordReceipt = useRecordSaleReceipt();
   const voidSale = useVoidSale();
+  const reverseSale = useReverseSale();
 
   const groupedByDate = useMemo(() => {
     const groups = new Map<string, { dateKey: string; items: SaleItem[]; netTotal: number }>();
@@ -107,6 +112,22 @@ export function CycleSalesSection({
       notify.success(t('salesPage.voidedMsg'));
       setVoidTarget(null);
       setVoidReason('');
+    } catch (err) {
+      const msg =
+        err && typeof err === 'object' && 'message' in err
+          ? String((err as { message: unknown }).message)
+          : t('plots.loadError');
+      notify.error(msg);
+    }
+  };
+
+  const handleReverseConfirm = async () => {
+    if (!reverseTarget || reverseReason.trim().length < 2) return;
+    try {
+      await reverseSale.mutateAsync({ id: reverseTarget.id, reason: reverseReason.trim() });
+      notify.success(t('salesPage.reversedMsg'));
+      setReverseTarget(null);
+      setReverseReason('');
     } catch (err) {
       const msg =
         err && typeof err === 'object' && 'message' in err
@@ -201,7 +222,13 @@ export function CycleSalesSection({
                     >
                       <div className="space-y-1 min-w-0">
                         <div className="flex items-center gap-2 flex-wrap">
-                          <span className="text-sm font-semibold text-ink-900">
+                          <span
+                            className={`text-sm font-semibold ${
+                              sale.status === 'void' || sale.status === 'reversed'
+                                ? 'line-through text-ink-500'
+                                : 'text-ink-900'
+                            }`}
+                          >
                             {sale.buyer_name || 'Sale'}
                           </span>
                           <Badge tone={statusTone}>
@@ -210,6 +237,12 @@ export function CycleSalesSection({
                             )}
                           </Badge>
                           <Badge tone="neutral">Grade {sale.grade}</Badge>
+                          {sale.status === 'reversed' ? (
+                            <Badge tone="warning">{t('salesPage.reversedBadge')}</Badge>
+                          ) : null}
+                          {sale.is_reversal ? (
+                            <Badge tone="danger">{t('salesPage.reversalEntryBadge')}</Badge>
+                          ) : null}
                         </div>
                         <div className="text-caption text-ink-500 flex flex-wrap gap-x-3">
                           <span>
@@ -218,6 +251,7 @@ export function CycleSalesSection({
                           <span>
                             {t('salesPage.grossLabel')}: {formatINR(sale.gross_paise)}
                           </span>
+                          {sale.reversal_reason ? <span>({sale.reversal_reason})</span> : null}
                           {sale.deductions_total_paise > 0 ? (
                             <span className="text-amber-600">
                               -{formatINR(sale.deductions_total_paise)}
@@ -238,9 +272,12 @@ export function CycleSalesSection({
                           ) : null}
                         </div>
 
-                        {canWrite && !isSettled ? (
+                        {canWrite && !isSettled && sale.status !== 'void' ? (
                           <div className="flex items-center gap-1">
-                            {sale.payment_status !== 'paid' && sale.outstanding_paise > 0 ? (
+                            {sale.status === 'posted' &&
+                            !sale.is_reversal &&
+                            sale.payment_status !== 'paid' &&
+                            sale.outstanding_paise > 0 ? (
                               <Button
                                 variant="secondary"
                                 size="sm"
@@ -255,17 +292,34 @@ export function CycleSalesSection({
                                 {t('salesPage.recordReceipt')}
                               </Button>
                             ) : null}
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              aria-label="Void sale"
-                              onClick={() => {
-                                setVoidTarget(sale);
-                                setVoidReason('');
-                              }}
-                            >
-                              <Trash2 className="w-4 h-4 text-red-600" aria-hidden="true" />
-                            </Button>
+                            {sale.status === 'posted' && !sale.is_reversal ? (
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                leftIcon={
+                                  <RotateCcw className="w-3.5 h-3.5 text-amber-700" aria-hidden="true" />
+                                }
+                                onClick={() => {
+                                  setReverseTarget(sale);
+                                  setReverseReason('');
+                                }}
+                              >
+                                {t('salesPage.reverseAction')}
+                              </Button>
+                            ) : null}
+                            {sale.status === 'draft' ? (
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                aria-label="Void sale"
+                                onClick={() => {
+                                  setVoidTarget(sale);
+                                  setVoidReason('');
+                                }}
+                              >
+                                <Trash2 className="w-4 h-4 text-red-600" aria-hidden="true" />
+                              </Button>
+                            ) : null}
                           </div>
                         ) : null}
                       </div>
@@ -370,6 +424,43 @@ export function CycleSalesSection({
           onChange={(e) => setVoidReason(e.target.value)}
           required
         />
+      </Modal>
+
+      <Modal
+        open={Boolean(reverseTarget)}
+        onClose={() => setReverseTarget(null)}
+        title={t('salesPage.reverseTitle')}
+        description={t('salesPage.reverseWarning')}
+        footer={
+          <div className="flex justify-end gap-2">
+            <Button variant="ghost" onClick={() => setReverseTarget(null)}>
+              {t('common.cancel')}
+            </Button>
+            <Button
+              variant="danger"
+              loading={reverseSale.isPending}
+              disabled={reverseReason.trim().length < 2}
+              onClick={() => void handleReverseConfirm()}
+            >
+              {t('salesPage.reverseAction')}
+            </Button>
+          </div>
+        }
+      >
+        <div className="space-y-3">
+          {reverseTarget ? (
+            <div className="rounded-lg border border-sand-200 bg-sand-50 p-3 flex items-center justify-between text-sm">
+              <span>{reverseTarget.buyer_name}</span>
+              <strong className="tabular-nums">{formatINR(reverseTarget.net_paise)}</strong>
+            </div>
+          ) : null}
+          <Input
+            label={t('salesPage.reverseReasonLabel')}
+            value={reverseReason}
+            onChange={(e) => setReverseReason(e.target.value)}
+            required
+          />
+        </div>
       </Modal>
     </div>
   );

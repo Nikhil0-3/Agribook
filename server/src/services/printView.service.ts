@@ -7,6 +7,7 @@ import type {
   OrchardPdfReport,
   PartnerStatementReport,
   ReceivablesReportResult,
+  SettlementReceiptReport,
   WorkerStatementReport
 } from './report.service.js';
 
@@ -232,6 +233,7 @@ function wrapPrintDocument(options: {
     }
     .callout.ok { background: #E9F5EE; border-color: #B7DFC7; color: #1F5B3A; }
     .callout.warn { background: #FDF3E7; border-color: #EED2A4; color: #8A5300; }
+    .callout.negative { background: #FDF1EE; border-color: #E5B7AB; color: #A8492B; }
     .callout-label { font-size: 11px; font-weight: 400; color: #55655C; margin-bottom: 3px; }
     table {
       width: 100%;
@@ -370,10 +372,10 @@ export function renderPartnerStatementPrintHtml(
         formatPdfMoney(report.balance_paise, lang)
       ]
     ),
-    `<div class="callout">
+    `<div class="callout ${report.balance_paise < 0 ? 'negative' : ''}">
       <div class="callout-label">${escapeHtml(labels.closingStatementLabel)}</div>
       <div>${escapeHtml(closingText)}</div>
-      <div style="margin-top:6px;font-size:12px;color:#1F5B3A;">${escapeHtml(attestationLine)}</div>
+      <div style="margin-top:6px;font-size:12px;color:${report.balance_paise < 0 ? '#A8492B' : '#1F5B3A'};">${escapeHtml(attestationLine)}</div>
     </div>`,
     `<div class="signatures">
       <span>${escapeHtml(labels.farmerSignature)}</span>
@@ -861,5 +863,69 @@ export function renderAllOrchardsPrintHtml(
     bodyHtml: payload.orchards
       .map((orchard, idx) => renderOrchardBodySection(orchard, labels, lang, idx > 0))
       .join('\n')
+  });
+}
+
+export function renderSettlementReceiptPrintHtml(
+  receipt: SettlementReceiptReport,
+  lang: ReportLang,
+  customLabels?: unknown
+): string {
+  const labels = resolveReportLabels(lang, customLabels);
+  const farmLoc = [receipt.farm?.village, receipt.farm?.district].filter(Boolean).join(', ');
+  const periodStr =
+    receipt.period_from || receipt.period_to
+      ? `${receipt.period_from ? formatPdfDate(receipt.period_from) : '...'} - ${receipt.period_to ? formatPdfDate(receipt.period_to) : '...'}`
+      : labels.allDatesLabel;
+
+  const isReversedDir = receipt.direction === 'partner_pays_farmer';
+  const attestationText =
+    receipt.settlement_status === 'attested'
+      ? labels.attestedBothPartiesLabel
+      : receipt.settlement_status === 'disputed'
+        ? labels.disputedSettlementLabel
+        : labels.awaitingPartnerConfirmationLabel;
+
+  const directionText = lang === 'mr' ? receipt.summary_sentence_mr : receipt.summary_sentence;
+
+  const bodyHtml = [
+    renderBannerHtml({
+      farmName: receipt.farm?.name ?? APP_NAME,
+      farmLocation: farmLoc,
+      title: labels.settlementReceiptTitle,
+      subtitle: `${labels.receiptNoLabel}: #${receipt.receipt_id.slice(-8).toUpperCase()}  •  ${labels.colDate}: ${formatPdfDate(receipt.settled_at)}`
+    }),
+    `<div class="callout ${isReversedDir ? 'negative' : 'ok'}">
+      <div class="callout-label">${escapeHtml(labels.amountFiguresLabel)}</div>
+      <div style="font-size:20px;font-weight:700;">${escapeHtml(formatPdfMoney(receipt.amount_paise, lang))}</div>
+      <div style="font-size:12px;margin-top:4px;">${escapeHtml(labels.amountWordsLabel)}: ${escapeHtml(receipt.amount_words)}</div>
+      <div style="font-size:12px;margin-top:4px;">${escapeHtml(directionText)}</div>
+    </div>`,
+    renderTableHtml(
+      [{ label: labels.colType }, { label: labels.colNarration }],
+      [
+        [labels.farmerShareLabel, receipt.farmer_name],
+        [labels.partnerShareLabel, receipt.partner_name],
+        [
+          labels.cropLabel,
+          `${receipt.cycle?.crop_name ?? '-'}${receipt.cycle?.season_label ? ` (${receipt.cycle.season_label})` : ''}`
+        ],
+        [labels.periodLabel, periodStr],
+        [labels.modeLabel, receipt.mode],
+        [labels.attestationStateLabel, attestationText],
+        [labels.noteLabel, receipt.note || '-']
+      ]
+    ),
+    `<div class="signatures" style="margin-top:42px;">
+      <span>${escapeHtml(labels.farmerSignature)} (${escapeHtml(receipt.farmer_name)})</span>
+      <span>${escapeHtml(labels.partnerSignature)} (${escapeHtml(receipt.partner_name)})</span>
+    </div>`
+  ].join('\n');
+
+  return wrapPrintDocument({
+    lang,
+    title: `${labels.settlementReceiptTitle} — ${receipt.partner_name}`,
+    labels,
+    bodyHtml
   });
 }

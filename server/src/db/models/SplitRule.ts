@@ -10,6 +10,8 @@ const splitRuleSchema = new Schema(
     partner_pct: { type: Number, required: true, min: 0, max: 100 },
     effective_from: { type: Date, required: true },
     effective_to: { type: Date, default: null },
+    version: { type: Number, default: 1, min: 1 },
+    previous_rule_id: { type: Schema.Types.ObjectId, ref: 'SplitRule', default: null },
     reason: { type: String, default: '' },
     created_by: { type: Schema.Types.ObjectId, ref: 'User', default: null }
   },

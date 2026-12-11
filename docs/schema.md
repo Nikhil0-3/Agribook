@@ -19,7 +19,7 @@ Generated from Mongoose models in `server/src/db/models/`. Every collection uses
 | `language` | String | enum: [mr, hi, en]; default: "mr" |
 | `plan` | String | default: "free" |
 | `is_active` | Boolean | default: true |
-| `settings` | Embedded | day_hours, overtime_multiplier, labour_advance_limit_paise, transport_as_deduction, worker_self_mark (default false), mandi_transport_paise_per_qtl_km (default 300), road_distance_factor (default 1.3), orchard_year_start_month (default 4) |
+| `settings` | Embedded | day_hours, overtime_multiplier, labour_advance_limit_paise, transport_as_deduction, worker_self_mark (default false), mandi_transport_paise_per_qtl_km (default 300), road_distance_factor (default 1.3), orchard_year_start_month (default 4), expense_approval_threshold_paise (default 1000000) |
 | `_id` | ObjectId | - |
 | `created_at` | Date | - |
 | `updated_at` | Date | - |
@@ -173,6 +173,11 @@ Generated from Mongoose models in `server/src/db/models/`. Every collection uses
 | `partner_attested_at` | Date | default: null |
 | `partner_attested_by` | ObjectId | ref: User; default: null |
 | `partner_attested_method` | String | default: "" |
+| `opening_balance_set` | Boolean | default: false |
+| `opening_balance_paise` | Number | default: 0 |
+| `opening_balance_note` | String | default: "" |
+| `opening_balance_date` | Date | default: null |
+| `settlements` | Array | Embedded partial/final settlement history (`amount_paise`, `mode`, `settled_at`, `note`, `recorded_by`, `balance_before_paise`, `balance_after_paise`, `settlement_status`, `owner_attested_at`, `partner_attested_at`) |
 | `_id` | ObjectId | - |
 | `created_at` | Date | - |
 | `updated_at` | Date | - |
@@ -195,6 +200,8 @@ Generated from Mongoose models in `server/src/db/models/`. Every collection uses
 | `partner_pct` | Number | required |
 | `effective_from` | Date | required |
 | `effective_to` | Date | default: null |
+| `version` | Number | default: 1; min: 1 |
+| `previous_rule_id` | ObjectId | ref: SplitRule; default: null |
 | `reason` | String | default: "" |
 | `created_by` | ObjectId | ref: User; default: null |
 | `_id` | ObjectId | - |
@@ -257,9 +264,24 @@ Generated from Mongoose models in `server/src/db/models/`. Every collection uses
 | `attendance_ids` | Array | - |
 | `source` | String | enum: [manual, attendance, import]; default: "manual" |
 | `replaces_expense_id` | ObjectId | ref: Expense; default: null |
+| `applied_split_rule_id` | ObjectId | ref: SplitRule; default: null |
+| `applied_split_rule_version` | Number | default: 0 |
+| `applied_split_mode` | String | enum: [standard, area, farmer_only]; default: "standard" |
+| `applied_split_label` | String | default: "" |
+| `shared_batch_id` | String | default: "" |
 | `client_uuid` | String | - |
 | `created_by` | ObjectId | ref: User; default: null |
-| `status` | String | enum: [draft, posted, void]; default: "posted" |
+| `status` | String | enum: [draft, pending, posted, reversed, void]; default: "posted" |
+| `requires_second_confirmation` | Boolean | default: false |
+| `pending_confirmer_role` | String | enum: ["", owner, partner]; default: "" |
+| `second_confirmed_by` | ObjectId | ref: User; default: null |
+| `second_confirmed_at` | Date | default: null |
+| `rejected_reason` | String | default: "" |
+| `is_reversal` | Boolean | default: false |
+| `reversal_of` | ObjectId | ref: Expense; default: null |
+| `reversed_by_id` | ObjectId | ref: Expense; default: null |
+| `reversed_at` | Date | default: null |
+| `reversal_reason` | String | default: "" |
 | `void_reason` | String | default: "" |
 | `voided_by` | ObjectId | ref: User; default: null |
 | `voided_at` | Date | default: null |
@@ -284,8 +306,8 @@ Generated from Mongoose models in `server/src/db/models/`. Every collection uses
 | `party_type` | String | required; enum: [farmer, partner] |
 | `party_user_id` | ObjectId | required; ref: User |
 | `share_pct` | Number | required |
-| `amount_paise` | Number | required |
-| `rule_snapshot` | Embedded | required |
+| `amount_paise` | Number | required (negative on reversal mirror allocations) |
+| `rule_snapshot` | Embedded | required (`rule_id`, `version`, `farmer_pct`, `partner_pct`, `effective_from`) |
 | `_id` | ObjectId | - |
 | `created_at` | Date | - |
 | `updated_at` | Date | - |
@@ -303,7 +325,7 @@ Generated from Mongoose models in `server/src/db/models/`. Every collection uses
 | `farm_id` | ObjectId | required; ref: Farm; indexed |
 | `partnership_id` | ObjectId | required; ref: Partnership; indexed |
 | `entry_date` | Date | required |
-| `type` | String | required; enum: [expense_paid, expense_share, revenue_share, revenue_received, cash_advance, cash_received, capital_in, settlement, adjustment] |
+| `type` | String | required; enum: [expense_paid, expense_share, revenue_share, revenue_received, cash_advance, cash_received, capital_in, opening_balance, settlement, adjustment] |
 | `ref_type` | String | default: "" |
 | `ref_id` | ObjectId | default: null |
 | `debit_paise` | Number | default: 0 |
@@ -311,6 +333,7 @@ Generated from Mongoose models in `server/src/db/models/`. Every collection uses
 | `narration` | String | default: "" |
 | `created_by` | ObjectId | ref: User; default: null |
 | `is_reversal` | Boolean | default: false |
+| `reversal_of` | ObjectId | ref: PartnerLedger; default: null |
 | `status` | String | enum: [draft, posted, void]; default: "posted" |
 | `void_reason` | String | default: "" |
 | `voided_by` | ObjectId | ref: User; default: null |
@@ -387,7 +410,12 @@ Generated from Mongoose models in `server/src/db/models/`. Every collection uses
 | `paid_by_user_id` | ObjectId | required; ref: User |
 | `notes` | String | default: "" |
 | `client_uuid` | String | - |
-| `status` | String | enum: [draft, posted, void]; default: "posted" |
+| `status` | String | enum: [draft, posted, reversed, void]; default: "posted" |
+| `is_reversal` | Boolean | default: false |
+| `reversal_of` | ObjectId | ref: WorkerPayment; default: null |
+| `reversed_by_id` | ObjectId | ref: WorkerPayment; default: null |
+| `reversed_at` | Date | default: null |
+| `reversal_reason` | String | default: "" |
 | `void_reason` | String | default: "" |
 | `voided_by` | ObjectId | ref: User; default: null |
 | `voided_at` | Date | default: null |
@@ -426,7 +454,12 @@ Generated from Mongoose models in `server/src/db/models/`. Every collection uses
 | `receipt_photo_url` | String | default: "" |
 | `vehicle_no` | String | default: "" |
 | `client_uuid` | String | - |
-| `status` | String | enum: [draft, posted, void]; default: "posted" |
+| `status` | String | enum: [draft, posted, reversed, void]; default: "posted" |
+| `is_reversal` | Boolean | default: false |
+| `reversal_of` | ObjectId | ref: Sale; default: null |
+| `reversed_by_id` | ObjectId | ref: Sale; default: null |
+| `reversed_at` | Date | default: null |
+| `reversal_reason` | String | default: "" |
 | `void_reason` | String | default: "" |
 | `voided_by` | ObjectId | ref: User; default: null |
 | `voided_at` | Date | default: null |
@@ -828,3 +861,111 @@ Generated from Mongoose models in `server/src/db/models/`. Every collection uses
 **Indexes:**
 - `{"user_id":1,"created_at":-1}` ({"background":true})
 - `{"endpoint":1}` ({"unique":true,"background":true})
+
+## 30. `period_locks`
+
+**Purpose:** Farm-level month, season, or crop-year accounting period locks enforced on all dated financial writes (`409 PERIOD_LOCKED`).
+
+| Field | Type | Constraints / Default |
+| --- | --- | --- |
+| `farm_id` | ObjectId | required; ref: Farm; indexed |
+| `scope_type` | String | required; enum: [month, season, year] |
+| `label` | String | required |
+| `lock_date` | Date | required (entries on or before this UTC date are refused) |
+| `crop_year` | Number | default: null |
+| `note` | String | default: "" |
+| `is_active` | Boolean | default: true; indexed |
+| `locked_by` | ObjectId | required; ref: User |
+| `locked_at` | Date | required |
+| `unlocked_by` | ObjectId | ref: User; default: null |
+| `unlocked_at` | Date | default: null |
+| `unlock_reason` | String | default: "" |
+| `_id` | ObjectId | - |
+| `created_at` | Date | - |
+| `updated_at` | Date | - |
+
+**Indexes:**
+- `{"farm_id":1,"is_active":1,"lock_date":-1}` ({"background":true})
+
+## 31. `worker_rates`
+
+**Purpose:** Effective-dated worker wage rate history so attendance computes using the rate active on `work_date`.
+
+| Field | Type | Constraints / Default |
+| --- | --- | --- |
+| `farm_id` | ObjectId | required; ref: Farm; indexed |
+| `worker_id` | ObjectId | required; ref: User; indexed |
+| `wage_type` | String | required; enum: [daily, hourly, piece] |
+| `daily_rate_paise` | Number | default: 0 |
+| `hourly_rate_paise` | Number | default: 0 |
+| `piece_rate_paise` | Number | default: 0 |
+| `effective_from` | Date | required |
+| `note` | String | default: "" |
+| `created_by` | ObjectId | ref: User; default: null |
+| `_id` | ObjectId | - |
+| `created_at` | Date | - |
+| `updated_at` | Date | - |
+
+**Indexes:**
+- `{"farm_id":1,"worker_id":1,"effective_from":-1}` ({"background":true})
+- `{"farm_id":1,"worker_id":1,"effective_from":1}` ({"unique":true,"background":true})
+
+## 32. `partner_advances`
+
+**Purpose:** Dedicated partner advance & repayment records excluded from cycle expenses/crop cost while tracked separately on partner statements and posted to partner ledger.
+
+| Field | Type | Constraints / Default |
+| --- | --- | --- |
+| `farm_id` | ObjectId | required; ref: Farm; indexed |
+| `partnership_id` | ObjectId | required; ref: Partnership; indexed |
+| `partner_user_id` | ObjectId | required; ref: User |
+| `cycle_id` | ObjectId | required; ref: CropCycle |
+| `kind` | String | enum: [advance, repayment]; default: "advance" |
+| `amount_paise` | Number | required |
+| `advance_date` | Date | required |
+| `mode` | String | enum: [cash, upi, bank]; default: "cash" |
+| `reference` | String | default: "" |
+| `note` | String | default: "" |
+| `ledger_entry_id` | ObjectId | ref: PartnerLedger; default: null |
+| `status` | String | enum: [posted, reversed, void]; default: "posted" |
+| `is_reversal` | Boolean | default: false |
+| `reversal_of` | ObjectId | ref: PartnerAdvance; default: null |
+| `reversed_by_id` | ObjectId | ref: PartnerAdvance; default: null |
+| `reversed_at` | Date | default: null |
+| `reversal_reason` | String | default: "" |
+| `created_by` | ObjectId | ref: User; default: null |
+| `client_uuid` | String | optional; partial unique per `(farm_id, client_uuid)` |
+| `_id` | ObjectId | - |
+| `created_at` | Date | - |
+| `updated_at` | Date | - |
+
+**Indexes:**
+- `{"farm_id":1,"client_uuid":1}` ({"unique":true,"partialFilterExpression":{"client_uuid":{"$type":"string"}},"background":true})
+- `{"farm_id":1,"partnership_id":1,"advance_date":-1}` ({"background":true})
+
+## 33. `crop_year_closings`
+
+**Purpose:** Audit snapshot of closed crop years, period lock references, and carried-forward partner balances.
+
+| Field | Type | Constraints / Default |
+| --- | --- | --- |
+| `farm_id` | ObjectId | required; ref: Farm; indexed |
+| `crop_year` | Number | required |
+| `cycle_id` | ObjectId | ref: CropCycle; default: null |
+| `next_cycle_id` | ObjectId | ref: CropCycle; default: null |
+| `lock_id` | ObjectId | required; ref: PeriodLock |
+| `closing_date` | Date | required |
+| `next_year_start_date` | Date | required |
+| `total_revenue_paise` | Number | default: 0 |
+| `total_expense_paise` | Number | default: 0 |
+| `net_paise` | Number | default: 0 |
+| `carried_balances` | Array | Embedded `{ partnership_id, next_partnership_id, partner_user_id, partner_name, balance_paise, closing_entry_id, opening_entry_id }` |
+| `note` | String | default: "" |
+| `closed_by` | ObjectId | required; ref: User |
+| `closed_at` | Date | required |
+| `_id` | ObjectId | - |
+| `created_at` | Date | - |
+| `updated_at` | Date | - |
+
+**Indexes:**
+- `{"farm_id":1,"cycle_id":1,"crop_year":1}` ({"background":true})

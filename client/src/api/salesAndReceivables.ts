@@ -52,8 +52,12 @@ export interface SaleItem {
   receiver_name: string | null;
   payment_status: 'unpaid' | 'partial' | 'paid';
   vehicle_no: string;
-  status: 'draft' | 'posted' | 'void';
+  status: 'draft' | 'posted' | 'reversed' | 'void';
   void_reason: string;
+  is_reversal?: boolean;
+  reversal_of?: string | null;
+  reversed_by_id?: string | null;
+  reversal_reason?: string;
   received_paise: number;
   outstanding_paise: number;
   phi_warning?: SalePhiWarning;
@@ -229,6 +233,38 @@ export function useRecordSaleReceipt() {
       void queryClient.invalidateQueries({ queryKey: ['cycle'] });
       void queryClient.invalidateQueries({ queryKey: ['cycle-ledger'] });
       void queryClient.invalidateQueries({ queryKey: ['partnership-ledger'] });
+    }
+  });
+}
+
+export function useReverseSale() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (params: { id: string; reason: string; reversal_date?: string }) => {
+      const res = await apiClient.post<ApiEnvelope<{ original: SaleItem; reversal: SaleItem }>>(
+        `/sales/${params.id}/reverse`,
+        {
+          reason: params.reason,
+          ...(params.reversal_date ? { reversal_date: params.reversal_date } : {})
+        }
+      );
+      return res.data.data;
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['sales'] });
+      void queryClient.invalidateQueries({ queryKey: ['receivables'] });
+      void queryClient.invalidateQueries({ queryKey: ['price-compare'] });
+      void queryClient.invalidateQueries({ queryKey: ['cycle'] });
+      void queryClient.invalidateQueries({ queryKey: ['cycles'] });
+      void queryClient.invalidateQueries({ queryKey: ['cycle-years'] });
+      void queryClient.invalidateQueries({ queryKey: ['orchard-summary'] });
+      void queryClient.invalidateQueries({ queryKey: ['cycle-ledger'] });
+      void queryClient.invalidateQueries({ queryKey: ['partnership-ledger'] });
+      void queryClient.invalidateQueries({ queryKey: ['partnership-fairness'] });
+      void queryClient.invalidateQueries({ queryKey: ['partner-mine'] });
+      void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      void queryClient.invalidateQueries({ queryKey: ['reports'] });
+      void queryClient.invalidateQueries({ queryKey: ['plots'] });
     }
   });
 }

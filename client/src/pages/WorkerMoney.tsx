@@ -161,6 +161,12 @@ export default function WorkerMoney() {
                 >
                   {formatINR(Math.abs(ledger?.balance_paise ?? 0))}
                 </div>
+                {(ledger?.advances_outstanding_paise ?? 0) > 0 ? (
+                  <div className="text-[13px] font-semibold text-amber-600 tabular-nums mt-0.5">
+                    {t('workersPage.advanceOutstandingLabel')}:{' '}
+                    {formatINR(ledger?.advances_outstanding_paise ?? 0)}
+                  </div>
+                ) : null}
               </div>
               <Button
                 variant="secondary"

@@ -3,7 +3,11 @@ import { z } from 'zod';
 import WorkerPayment from '../db/models/WorkerPayment.js';
 import { getScope, ownOnly, resolveWriteFarmId, scoped, scopedOne } from '../db/scope.js';
 import { authenticate, requireAnyCapability, requireCapability } from '../middleware/auth.js';
-import { recordWorkerPayment, voidWorkerPayment } from '../services/worker-payment.service.js';
+import {
+  recordWorkerPayment,
+  reverseWorkerPayment,
+  voidWorkerPayment
+} from '../services/worker-payment.service.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { AppError } from '../utils/errors.js';
 import { buildMeta, parsePagination } from '../utils/pagination.js';
@@ -18,6 +22,11 @@ const voidRequiredSchema = z.object({
 
 const voidOptionalSchema = z.object({
   reason: z.string().trim().min(1).optional()
+});
+
+const reversePaymentSchema = z.object({
+  reason: z.string().trim().min(1, 'Reversal reason is required'),
+  reversal_date: z.string().trim().optional()
 });
 
 interface PopulatedWorker {
@@ -127,6 +136,26 @@ router.delete(
       req
     );
     ok(res, payment);
+  })
+);
+
+router.post(
+  '/:id/reverse',
+  requireCapability('payment.write'),
+  asyncHandler(async (req, res) => {
+    const scope = getScope(req);
+    const farmId = resolveWriteFarmId(req);
+    const body = reversePaymentSchema.parse(req.body);
+    const result = await reverseWorkerPayment(String(req.params.id ?? ''), body.reason, {
+      farmId,
+      userId: scope.userId,
+      role: scope.role,
+      ip: req.ip,
+      userAgent: req.get('user-agent') ?? ''
+    }, {
+      reversal_date: body.reversal_date
+    });
+    ok(res, result, undefined, 201);
   })
 );
 

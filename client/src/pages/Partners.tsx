@@ -152,13 +152,36 @@ export default function Partners() {
                 </Badge>
               </div>
 
-              <div className="rounded-[12px] border border-sand-200 bg-sand-50 p-3 space-y-1">
+              <div
+                className={`rounded-[12px] border p-3 space-y-1 ${
+                  partner.total_balance_paise < 0
+                    ? 'border-clay/30 bg-clay-50'
+                    : partner.total_balance_paise > 0
+                      ? 'border-brand-100 bg-brand-50/50'
+                      : 'border-sand-200 bg-sand-50'
+                }`}
+              >
                 <div className="text-caption uppercase tracking-wide text-ink-500">
                   {t('ledger.netBalance')}
                 </div>
-                <div className="text-sm font-semibold text-ink-900 break-words">
+                <div
+                  className={`text-sm font-semibold break-words ${
+                    partner.total_balance_paise < 0
+                      ? 'text-clay'
+                      : partner.total_balance_paise > 0
+                        ? 'text-brand-800'
+                        : 'text-ink-900'
+                  }`}
+                >
                   {formatBalanceText(partner)}
                 </div>
+                {(partner.advance_outstanding_paise ?? 0) > 0 ? (
+                  <div className="text-xs font-medium text-amber-600 tabular-nums">
+                    {t('partnersPage.advanceOutstandingLabel', {
+                      amount: formatINR(partner.advance_outstanding_paise ?? 0)
+                    })}
+                  </div>
+                ) : null}
               </div>
 
               <div className="space-y-1.5">

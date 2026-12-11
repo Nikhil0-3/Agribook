@@ -1,4 +1,6 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiClient } from './client';
+import type { ApiEnvelope } from './plotsAndCycles';
 
 export interface FarmExportCounts {
   expenses: number;
@@ -88,4 +90,127 @@ export async function downloadCurrentFarmExport(
   }
 
   return { filename, total_records, counts };
+}
+
+export interface PeriodLockItem {
+  id: string;
+  scope_type: 'month' | 'season' | 'year';
+  label: string;
+  lock_date: string;
+  crop_year: number | null;
+  note: string;
+  is_active: boolean;
+  locked_by_name: string | null;
+  locked_at: string;
+  unlocked_by_name: string | null;
+  unlocked_at: string | null;
+  unlock_reason: string;
+}
+
+export interface CropYearClosingItem {
+  id: string;
+  cycle_id: string | null;
+  crop_year: number;
+  lock_date: string;
+  note: string;
+  closed_by_name: string | null;
+  closed_at: string;
+  carried_partnerships: Array<{
+    partnership_id: string;
+    partner_name: string;
+    closing_balance_paise: number;
+    next_cycle_id: string | null;
+    next_partnership_id: string | null;
+  }>;
+}
+
+export function usePeriodLocks() {
+  return useQuery({
+    queryKey: ['period-locks'],
+    queryFn: async () => {
+      const res = await apiClient.get<ApiEnvelope<PeriodLockItem[]>>('/farms/current/period-locks');
+      return res.data.data;
+    }
+  });
+}
+
+export function useCreatePeriodLock() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (payload: {
+      scope_type: 'month' | 'season' | 'year';
+      label: string;
+      lock_date: string;
+      crop_year?: number | null;
+      note?: string;
+    }) => {
+      const res = await apiClient.post<ApiEnvelope<PeriodLockItem>>(
+        '/farms/current/period-locks',
+        payload
+      );
+      return res.data.data;
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['period-locks'] });
+    }
+  });
+}
+
+export function useUnlockPeriodLock() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (params: { id: string; reason: string }) => {
+      const res = await apiClient.post<ApiEnvelope<PeriodLockItem>>(
+        `/farms/current/period-locks/${params.id}/unlock`,
+        { reason: params.reason }
+      );
+      return res.data.data;
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['period-locks'] });
+    }
+  });
+}
+
+export function useCropYearClosings(cycleId?: string) {
+  return useQuery({
+    queryKey: ['year-end-closings', cycleId ?? 'farm'],
+    queryFn: async () => {
+      const res = await apiClient.get<ApiEnvelope<CropYearClosingItem[]>>(
+        '/farms/current/year-end-closings',
+        { params: cycleId ? { cycle_id: cycleId } : undefined }
+      );
+      return res.data.data;
+    }
+  });
+}
+
+export function useCloseCropYear() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (payload: {
+      crop_year: number;
+      cycle_id?: string;
+      next_cycle_id?: string;
+      note?: string;
+    }) => {
+      const url = payload.cycle_id
+        ? `/cycles/${payload.cycle_id}/year-end-close`
+        : '/farms/current/year-end-close';
+      const res = await apiClient.post<ApiEnvelope<CropYearClosingItem>>(url, payload);
+      return res.data.data;
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['year-end-closings'] });
+      void queryClient.invalidateQueries({ queryKey: ['period-locks'] });
+      void queryClient.invalidateQueries({ queryKey: ['cycle'] });
+      void queryClient.invalidateQueries({ queryKey: ['cycles'] });
+      void queryClient.invalidateQueries({ queryKey: ['cycle-years'] });
+      void queryClient.invalidateQueries({ queryKey: ['cycle-ledger'] });
+      void queryClient.invalidateQueries({ queryKey: ['partnership-ledger'] });
+      void queryClient.invalidateQueries({ queryKey: ['partners-directory'] });
+      void queryClient.invalidateQueries({ queryKey: ['partner-mine'] });
+      void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+    }
+  });
 }

@@ -1,11 +1,19 @@
 import { Router } from 'express';
 import { z } from 'zod';
+import { resolveWriteFarmId } from '../db/scope.js';
 import { authenticate, authorize, requireCapability } from '../middleware/auth.js';
+import { closeCropYear, listCropYearClosings } from '../services/cycle.service.js';
 import {
   exportCurrentFarmArchive,
   getCurrentFarm,
   updateCurrentFarm
 } from '../services/farm.service.js';
+import {
+  createPeriodLock,
+  listPeriodLocks,
+  unlockPeriodLock
+} from '../services/periodLock.service.js';
+import { getScope } from '../db/scope.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { ok } from '../utils/respond.js';
 
@@ -27,7 +35,8 @@ const updateFarmSchema = z.object({
       worker_self_mark: z.boolean().optional(),
       mandi_transport_paise_per_qtl_km: z.coerce.number().int().nonnegative().max(10000).optional(),
       road_distance_factor: z.coerce.number().min(1).max(5).optional(),
-      orchard_year_start_month: z.coerce.number().int().min(1).max(12).optional()
+      orchard_year_start_month: z.coerce.number().int().min(1).max(12).optional(),
+      expense_approval_threshold_paise: z.coerce.number().int().nonnegative().optional()
     })
     .optional()
 });
@@ -67,6 +76,90 @@ router.get(
     res.setHeader('X-Export-Counts', JSON.stringify(exported.counts));
     res.setHeader('X-Export-Total', String(exported.total_records));
     res.send(exported.buffer);
+  })
+);
+
+const createLockSchema = z.object({
+  scope_type: z.enum(['month', 'season', 'year']),
+  label: z.string().trim().min(1, 'Period label is required').max(80),
+  lock_date: z.string().trim().min(1, 'Lock date is required'),
+  crop_year: z.coerce.number().int().nullable().optional(),
+  note: z.string().trim().max(300).optional().default('')
+});
+
+const unlockLockSchema = z.object({
+  reason: z.string().trim().min(3, 'Unlock reason must be at least 3 characters').max(300)
+});
+
+const yearEndCloseSchema = z.object({
+  crop_year: z.coerce.number().int().min(2000).max(2100),
+  cycle_id: z.string().trim().nullable().optional().default(null),
+  next_cycle_id: z.string().trim().nullable().optional().default(null),
+  note: z.string().trim().max(300).optional().default('')
+});
+
+router.get(
+  '/current/period-locks',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    const farmId = resolveWriteFarmId(req);
+    const locks = await listPeriodLocks(farmId);
+    ok(res, locks);
+  })
+);
+
+router.post(
+  '/current/period-locks',
+  authorize('owner'),
+  asyncHandler(async (req, res) => {
+    const scope = getScope(req);
+    const farmId = resolveWriteFarmId(req);
+    const body = createLockSchema.parse(req.body);
+    const created = await createPeriodLock(body, {
+      farmId,
+      userId: scope.userId,
+      ip: req.ip,
+      userAgent: req.get('user-agent') ?? ''
+    });
+    ok(res, created, undefined, 201);
+  })
+);
+
+router.post(
+  '/current/period-locks/:id/unlock',
+  authorize('owner'),
+  asyncHandler(async (req, res) => {
+    const scope = getScope(req);
+    const farmId = resolveWriteFarmId(req);
+    const { reason } = unlockLockSchema.parse(req.body);
+    const unlocked = await unlockPeriodLock(String(req.params.id ?? ''), reason, {
+      farmId,
+      userId: scope.userId,
+      ip: req.ip,
+      userAgent: req.get('user-agent') ?? ''
+    });
+    ok(res, unlocked);
+  })
+);
+
+router.get(
+  '/current/year-end-closings',
+  authorize('owner'),
+  asyncHandler(async (req, res) => {
+    const farmId = resolveWriteFarmId(req);
+    const cycleId = typeof req.query.cycle_id === 'string' ? req.query.cycle_id : undefined;
+    const rows = await listCropYearClosings(farmId, cycleId);
+    ok(res, rows);
+  })
+);
+
+router.post(
+  '/current/year-end-close',
+  authorize('owner'),
+  asyncHandler(async (req, res) => {
+    const body = yearEndCloseSchema.parse(req.body);
+    const result = await closeCropYear(req, body);
+    ok(res, result, undefined, 201);
   })
 );
 

@@ -92,7 +92,15 @@ export const REPORT_LABEL_KEYS = [
   'plantingDateLabel',
   'attestedBothPartiesLabel',
   'awaitingPartnerConfirmationLabel',
-  'disputedSettlementLabel'
+  'disputedSettlementLabel',
+  'settlementReceiptTitle',
+  'receiptNoLabel',
+  'amountFiguresLabel',
+  'amountWordsLabel',
+  'modeLabel',
+  'noteLabel',
+  'directionLabel',
+  'attestationStateLabel'
 ] as const;
 
 export type ReportLabelKey = (typeof REPORT_LABEL_KEYS)[number];
@@ -188,7 +196,15 @@ export const DEFAULT_REPORT_LABELS: Record<ReportLang, ReportLabels> = {
     plantingDateLabel: 'Planted',
     attestedBothPartiesLabel: 'Attested by both parties',
     awaitingPartnerConfirmationLabel: 'Awaiting partner confirmation',
-    disputedSettlementLabel: 'Disputed by partner'
+    disputedSettlementLabel: 'Disputed by partner',
+    settlementReceiptTitle: 'Partnership Settlement Receipt',
+    receiptNoLabel: 'Receipt Ref',
+    amountFiguresLabel: 'Amount (Figures)',
+    amountWordsLabel: 'Amount (In Words)',
+    modeLabel: 'Payment Mode',
+    noteLabel: 'Settlement Note',
+    directionLabel: 'Settlement Parties',
+    attestationStateLabel: 'Attestation Status'
   },
   mr: {
     farmHeaderSubtitle: `${APP_NAME} शेती हिशोब अहवाल`,
@@ -279,7 +295,15 @@ export const DEFAULT_REPORT_LABELS: Record<ReportLang, ReportLabels> = {
     plantingDateLabel: 'लागवड दिनांक',
     attestedBothPartiesLabel: 'दोन्ही बाजूंनी प्रमाणित',
     awaitingPartnerConfirmationLabel: 'भागीदाराच्या पुष्टीची प्रतीक्षा',
-    disputedSettlementLabel: 'भागीदाराने आक्षेप नोंदवला'
+    disputedSettlementLabel: 'भागीदाराने आक्षेप नोंदवला',
+    settlementReceiptTitle: 'भागीदारी हिशोबपूर्ती पावती',
+    receiptNoLabel: 'पावती क्र.',
+    amountFiguresLabel: 'रक्कम (अंकात)',
+    amountWordsLabel: 'रक्कम (अक्षरी)',
+    modeLabel: 'पेमेंट पद्धत',
+    noteLabel: 'शेरा / तपशील',
+    directionLabel: 'हिशोब देवाणघेवाण',
+    attestationStateLabel: 'प्रमाणित स्थिती'
   }
 };
 

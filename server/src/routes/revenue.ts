@@ -20,6 +20,7 @@ import { submitPartnerWrite } from '../services/request.service.js';
 import {
   createSaleWithLedger,
   recordSaleReceipt,
+  reverseSaleWithLedger,
   updateSaleMetadata,
   voidSaleWithLedger
 } from '../services/sale.service.js';
@@ -37,6 +38,11 @@ const voidRequiredSchema = z.object({
 
 const voidOptionalSchema = z.object({
   reason: z.string().trim().min(1).optional()
+});
+
+const reverseSaleSchema = z.object({
+  reason: z.string().trim().min(1, 'Reversal reason is required'),
+  reversal_date: z.string().trim().optional()
 });
 
 interface PopulatedNamed {
@@ -338,6 +344,19 @@ router.delete(
     }
     const sale = await voidSaleWithLedger(saleId, reason, actor);
     ok(res, sale);
+  })
+);
+
+router.post(
+  '/:id/reverse',
+  requireCapability('sale.write'),
+  asyncHandler(async (req, res) => {
+    const actor = buildActor(req);
+    const body = reverseSaleSchema.parse(req.body);
+    const result = await reverseSaleWithLedger(String(req.params.id ?? ''), body.reason, actor, {
+      reversal_date: body.reversal_date
+    });
+    ok(res, result, undefined, 201);
   })
 );
 

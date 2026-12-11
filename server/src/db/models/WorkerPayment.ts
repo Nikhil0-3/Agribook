@@ -9,7 +9,7 @@ const workerPaymentSchema = new Schema(
       enum: ['settlement', 'advance', 'bonus', 'deduction'],
       required: true
     },
-    amount_paise: { type: Number, required: true, min: 0 },
+    amount_paise: { type: Number, required: true },
     mode: { type: String, enum: ['cash', 'upi', 'bank'], default: 'cash' },
     payment_ref: { type: String, default: '', trim: true },
     payment_date: { type: Date, required: true, default: Date.now },
@@ -18,7 +18,12 @@ const workerPaymentSchema = new Schema(
     paid_by_user_id: { type: Schema.Types.ObjectId, ref: 'User', required: true },
     notes: { type: String, default: '' },
     client_uuid: { type: String, trim: true },
-    status: { type: String, enum: ['draft', 'posted', 'void'], default: 'posted' },
+    status: { type: String, enum: ['draft', 'posted', 'reversed', 'void'], default: 'posted' },
+    is_reversal: { type: Boolean, default: false },
+    reversal_of: { type: Schema.Types.ObjectId, ref: 'WorkerPayment', default: null },
+    reversed_by_id: { type: Schema.Types.ObjectId, ref: 'WorkerPayment', default: null },
+    reversed_at: { type: Date, default: null },
+    reversal_reason: { type: String, default: '' },
     void_reason: { type: String, default: '' },
     voided_by: { type: Schema.Types.ObjectId, ref: 'User', default: null },
     voided_at: { type: Date, default: null }

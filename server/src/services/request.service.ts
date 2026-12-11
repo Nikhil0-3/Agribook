@@ -156,6 +156,16 @@ async function validateAndNormalizePartnerWrite(
       if (existing.status === 'void') {
         throw new AppError(409, 'ALREADY_VOID', 'Cannot modify a voided expense');
       }
+      if (existing.status === 'reversed') {
+        throw new AppError(409, 'ALREADY_REVERSED', 'Cannot modify a reversed expense');
+      }
+      if (existing.status === 'posted') {
+        throw new AppError(
+          409,
+          'POSTED_ENTRY_IMMUTABLE',
+          'Posted expenses cannot be edited. Create a reversal entry instead.'
+        );
+      }
       const parsedPatch = updateExpenseInputSchema.parse(payloadObj);
       cycleId = parsedPatch.cycle_id ?? existing.cycle_id.toString();
       await assertCycleMutableForFarm(cycleId, actor.farmId);
@@ -194,6 +204,16 @@ async function validateAndNormalizePartnerWrite(
       if (!existing) throw new AppError(404, 'NOT_FOUND', 'Sale record not found');
       if (existing.status === 'void') {
         throw new AppError(409, 'ALREADY_VOID', 'Cannot modify a voided sale');
+      }
+      if (existing.status === 'reversed') {
+        throw new AppError(409, 'ALREADY_REVERSED', 'Cannot modify a reversed sale');
+      }
+      if (existing.status === 'posted') {
+        throw new AppError(
+          409,
+          'POSTED_ENTRY_IMMUTABLE',
+          'Posted sales cannot be edited. Create a reversal entry instead.'
+        );
       }
       const parsedPatch = updateSaleInputSchema.parse(payloadObj);
       cycleId = existing.cycle_id.toString();

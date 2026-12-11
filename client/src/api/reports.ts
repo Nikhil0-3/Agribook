@@ -373,3 +373,38 @@ export async function requestReportShareLink(payload: {
 export function buildWhatsappShareHref(message: string): string {
   return `https://wa.me/?text=${encodeURIComponent(message)}`;
 }
+
+export async function fetchSettlementReceiptHtml(
+  partnershipId: string,
+  options: { lang: 'en' | 'mr'; settlement_id?: string }
+): Promise<string> {
+  const res = await apiClient.get<string>(
+    `/reports/settlement-receipt/${partnershipId}/print`,
+    {
+      responseType: 'text',
+      params: {
+        lang: options.lang,
+        ...(options.settlement_id ? { settlement_id: options.settlement_id } : {})
+      }
+    }
+  );
+  return res.data;
+}
+
+export async function fetchSettlementReceiptPdfBlob(
+  partnershipId: string,
+  options: { lang: 'en' | 'mr'; settlement_id?: string; download?: boolean }
+): Promise<Blob> {
+  const res = await apiClient.get<Blob>(
+    `/reports/settlement-receipt/${partnershipId}/pdf`,
+    {
+      responseType: 'blob',
+      params: {
+        lang: options.lang,
+        ...(options.settlement_id ? { settlement_id: options.settlement_id } : {}),
+        ...(options.download ? { download: '1' } : {})
+      }
+    }
+  );
+  return res.data;
+}

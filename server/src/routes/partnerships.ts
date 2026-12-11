@@ -3,7 +3,7 @@ import mongoose from 'mongoose';
 import { z } from 'zod';
 import ExpenseCategory from '../db/models/ExpenseCategory.js';
 import { resolveWriteFarmId, getScope } from '../db/scope.js';
-import { authenticate, requireCapability } from '../middleware/auth.js';
+import { authenticate, authorize, requireCapability } from '../middleware/auth.js';
 import {
   confirmPartnershipSettlement,
   disputePartnershipSettlement,
@@ -11,7 +11,11 @@ import {
   getPartnerMineOverview,
   invitePartnerDevice,
   listFarmPartnersDirectory,
+  listPartnerAdvances,
   recordManualLedgerTransaction,
+  recordPartnerAdvance,
+  reversePartnerAdvance,
+  setPartnershipOpeningBalance,
   settlePartnership,
   verifyPartnerLedgerChain
 } from '../services/ledger.service.js';
@@ -75,6 +79,27 @@ const confirmSettlementSchema = z.object({
 const disputeSettlementSchema = z.object({
   reason: z.string().trim().min(3, 'Dispute reason must be at least 3 characters').max(500),
   method: z.string().trim().max(40).optional().default('in_app')
+});
+
+const openingBalanceSchema = z.object({
+  amount_paise: z.coerce.number().int().positive('Amount must be positive integer paise'),
+  direction: z.enum(['farmer_owes_partner', 'partner_owes_farmer']),
+  entry_date: z.string().trim().min(1, 'Opening balance date is required'),
+  note: z.string().trim().min(1, 'Opening balance note is required').max(500)
+});
+
+const partnerAdvanceSchema = z.object({
+  client_uuid: z.string().trim().min(1).optional(),
+  kind: z.enum(['advance', 'repayment']).optional().default('advance'),
+  amount_paise: z.coerce.number().int().positive('Amount must be positive integer paise'),
+  advance_date: z.string().trim().min(1, 'Advance date is required'),
+  mode: z.enum(['cash', 'upi', 'bank']).optional().default('cash'),
+  reference: z.string().trim().max(120).optional().default(''),
+  note: z.string().trim().max(500).optional().default('')
+});
+
+const reverseAdvanceSchema = z.object({
+  reason: z.string().trim().min(1, 'Reversal reason is required')
 });
 
 router.get(
@@ -146,6 +171,39 @@ router.post(
       scope.userId
     );
     ok(res, data);
+  })
+);
+
+router.get(
+  '/advances',
+  requireCapability('partnership.read'),
+  asyncHandler(async (req, res) => {
+    const scope = getScope(req);
+    const farmId = resolveWriteFarmId(req);
+    const partnershipId =
+      typeof req.query.partnership_id === 'string' ? req.query.partnership_id : undefined;
+    const data = await listPartnerAdvances(farmId, {
+      partnershipId,
+      ...(scope.role === 'partner' ? { partnerUserId: scope.userId } : {})
+    });
+    ok(res, data);
+  })
+);
+
+router.post(
+  '/advances/:advanceId/reverse',
+  authorize('owner'),
+  asyncHandler(async (req, res) => {
+    const scope = getScope(req);
+    const farmId = resolveWriteFarmId(req);
+    const { reason } = reverseAdvanceSchema.parse(req.body);
+    const result = await reversePartnerAdvance(String(req.params.advanceId ?? ''), reason, {
+      farmId,
+      userId: scope.userId,
+      ip: req.ip,
+      userAgent: req.get('user-agent') ?? ''
+    });
+    ok(res, result, undefined, 201);
   })
 );
 
@@ -303,6 +361,52 @@ router.get(
       userId: scope.userId
     });
     ok(res, data);
+  })
+);
+
+router.post(
+  '/:id/opening-balance',
+  authorize('owner'),
+  asyncHandler(async (req, res) => {
+    const scope = getScope(req);
+    const body = openingBalanceSchema.parse(req.body);
+    const data = await setPartnershipOpeningBalance(String(req.params.id ?? ''), body, {
+      farmId: scope.farmId,
+      userId: scope.userId,
+      ip: req.ip,
+      userAgent: req.get('user-agent') ?? ''
+    });
+    ok(res, data, undefined, 201);
+  })
+);
+
+router.get(
+  '/:id/advances',
+  requireCapability('partnership.read'),
+  asyncHandler(async (req, res) => {
+    const scope = getScope(req);
+    const farmId = resolveWriteFarmId(req);
+    const data = await listPartnerAdvances(farmId, {
+      partnershipId: String(req.params.id ?? ''),
+      ...(scope.role === 'partner' ? { partnerUserId: scope.userId } : {})
+    });
+    ok(res, data);
+  })
+);
+
+router.post(
+  '/:id/advances',
+  authorize('owner'),
+  asyncHandler(async (req, res) => {
+    const scope = getScope(req);
+    const body = partnerAdvanceSchema.parse(req.body);
+    const result = await recordPartnerAdvance(String(req.params.id ?? ''), body, {
+      farmId: scope.farmId,
+      userId: scope.userId,
+      ip: req.ip,
+      userAgent: req.get('user-agent') ?? ''
+    });
+    ok(res, result.advance, undefined, result.created ? 201 : 200);
   })
 );
 

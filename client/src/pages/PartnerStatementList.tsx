@@ -147,14 +147,30 @@ export default function PartnerStatementList() {
             <Card className="h-64 animate-pulse bg-sand-100" />
           ) : statement ? (
             <Card className="space-y-4">
-              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 border-b border-sand-200 pb-3">
+              <div
+                className={`flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 border-b pb-3 rounded-lg p-3 ${
+                  statement.balance_paise < 0
+                    ? 'border-clay/30 bg-clay-50'
+                    : 'border-sand-200'
+                }`}
+              >
                 <div>
                   <div className="text-base font-semibold text-ink-900">
                     {statement.cycle?.crop_name ?? '—'}
                   </div>
-                  <div className="text-caption text-ink-500">
+                  <div
+                    className={`text-sm font-medium ${
+                      statement.balance_paise < 0 ? 'text-clay' : 'text-ink-500'
+                    }`}
+                  >
                     {statement.summary_sentence}
                   </div>
+                  {(statement.advance_outstanding_paise ?? 0) > 0 ? (
+                    <div className="text-xs font-medium text-amber-600 tabular-nums mt-0.5">
+                      {t('ledger.advanceOutstanding')}:{' '}
+                      {formatINR(statement.advance_outstanding_paise ?? 0)}
+                    </div>
+                  ) : null}
                 </div>
                 <Badge tone="info">
                   {t('partnerApp.shareBadge', {

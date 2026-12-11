@@ -1,15 +1,34 @@
 import React, { useMemo, useState } from 'react';
-import { Edit3, Filter, Plus, ReceiptIndianRupee, Trash2 } from 'lucide-react';
+import {
+  CheckCircle2,
+  Edit3,
+  FileSpreadsheet,
+  Filter,
+  Plus,
+  ReceiptIndianRupee,
+  RotateCcw,
+  Trash2,
+  XCircle
+} from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import {
+  useCommitExpenseCsvImport,
+  useConfirmPendingExpense,
   useExpenses,
+  usePreviewExpenseCsvImport,
+  useRejectPendingExpense,
+  useReverseExpense,
   useVoidExpense,
+  type CsvImportPreviewResult,
   type ExpenseFilterParams,
   type ExpenseItem
 } from '../../api/expensesAndLedger';
 import { useSplitRuleTemplate } from '../../api/partnerships';
+import { useCycles } from '../../api/plotsAndCycles';
 import { useCapability } from '../../hooks/useCapability';
 import { formatINR } from '../../lib/money';
+import { useSeasonFilter } from '../../lib/season';
+import { useAuthStore } from '../../stores/authStore';
 import {
   Badge,
   Button,
@@ -22,6 +41,7 @@ import {
   SectionCard,
   Select,
   Sheet,
+  Textarea,
   notify
 } from '../ui';
 import { ExpenseEntrySheet } from './ExpenseEntrySheet';
@@ -41,6 +61,8 @@ export function CycleExpensesSection({
 }: CycleExpensesSectionProps) {
   const { t, i18n } = useTranslation();
   const isMarathi = i18n.language === 'mr';
+  const currentUser = useAuthStore((s) => s.user);
+  const { season } = useSeasonFilter();
   const canWrite = useCapability('expense.write');
   const canVoid = useCapability('expense.void');
 
@@ -56,6 +78,19 @@ export function CycleExpensesSection({
   const [voidReason, setVoidReason] = useState('');
   const [voidReasonError, setVoidReasonError] = useState('');
 
+  const [reverseTarget, setReverseTarget] = useState<ExpenseItem | null>(null);
+  const [reverseReason, setReverseReason] = useState('');
+
+  const [rejectTarget, setRejectTarget] = useState<ExpenseItem | null>(null);
+  const [rejectReason, setRejectReason] = useState('');
+
+  const [csvOpen, setCsvOpen] = useState(false);
+  const [csvCycleId, setCsvCycleId] = useState(cycleId ?? '');
+  const [csvText, setCsvText] = useState(
+    'date,category,amount,paid_by,note\n2026-06-15,Fertiliser,1200,farmer,Sample entry'
+  );
+  const [csvPreview, setCsvPreview] = useState<CsvImportPreviewResult | null>(null);
+
   const queryFilters = useMemo<ExpenseFilterParams>(
     () => ({
       ...appliedFilters,
@@ -68,7 +103,13 @@ export function CycleExpensesSection({
 
   const { data: expenses, isLoading, isError, refetch } = useExpenses(queryFilters);
   const { data: categories } = useSplitRuleTemplate();
+  const { data: cycles } = useCycles(season);
   const voidMutation = useVoidExpense();
+  const reverseMutation = useReverseExpense();
+  const confirmMutation = useConfirmPendingExpense();
+  const rejectMutation = useRejectPendingExpense();
+  const previewCsvMutation = usePreviewExpenseCsvImport();
+  const commitCsvMutation = useCommitExpenseCsvImport();
 
   const groupedByDate = useMemo(() => {
     const groups = new Map<string, { dateKey: string; items: ExpenseItem[]; totalPaise: number }>();
@@ -76,7 +117,7 @@ export function CycleExpensesSection({
       const dateKey = item.expense_date.slice(0, 10);
       const bucket = groups.get(dateKey) ?? { dateKey, items: [], totalPaise: 0 };
       bucket.items.push(item);
-      if (item.status !== 'void') {
+      if (item.status !== 'void' && item.status !== 'pending') {
         bucket.totalPaise += item.amount_paise;
       }
       groups.set(dateKey, bucket);
@@ -110,6 +151,102 @@ export function CycleExpensesSection({
     }
   };
 
+  const handleReverseConfirm = async () => {
+    if (!reverseTarget || !reverseReason.trim()) return;
+    try {
+      await reverseMutation.mutateAsync({ id: reverseTarget.id, reason: reverseReason.trim() });
+      notify.success(t('expensesPage.reversedMsg'));
+      setReverseTarget(null);
+      setReverseReason('');
+    } catch (err) {
+      const msg =
+        err && typeof err === 'object' && 'message' in err
+          ? String((err as { message: unknown }).message)
+          : t('plots.loadError');
+      notify.error(msg);
+    }
+  };
+
+  const handleConfirmPending = async (exp: ExpenseItem) => {
+    try {
+      await confirmMutation.mutateAsync(exp.id);
+      notify.success(t('expensesPage.expenseConfirmedMsg'));
+    } catch (err) {
+      const msg =
+        err && typeof err === 'object' && 'message' in err
+          ? String((err as { message: unknown }).message)
+          : t('plots.loadError');
+      notify.error(msg);
+    }
+  };
+
+  const handleRejectPending = async () => {
+    if (!rejectTarget || !rejectReason.trim()) return;
+    try {
+      await rejectMutation.mutateAsync({ id: rejectTarget.id, reason: rejectReason.trim() });
+      notify.success(t('expensesPage.expenseRejectedMsg'));
+      setRejectTarget(null);
+      setRejectReason('');
+    } catch (err) {
+      const msg =
+        err && typeof err === 'object' && 'message' in err
+          ? String((err as { message: unknown }).message)
+          : t('plots.loadError');
+      notify.error(msg);
+    }
+  };
+
+  const handleCsvPreview = async () => {
+    const targetCycleId = cycleId || csvCycleId || cycles?.[0]?.id || '';
+    if (!targetCycleId || !csvText.trim()) return;
+    try {
+      const res = await previewCsvMutation.mutateAsync({
+        cycle_id: targetCycleId,
+        csv_text: csvText
+      });
+      setCsvPreview(res);
+    } catch (err) {
+      const msg =
+        err && typeof err === 'object' && 'message' in err
+          ? String((err as { message: unknown }).message)
+          : t('plots.loadError');
+      notify.error(msg);
+    }
+  };
+
+  const handleCsvCommit = async () => {
+    const targetCycleId = cycleId || csvCycleId || cycles?.[0]?.id || '';
+    if (!targetCycleId || !csvPreview?.valid) return;
+    try {
+      const res = await commitCsvMutation.mutateAsync({
+        cycle_id: targetCycleId,
+        csv_text: csvText
+      });
+      notify.success(
+        t('expensesPage.importCsvSuccess', {
+          count: res.imported_count,
+          amount: formatINR(res.total_paise)
+        })
+      );
+      setCsvOpen(false);
+      setCsvPreview(null);
+    } catch (err) {
+      const msg =
+        err && typeof err === 'object' && 'message' in err
+          ? String((err as { message: unknown }).message)
+          : t('plots.loadError');
+      notify.error(msg);
+    }
+  };
+
+  const canCurrentUserConfirmPending = (exp: ExpenseItem): boolean => {
+    if (exp.status !== 'pending') return false;
+    if (currentUser?.role === 'superadmin') return true;
+    if (currentUser?.role === 'owner' && exp.pending_confirmer_role === 'owner') return true;
+    if (currentUser?.role === 'partner' && exp.pending_confirmer_role === 'partner') return true;
+    return false;
+  };
+
   const payerOptions = useMemo(() => {
     const seen = new Map<string, string>();
     for (const exp of expenses ?? []) {
@@ -140,16 +277,29 @@ export function CycleExpensesSection({
         </div>
 
         {canWrite && !isSettled ? (
-          <Button
-            variant="primary"
-            leftIcon={<Plus className="w-4 h-4" aria-hidden="true" />}
-            onClick={() => {
-              setEditingExpense(null);
-              setEntryOpen(true);
-            }}
-          >
-            {t('expensesPage.addExpense')}
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              variant="secondary"
+              leftIcon={<FileSpreadsheet className="w-4 h-4" aria-hidden="true" />}
+              onClick={() => {
+                setCsvCycleId(cycleId || cycles?.[0]?.id || '');
+                setCsvPreview(null);
+                setCsvOpen(true);
+              }}
+            >
+              {t('expensesPage.importCsvBtn')}
+            </Button>
+            <Button
+              variant="primary"
+              leftIcon={<Plus className="w-4 h-4" aria-hidden="true" />}
+              onClick={() => {
+                setEditingExpense(null);
+                setEntryOpen(true);
+              }}
+            >
+              {t('expensesPage.addExpense')}
+            </Button>
+          </div>
         ) : null}
       </div>
 
@@ -203,6 +353,9 @@ export function CycleExpensesSection({
               <div className="divide-y divide-sand-200">
                 {group.items.map((exp) => {
                   const isVoid = exp.status === 'void';
+                  const isReversed = exp.status === 'reversed';
+                  const isPendingConfirm = exp.status === 'pending';
+                  const isPosted = exp.status === 'posted';
                   const catLabel =
                     isMarathi && exp.category_local_name
                       ? exp.category_local_name
@@ -217,12 +370,21 @@ export function CycleExpensesSection({
                         <div className="flex items-center gap-2 flex-wrap">
                           <span
                             className={`text-sm font-semibold ${
-                              isVoid ? 'line-through text-ink-500' : 'text-ink-900'
+                              isVoid || isReversed ? 'line-through text-ink-500' : 'text-ink-900'
                             }`}
                           >
                             {exp.description || catLabel}
                           </span>
                           <Badge tone="neutral">{catLabel}</Badge>
+                          {isPendingConfirm ? (
+                            <Badge tone="warning">{t('expensesPage.pendingConfirmBadge')}</Badge>
+                          ) : null}
+                          {isReversed ? (
+                            <Badge tone="warning">{t('expensesPage.reversedBadge')}</Badge>
+                          ) : null}
+                          {exp.is_reversal ? (
+                            <Badge tone="danger">{t('expensesPage.reversalEntryBadge')}</Badge>
+                          ) : null}
                           {isVoid ? (
                             <Badge tone="danger">{t('expensesPage.voidBadge')}</Badge>
                           ) : null}
@@ -230,6 +392,15 @@ export function CycleExpensesSection({
                         <div className="text-caption text-ink-500 flex flex-wrap gap-x-3">
                           {exp.payer_name ? <span>Paid by: {exp.payer_name}</span> : null}
                           {!cycleId && exp.crop_name ? <span>{exp.crop_name}</span> : null}
+                          {exp.applied_split_label ? (
+                            <span className="text-brand-700 font-medium">
+                              {t('expensesPage.appliedRuleLabel', {
+                                version: exp.applied_split_rule_version ?? 1,
+                                label: exp.applied_split_label
+                              })}
+                            </span>
+                          ) : null}
+                          {exp.reversal_reason ? <span>({exp.reversal_reason})</span> : null}
                           {exp.void_reason ? <span>({exp.void_reason})</span> : null}
                         </div>
                       </div>
@@ -237,15 +408,43 @@ export function CycleExpensesSection({
                       <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0">
                         <span
                           className={`text-base font-bold tabular-nums ${
-                            isVoid ? 'line-through text-ink-500' : 'text-ink-900'
+                            isVoid || isReversed
+                              ? 'line-through text-ink-500'
+                              : exp.amount_paise < 0
+                                ? 'text-red-600'
+                                : 'text-ink-900'
                           }`}
                         >
                           {formatINR(exp.amount_paise)}
                         </span>
 
                         {!isVoid && !isSettled ? (
-                          <div className="flex items-center gap-1">
-                            {canWrite ? (
+                          <div className="flex items-center gap-1 flex-wrap">
+                            {canCurrentUserConfirmPending(exp) ? (
+                              <>
+                                <Button
+                                  variant="primary"
+                                  size="sm"
+                                  leftIcon={<CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />}
+                                  loading={confirmMutation.isPending}
+                                  onClick={() => void handleConfirmPending(exp)}
+                                >
+                                  {t('expensesPage.confirmExpenseBtn')}
+                                </Button>
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  leftIcon={<XCircle className="w-3.5 h-3.5 text-red-600" aria-hidden="true" />}
+                                  onClick={() => {
+                                    setRejectTarget(exp);
+                                    setRejectReason('');
+                                  }}
+                                >
+                                  {t('expensesPage.rejectExpenseBtn')}
+                                </Button>
+                              </>
+                            ) : null}
+                            {canWrite && exp.status === 'draft' ? (
                               <Button
                                 variant="ghost"
                                 size="sm"
@@ -258,7 +457,20 @@ export function CycleExpensesSection({
                                 {t('expensesPage.editAction')}
                               </Button>
                             ) : null}
-                            {canVoid ? (
+                            {canVoid && isPosted && !exp.is_reversal ? (
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                leftIcon={<RotateCcw className="w-3.5 h-3.5 text-amber-700" aria-hidden="true" />}
+                                onClick={() => {
+                                  setReverseTarget(exp);
+                                  setReverseReason('');
+                                }}
+                              >
+                                {t('expensesPage.reverseAction')}
+                              </Button>
+                            ) : null}
+                            {canVoid && exp.status === 'draft' ? (
                               <Button
                                 variant="ghost"
                                 size="sm"
@@ -412,6 +624,197 @@ export function CycleExpensesSection({
           error={voidReasonError}
           required
         />
+      </Modal>
+
+      {/* Reverse Expense Modal */}
+      <Modal
+        open={Boolean(reverseTarget)}
+        onClose={() => setReverseTarget(null)}
+        title={t('expensesPage.reverseTitle')}
+        description={t('expensesPage.reverseWarning')}
+        footer={
+          <div className="flex justify-end gap-2">
+            <Button variant="ghost" onClick={() => setReverseTarget(null)}>
+              {t('common.cancel')}
+            </Button>
+            <Button
+              variant="danger"
+              loading={reverseMutation.isPending}
+              disabled={reverseReason.trim().length < 2}
+              onClick={() => void handleReverseConfirm()}
+            >
+              {t('expensesPage.reverseAction')}
+            </Button>
+          </div>
+        }
+      >
+        <div className="space-y-3">
+          {reverseTarget ? (
+            <div className="rounded-lg border border-sand-200 bg-sand-50 p-3 flex items-center justify-between text-sm">
+              <span>{reverseTarget.description || reverseTarget.category_name}</span>
+              <strong className="tabular-nums">{formatINR(reverseTarget.amount_paise)}</strong>
+            </div>
+          ) : null}
+          <Input
+            label={t('expensesPage.reverseReasonLabel')}
+            value={reverseReason}
+            onChange={(e) => setReverseReason(e.target.value)}
+            required
+          />
+        </div>
+      </Modal>
+
+      {/* Reject Pending Expense Modal */}
+      <Modal
+        open={Boolean(rejectTarget)}
+        onClose={() => setRejectTarget(null)}
+        title={t('expensesPage.rejectExpenseBtn')}
+        footer={
+          <div className="flex justify-end gap-2">
+            <Button variant="ghost" onClick={() => setRejectTarget(null)}>
+              {t('common.cancel')}
+            </Button>
+            <Button
+              variant="danger"
+              loading={rejectMutation.isPending}
+              disabled={rejectReason.trim().length < 2}
+              onClick={() => void handleRejectPending()}
+            >
+              {t('expensesPage.rejectExpenseBtn')}
+            </Button>
+          </div>
+        }
+      >
+        <Input
+          label={t('expensesPage.voidReasonLabel')}
+          value={rejectReason}
+          onChange={(e) => setRejectReason(e.target.value)}
+          required
+        />
+      </Modal>
+
+      {/* Bulk CSV Import Modal */}
+      <Modal
+        open={csvOpen}
+        onClose={() => setCsvOpen(false)}
+        title={t('expensesPage.importCsvTitle')}
+        description={t('expensesPage.importCsvHint')}
+        footer={
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button variant="ghost" onClick={() => setCsvOpen(false)}>
+              {t('common.cancel')}
+            </Button>
+            <Button
+              variant="secondary"
+              loading={previewCsvMutation.isPending}
+              disabled={!csvText.trim() || (!cycleId && !csvCycleId && !cycles?.[0]?.id)}
+              onClick={() => void handleCsvPreview()}
+            >
+              {t('expensesPage.importCsvPreviewBtn')}
+            </Button>
+            <Button
+              variant="primary"
+              loading={commitCsvMutation.isPending}
+              disabled={!csvPreview?.valid || (csvPreview?.valid_rows ?? 0) === 0}
+              onClick={() => void handleCsvCommit()}
+            >
+              {t('expensesPage.importCsvCommitBtn', { count: csvPreview?.valid_rows ?? 0 })}
+            </Button>
+          </div>
+        }
+      >
+        <div className="space-y-4">
+          {!cycleId ? (
+            <Select
+              label={t('expensesPage.importCsvCycleLabel')}
+              value={csvCycleId || cycles?.[0]?.id || ''}
+              onChange={(e) => {
+                setCsvCycleId(e.target.value);
+                setCsvPreview(null);
+              }}
+              options={(cycles ?? [])
+                .filter((c) => c.status !== 'settled')
+                .map((c) => ({
+                  value: c.id,
+                  label: `${c.crop_name}${c.plot_name ? ` • ${c.plot_name}` : ''}`
+                }))}
+            />
+          ) : null}
+
+          <div className="space-y-1.5">
+            <label htmlFor="csv-file-upload" className="block text-sm font-medium text-ink-900">
+              {t('expensesPage.importCsvFileLabel')}
+            </label>
+            <input
+              id="csv-file-upload"
+              type="file"
+              accept=".csv,text/csv"
+              className="block w-full text-sm text-ink-700 file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border file:border-sand-200 file:bg-sand-50 file:text-sm file:font-medium hover:file:bg-sand-100"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (!file) return;
+                void file.text().then((txt) => {
+                  setCsvText(txt);
+                  setCsvPreview(null);
+                });
+              }}
+            />
+          </div>
+
+          <Textarea
+            label={t('expensesPage.importCsvPasteLabel')}
+            rows={5}
+            value={csvText}
+            onChange={(e) => {
+              setCsvText(e.target.value);
+              setCsvPreview(null);
+            }}
+          />
+
+          {csvPreview ? (
+            <div className="space-y-2.5">
+              {csvPreview.valid ? (
+                <div className="rounded-lg border border-brand-200 bg-brand-50 p-3 text-sm font-medium text-brand-800">
+                  {t('expensesPage.importCsvValidBanner', {
+                    count: csvPreview.valid_rows,
+                    amount: formatINR(csvPreview.total_paise)
+                  })}
+                </div>
+              ) : (
+                <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm font-medium text-red-700">
+                  {csvPreview.header_errors.length > 0
+                    ? csvPreview.header_errors.join('; ')
+                    : t('expensesPage.importCsvErrorBanner', { count: csvPreview.error_count })}
+                </div>
+              )}
+
+              {csvPreview.rows.length > 0 ? (
+                <div className="max-h-56 overflow-y-auto border border-sand-200 rounded-lg divide-y divide-sand-200 text-xs">
+                  {csvPreview.rows.map((r) => (
+                    <div key={r.row_number} className="p-2.5 space-y-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-ink-900">
+                          #{r.row_number} • {r.raw.date || '—'} • {r.raw.category || '—'}
+                        </span>
+                        <div className="flex items-center gap-2">
+                          <span className="tabular-nums font-medium">
+                            {r.parsed ? formatINR(r.parsed.amount_paise) : r.raw.amount || '—'}
+                          </span>
+                          <Badge tone={r.valid ? 'success' : 'danger'}>
+                            {r.valid ? 'OK' : 'Error'}
+                          </Badge>
+                        </div>
+                      </div>
+                      {r.errors.length > 0 ? (
+                        <div className="text-red-600">{r.errors.join(' • ')}</div>
+                      ) : null}
+                    </div>
+                  ))}
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
       </Modal>
     </div>
   );
