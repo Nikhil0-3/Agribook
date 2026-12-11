@@ -38,6 +38,9 @@ workerPaymentSchema.index(
   { farm_id: 1, client_uuid: 1 },
   { unique: true, partialFilterExpression: { client_uuid: { $type: 'string' } } }
 );
+workerPaymentSchema.index({ farm_id: 1, status: 1 });
+workerPaymentSchema.index({ farm_id: 1, worker_id: 1, status: 1 });
+workerPaymentSchema.index({ farm_id: 1, payment_date: -1 });
 
 export type WorkerPaymentDoc = InferSchemaType<typeof workerPaymentSchema>;
 

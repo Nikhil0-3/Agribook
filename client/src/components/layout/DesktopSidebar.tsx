@@ -32,6 +32,7 @@ export interface DesktopSidebarProps {
   } | null;
   logoutLabel: string;
   onLogout: () => void;
+  onPrefetchItem?: (to: string) => void;
   testId?: string;
 }
 
@@ -49,6 +50,7 @@ export function DesktopSidebar({
   user,
   logoutLabel,
   onLogout,
+  onPrefetchItem,
   testId = 'desktop-sidebar'
 }: DesktopSidebarProps) {
   const [tooltip, setTooltip] = useState<{
@@ -172,9 +174,15 @@ export function DesktopSidebar({
                   onExpand();
                 }
               }}
-              onMouseEnter={(e) => showTooltip(item.id, item.label, e.currentTarget)}
+              onMouseEnter={(e) => {
+                showTooltip(item.id, item.label, e.currentTarget);
+                onPrefetchItem?.(item.to);
+              }}
               onMouseLeave={() => hideTooltip(item.id)}
-              onFocus={(e) => showTooltip(item.id, item.label, e.currentTarget)}
+              onFocus={(e) => {
+                showTooltip(item.id, item.label, e.currentTarget);
+                onPrefetchItem?.(item.to);
+              }}
               onBlur={() => hideTooltip(item.id)}
               className={({ isActive }) =>
                 cn(

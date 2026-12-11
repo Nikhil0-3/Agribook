@@ -143,6 +143,7 @@ router.get(
         partner_pct: cat.default_partner_pct
       }));
 
+    res.setHeader('Cache-Control', 'private, max-age=1800');
     ok(res, template);
   })
 );

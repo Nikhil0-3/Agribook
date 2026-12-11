@@ -60,6 +60,7 @@ saleSchema.index({ farm_id: 1, cycle_id: 1, status: 1 });
 saleSchema.index({ farm_id: 1, cycle_id: 1, crop_year: 1 });
 saleSchema.index({ cycle_id: 1, crop_year: 1 });
 saleSchema.index({ farm_id: 1, status: 1, sale_date: -1, created_at: -1 });
+saleSchema.index({ farm_id: 1, status: 1, payment_status: 1 });
 saleSchema.index({ farm_id: 1, updated_at: -1 });
 
 export type SaleDoc = InferSchemaType<typeof saleSchema>;

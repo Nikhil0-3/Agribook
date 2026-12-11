@@ -7,7 +7,7 @@ import compression from 'compression';
 import mongoose from 'mongoose';
 
 import { APP_NAME, env } from './config/env.js';
-import { logger } from './config/logger.js';
+import { logger, startLogRetentionJob, stopLogRotationJob } from './config/logger.js';
 import { auditLogger } from './middleware/audit.js';
 import { errorHandler } from './middleware/errorHandler.js';
 import { globalLimiter } from './middleware/rateLimit.js';
@@ -176,6 +176,7 @@ async function start(): Promise<void> {
       `${APP_NAME} API listening`
     );
   });
+  startLogRetentionJob();
   if (env.disableCron) {
     logger.info({ disable_cron: true }, 'In-process node-cron jobs disabled via DISABLE_CRON=true');
   } else {
@@ -190,6 +191,7 @@ async function start(): Promise<void> {
 
 async function shutdown(signal: string): Promise<void> {
   logger.info({ signal }, 'Shutdown signal received');
+  stopLogRotationJob();
   stopExpireRequestsJob();
   stopSyncMandiJob();
   stopMandiRetentionJob();

@@ -1,6 +1,11 @@
+import mongoose from 'mongoose';
 import { Router } from 'express';
 import { z } from 'zod';
-import { resolveWriteFarmId } from '../db/scope.js';
+import { createRequire } from 'module';
+import { getLogRetentionStatus, readRecentAppLogErrors } from '../config/logger.js';
+import JobRun from '../db/models/JobRun.js';
+import MarketSyncRun from '../db/models/MarketSyncRun.js';
+import { getScope, resolveWriteFarmId } from '../db/scope.js';
 import { authenticate, authorize, requireCapability } from '../middleware/auth.js';
 import { closeCropYear, listCropYearClosings } from '../services/cycle.service.js';
 import {
@@ -10,14 +15,17 @@ import {
   searchFarmAudit,
   updateCurrentFarm
 } from '../services/farm.service.js';
+import { getAllJobsStatusSummary } from '../services/jobRun.service.js';
 import {
   createPeriodLock,
   listPeriodLocks,
   unlockPeriodLock
 } from '../services/periodLock.service.js';
-import { getScope } from '../db/scope.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { ok } from '../utils/respond.js';
+
+const require = createRequire(import.meta.url);
+const pkg = require('../../package.json') as { version?: string };
 
 const router = Router();
 router.use(authenticate);
@@ -183,6 +191,77 @@ router.post(
     const body = yearEndCloseSchema.parse(req.body);
     const result = await closeCropYear(req, body);
     ok(res, result, undefined, 201);
+  })
+);
+
+router.get(
+  '/current/operations/jobs',
+  authorize('owner', 'superadmin'),
+  asyncHandler(async (_req, res) => {
+    const jobs = await getAllJobsStatusSummary();
+    ok(res, jobs);
+  })
+);
+
+router.get(
+  '/current/operations/health',
+  authorize('owner', 'superadmin'),
+  asyncHandler(async (_req, res) => {
+    let dbConnected = false;
+    let dbLatencyMs: number | null = null;
+    if (mongoose.connection.readyState === 1 && mongoose.connection.db) {
+      const t0 = performance.now();
+      try {
+        await mongoose.connection.db.admin().ping();
+        dbConnected = true;
+        dbLatencyMs = Math.round((performance.now() - t0) * 100) / 100;
+      } catch {
+        dbConnected = false;
+      }
+    }
+
+    const [jobs, failedJobs, failedSyncs] = await Promise.all([
+      getAllJobsStatusSummary(),
+      JobRun.find({ status: 'failed' }).sort({ accepted_at: -1 }).limit(10).lean(),
+      MarketSyncRun.find({ status: { $in: ['failed', 'no_data_from_source'] } })
+        .sort({ started_at: -1 })
+        .limit(10)
+        .lean()
+    ]);
+
+    const recentErrors = [
+      ...failedJobs.map((j) => ({
+        source: `job:${j.job}`,
+        time: (j.finished_at ?? j.accepted_at).toISOString(),
+        level: 'error',
+        message: j.error || 'Background job failed'
+      })),
+      ...failedSyncs.map((s) => ({
+        source: 'market-sync',
+        time: (s.finished_at ?? s.started_at).toISOString(),
+        level: s.status === 'failed' ? 'error' : 'warn',
+        message: s.error || `Market sync status: ${s.status} (HTTP ${s.upstream_status ?? '-'})`
+      })),
+      ...readRecentAppLogErrors(15).map((e) => ({
+        source: 'app-log',
+        time: e.time,
+        level: e.level,
+        message: e.msg
+      }))
+    ]
+      .sort((a, b) => b.time.localeCompare(a.time))
+      .slice(0, 20);
+
+    ok(res, {
+      status: dbConnected ? 'healthy' : 'degraded',
+      db_connected: dbConnected,
+      db_latency_ms: dbLatencyMs,
+      uptime_seconds: Math.floor(process.uptime()),
+      version: pkg.version ?? '2.0.0',
+      jobs,
+      log_retention: getLogRetentionStatus(),
+      recent_errors: recentErrors
+    });
   })
 );
 

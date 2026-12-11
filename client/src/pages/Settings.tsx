@@ -1,8 +1,32 @@
 import React, { useEffect, useState } from 'react';
-import { CheckCircle2, Download, FileSearch, KeyRound, Lock, MapPin, Moon, Plus, Save, Shield, Star, Trash2, Type, Unlock } from 'lucide-react';
+import {
+  Activity,
+  CheckCircle2,
+  Download,
+  FileSearch,
+  KeyRound,
+  Lock,
+  MapPin,
+  Moon,
+  Plus,
+  Save,
+  Shield,
+  Star,
+  Trash2,
+  Type,
+  Unlock,
+  UserMinus,
+  UserPlus
+} from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { useFarmUsers } from '../api/authUsers';
+import {
+  useCreateFarmUser,
+  useEraseUserData,
+  useFarmUsers,
+  useUpdateFarmUser,
+  type FarmUserItem
+} from '../api/authUsers';
 import { apiClient } from '../api/client';
 import {
   downloadCurrentFarmExport,
@@ -23,6 +47,7 @@ import {
   usePlaces,
   useSetDefaultPlace
 } from '../api/weather';
+import { NotificationPreferencesSection } from '../components/domain/NotificationPreferencesSection';
 import { PinFieldMap, type PinFieldSavePayload } from '../components/domain/PinFieldMap';
 import { DeviceSecuritySection } from '../components/domain/DeviceSecuritySection';
 import {
@@ -61,6 +86,9 @@ export default function Settings() {
   const [farmName, setFarmName] = useState(farm?.name ?? '');
   const [village, setVillage] = useState(String(farm?.village ?? ''));
   const [district, setDistrict] = useState(String(farm?.district ?? ''));
+  const [areaUnit, setAreaUnit] = useState<'guntha' | 'acre' | 'hectare'>(
+    ((farm as { area_unit?: 'guntha' | 'acre' | 'hectare' } | null)?.area_unit) ?? 'guntha'
+  );
   const [workerSelfMark, setWorkerSelfMark] = useState(
     Boolean((farm?.settings as { worker_self_mark?: boolean } | undefined)?.worker_self_mark)
   );
@@ -91,6 +119,19 @@ export default function Settings() {
   const [exportingFormat, setExportingFormat] = useState<'json' | 'csv' | 'xlsx' | null>(null);
   const [lastExport, setLastExport] = useState<FarmExportResult | null>(null);
   const [resetTarget, setResetTarget] = useState<ResetTargetUser | null>(null);
+  const [showInactiveUsers, setShowInactiveUsers] = useState(false);
+  const [addUserOpen, setAddUserOpen] = useState(false);
+  const [newUserName, setNewUserName] = useState('');
+  const [newUserPhone, setNewUserPhone] = useState('');
+  const [newUserRole, setNewUserRole] = useState<'worker' | 'partner' | 'manager'>('worker');
+  const [newUserPin, setNewUserPin] = useState('');
+  const [createdPartnerInvite, setCreatedPartnerInvite] = useState<{
+    name: string;
+    code: string;
+    expires_at: string;
+  } | null>(null);
+  const [toggleActiveTarget, setToggleActiveTarget] = useState<FarmUserItem | null>(null);
+  const [eraseUserTarget, setEraseUserTarget] = useState<FarmUserItem | null>(null);
 
   const [lockScope, setLockScope] = useState<'month' | 'season' | 'year'>('month');
   const [lockLabel, setLockLabel] = useState('');
@@ -104,6 +145,9 @@ export default function Settings() {
   const [closeYearNote, setCloseYearNote] = useState('');
 
   const { data: farmUsers } = useFarmUsers(isOwner);
+  const createFarmUser = useCreateFarmUser();
+  const updateFarmUser = useUpdateFarmUser();
+  const eraseUserData = useEraseUserData();
   const { data: periodLocks } = usePeriodLocks();
   const { data: yearClosings } = useCropYearClosings();
   const { data: cycles } = useCycles();
@@ -129,6 +173,9 @@ export default function Settings() {
       setFarmName(farm.name ?? '');
       setVillage(String(farm.village ?? ''));
       setDistrict(String(farm.district ?? ''));
+      setAreaUnit(
+        ((farm as { area_unit?: 'guntha' | 'acre' | 'hectare' }).area_unit) ?? 'guntha'
+      );
       setWorkerSelfMark(
         Boolean((farm.settings as { worker_self_mark?: boolean } | undefined)?.worker_self_mark)
       );
@@ -176,6 +223,7 @@ export default function Settings() {
         name: farmName.trim(),
         village: village.trim(),
         district: district.trim(),
+        area_unit: areaUnit,
         settings: {
           worker_self_mark: workerSelfMark,
           mandi_transport_paise_per_qtl_km: ratePaise,
@@ -334,7 +382,7 @@ export default function Settings() {
             value={farmName}
             onChange={(e) => setFarmName(e.target.value)}
           />
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <Input
               label={t('workersPage.village')}
               value={village}
@@ -344,6 +392,16 @@ export default function Settings() {
               label={t('adminApp.cols.district')}
               value={district}
               onChange={(e) => setDistrict(e.target.value)}
+            />
+            <Select
+              label={t('plots.areaUnit')}
+              value={areaUnit}
+              onChange={(e) => setAreaUnit(e.target.value as 'guntha' | 'acre' | 'hectare')}
+              options={[
+                { value: 'guntha', label: t('plots.unitGuntha') },
+                { value: 'acre', label: t('plots.unitAcre') },
+                { value: 'hectare', label: t('plots.unitHectare') }
+              ]}
             />
           </div>
 
@@ -490,10 +548,30 @@ export default function Settings() {
 
       <DeviceSecuritySection showPush />
 
+      <NotificationPreferencesSection />
+
       {isOwner && currentUser ? (
         <SectionCard
           title={t('resetCredentials.teamSectionTitle')}
           subtitle={t('resetCredentials.teamSectionSubtitle')}
+          action={
+            <Button
+              type="button"
+              variant="primary"
+              size="sm"
+              leftIcon={<UserPlus className="w-4 h-4" aria-hidden="true" />}
+              onClick={() => {
+                setNewUserName('');
+                setNewUserPhone('');
+                setNewUserRole('worker');
+                setNewUserPin('');
+                setCreatedPartnerInvite(null);
+                setAddUserOpen(true);
+              }}
+            >
+              {t('settingsPage.addUserBtn')}
+            </Button>
+          }
         >
           <div className="space-y-4">
             {/* Owner's own profile Reset PIN */}
@@ -533,14 +611,24 @@ export default function Settings() {
             </Card>
 
             {/* Farm Partner & Team users */}
-            {(farmUsers ?? []).filter((u) => u.id !== currentUser.id && u.is_active).length > 0 ? (
-              <div className="space-y-2">
+            <div className="space-y-3">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
                 <div className="text-caption font-semibold uppercase tracking-wide text-ink-500">
                   {t('resetCredentials.farmTeamLabel')}
                 </div>
+                <Checkbox
+                  label={t('settingsPage.showDeactivatedUsers')}
+                  checked={showInactiveUsers}
+                  onChange={setShowInactiveUsers}
+                />
+              </div>
+
+              {(farmUsers ?? []).filter(
+                (u) => u.id !== currentUser.id && (showInactiveUsers || u.is_active)
+              ).length > 0 ? (
                 <div className="divide-y divide-sand-200 rounded-card border border-sand-200 bg-surface">
                   {(farmUsers ?? [])
-                    .filter((u) => u.id !== currentUser.id && u.is_active)
+                    .filter((u) => u.id !== currentUser.id && (showInactiveUsers || u.is_active))
                     .map((member) => (
                       <div
                         key={member.id}
@@ -553,32 +641,61 @@ export default function Settings() {
                             <Badge tone={member.role === 'partner' ? 'info' : 'neutral'}>
                               {member.role}
                             </Badge>
+                            {!member.is_active ? (
+                              <Badge tone="danger">{t('settingsPage.deactivatedBadge')}</Badge>
+                            ) : null}
                           </div>
                           <div>
                             <LastResetMeta lastReset={member.last_reset} />
                           </div>
                         </div>
-                        <Button
-                          type="button"
-                          variant="secondary"
-                          size="sm"
-                          leftIcon={<KeyRound className="w-4 h-4" aria-hidden="true" />}
-                          onClick={() =>
-                            setResetTarget({
-                              id: member.id,
-                              name: member.name,
-                              phone: member.phone,
-                              role: member.role
-                            })
-                          }
-                        >
-                          {t('resetCredentials.resetPinBtn')}
-                        </Button>
+                        <div className="flex items-center gap-2 flex-wrap">
+                          {member.is_active ? (
+                            <Button
+                              type="button"
+                              variant="secondary"
+                              size="sm"
+                              leftIcon={<KeyRound className="w-4 h-4" aria-hidden="true" />}
+                              onClick={() =>
+                                setResetTarget({
+                                  id: member.id,
+                                  name: member.name,
+                                  phone: member.phone,
+                                  role: member.role
+                                })
+                              }
+                            >
+                              {t('resetCredentials.resetPinBtn')}
+                            </Button>
+                          ) : null}
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            leftIcon={<UserMinus className="w-4 h-4" aria-hidden="true" />}
+                            onClick={() => setToggleActiveTarget(member)}
+                          >
+                            {member.is_active
+                              ? t('settingsPage.deactivateUserBtn')
+                              : t('settingsPage.reactivateUserBtn')}
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            leftIcon={<Trash2 className="w-4 h-4 text-red-600" aria-hidden="true" />}
+                            onClick={() => setEraseUserTarget(member)}
+                          >
+                            {t('settingsPage.eraseUserBtn')}
+                          </Button>
+                        </div>
                       </div>
                     ))}
                 </div>
-              </div>
-            ) : null}
+              ) : (
+                <p className="text-sm text-ink-500">{t('settingsPage.noTeamMembers')}</p>
+              )}
+            </div>
           </div>
         </SectionCard>
       ) : null}
@@ -811,16 +928,28 @@ export default function Settings() {
       >
         <div className="flex flex-wrap gap-3">
           {isOwner ? (
-            <Link to="/audit">
-              <Button
-                type="button"
-                variant="secondary"
-                size="sm"
-                leftIcon={<FileSearch className="w-4 h-4" aria-hidden="true" />}
-              >
-                {t('farmAuditPage.openAuditLink')}
-              </Button>
-            </Link>
+            <>
+              <Link to="/audit">
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  leftIcon={<FileSearch className="w-4 h-4" aria-hidden="true" />}
+                >
+                  {t('farmAuditPage.openAuditLink')}
+                </Button>
+              </Link>
+              <Link to="/operations">
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  leftIcon={<Activity className="w-4 h-4" aria-hidden="true" />}
+                >
+                  {t('operationsPage.openHealthLink')}
+                </Button>
+              </Link>
+            </>
           ) : null}
           <Link to="/permissions">
             <Button
@@ -970,6 +1099,169 @@ export default function Settings() {
         mode="pin"
         endpointMode="auth"
         isSelf={Boolean(resetTarget && currentUser && resetTarget.id === currentUser.id)}
+      />
+
+      <Modal
+        open={addUserOpen}
+        onClose={() => setAddUserOpen(false)}
+        title={t('settingsPage.addUserTitle')}
+        size="md"
+      >
+        {createdPartnerInvite ? (
+          <div className="space-y-4">
+            <p className="text-sm text-ink-700">
+              {t('settingsPage.partnerInviteCreatedBody', { name: createdPartnerInvite.name })}
+            </p>
+            <div className="rounded-card border border-brand-600/30 bg-brand-50 p-4 text-center space-y-1">
+              <div className="text-xs uppercase font-semibold text-brand-800">
+                {t('auth.inviteCodeLabel')}
+              </div>
+              <div className="text-3xl font-bold tracking-[0.2em] text-brand-900 tabular-nums">
+                {createdPartnerInvite.code}
+              </div>
+            </div>
+            <Button variant="primary" className="w-full" onClick={() => setAddUserOpen(false)}>
+              {t('common.close')}
+            </Button>
+          </div>
+        ) : (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void createFarmUser
+                .mutateAsync({
+                  name: newUserName.trim(),
+                  phone: newUserPhone.trim(),
+                  role: newUserRole,
+                  ...(newUserRole !== 'partner' ? { pin: newUserPin.trim() } : {})
+                })
+                .then((created) => {
+                  notify.success(t('settingsPage.userCreatedMsg'));
+                  if (created.invite) {
+                    setCreatedPartnerInvite({
+                      name: created.name,
+                      code: created.invite.code,
+                      expires_at: created.invite.expires_at
+                    });
+                  } else {
+                    setAddUserOpen(false);
+                  }
+                })
+                .catch((err) => {
+                  notify.error(err instanceof Error ? err.message : t('plots.loadError'));
+                });
+            }}
+            className="space-y-4"
+          >
+            <Input
+              label={t('workersPage.name')}
+              value={newUserName}
+              onChange={(e) => setNewUserName(e.target.value)}
+              required
+            />
+            <Input
+              label={t('auth.phoneLabel')}
+              value={newUserPhone}
+              onChange={(e) => setNewUserPhone(e.target.value)}
+              placeholder="98XXXXXXXX"
+              required
+            />
+            <Select
+              label={t('settingsPage.userRoleLabel')}
+              value={newUserRole}
+              onChange={(e) => setNewUserRole(e.target.value as 'worker' | 'partner' | 'manager')}
+              options={[
+                { value: 'worker', label: t('common.workerRole') },
+                { value: 'partner', label: t('common.partnerRole') },
+                { value: 'manager', label: t('settingsPage.managerRoleLabel') }
+              ]}
+            />
+            {newUserRole !== 'partner' ? (
+              <Input
+                label={t('auth.pinLabel')}
+                inputMode="numeric"
+                maxLength={4}
+                value={newUserPin}
+                onChange={(e) => setNewUserPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                placeholder="4-digit PIN"
+                required
+              />
+            ) : (
+              <p className="text-xs text-ink-500">{t('settingsPage.partnerInviteNotice')}</p>
+            )}
+            <div className="flex justify-end gap-2">
+              <Button type="button" variant="ghost" onClick={() => setAddUserOpen(false)}>
+                {t('common.cancel')}
+              </Button>
+              <Button type="submit" variant="primary" loading={createFarmUser.isPending}>
+                {t('common.save')}
+              </Button>
+            </div>
+          </form>
+        )}
+      </Modal>
+
+      <ConfirmDialog
+        open={Boolean(toggleActiveTarget)}
+        onClose={() => setToggleActiveTarget(null)}
+        loading={updateFarmUser.isPending}
+        onConfirm={() => {
+          if (!toggleActiveTarget) return;
+          const nextActive = !toggleActiveTarget.is_active;
+          void updateFarmUser
+            .mutateAsync({ userId: toggleActiveTarget.id, patch: { is_active: nextActive } })
+            .then(() => {
+              notify.success(
+                nextActive ? t('settingsPage.userReactivatedMsg') : t('settingsPage.userDeactivatedMsg')
+              );
+              setToggleActiveTarget(null);
+            })
+            .catch((err) => {
+              notify.error(err instanceof Error ? err.message : t('plots.loadError'));
+            });
+        }}
+        title={
+          toggleActiveTarget?.is_active
+            ? t('settingsPage.deactivateConfirmTitle', { name: toggleActiveTarget?.name ?? '' })
+            : t('settingsPage.reactivateConfirmTitle', { name: toggleActiveTarget?.name ?? '' })
+        }
+        consequence={
+          toggleActiveTarget?.is_active
+            ? t('settingsPage.deactivateConfirmBody')
+            : t('settingsPage.reactivateConfirmBody')
+        }
+        confirmLabel={
+          toggleActiveTarget?.is_active
+            ? t('settingsPage.deactivateUserBtn')
+            : t('settingsPage.reactivateUserBtn')
+        }
+        destructive={Boolean(toggleActiveTarget?.is_active)}
+      />
+
+      <ConfirmDialog
+        open={Boolean(eraseUserTarget)}
+        onClose={() => setEraseUserTarget(null)}
+        loading={eraseUserData.isPending}
+        requireTypedText="DELETE"
+        onConfirm={() => {
+          if (!eraseUserTarget) return;
+          void eraseUserData
+            .mutateAsync({
+              userId: eraseUserTarget.id,
+              reason: 'Owner requested user data erasure from Settings'
+            })
+            .then(() => {
+              notify.success(t('settingsPage.userErasedMsg'));
+              setEraseUserTarget(null);
+            })
+            .catch((err) => {
+              notify.error(err instanceof Error ? err.message : t('plots.loadError'));
+            });
+        }}
+        title={t('settingsPage.eraseConfirmTitle', { name: eraseUserTarget?.name ?? '' })}
+        consequence={t('settingsPage.eraseConfirmBody')}
+        confirmLabel={t('settingsPage.eraseUserBtn')}
+        destructive
       />
 
       <Modal

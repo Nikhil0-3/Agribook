@@ -272,3 +272,56 @@ export async function listJobRuns(limit = 20) {
 
   return rows.map((row) => serializeJobRun(row as unknown as Record<string, unknown>));
 }
+
+export interface JobStatusSummaryItem {
+  job: SupportedJobName;
+  last_status: 'queued' | 'running' | 'succeeded' | 'failed' | 'never_run';
+  last_run_id: string | null;
+  last_run_at: Date | null;
+  started_at: Date | null;
+  finished_at: Date | null;
+  duration_ms: number | null;
+  summary: unknown;
+  error: string;
+}
+
+export async function getAllJobsStatusSummary(): Promise<JobStatusSummaryItem[]> {
+  const latestByJobAgg = await JobRun.aggregate<{
+    _id: string;
+    latest: Record<string, unknown>;
+  }>([
+    { $sort: { accepted_at: -1 } },
+    { $group: { _id: '$job', latest: { $first: '$$ROOT' } } }
+  ]);
+
+  const byJob = new Map(latestByJobAgg.map((entry) => [entry._id, entry.latest]));
+
+  return SUPPORTED_JOBS.map((job) => {
+    const doc = byJob.get(job);
+    if (!doc) {
+      return {
+        job,
+        last_status: 'never_run',
+        last_run_id: null,
+        last_run_at: null,
+        started_at: null,
+        finished_at: null,
+        duration_ms: null,
+        summary: null,
+        error: ''
+      };
+    }
+
+    return {
+      job,
+      last_status: doc.status as JobStatusSummaryItem['last_status'],
+      last_run_id: String(doc._id),
+      last_run_at: (doc.finished_at ?? doc.started_at ?? doc.accepted_at) as Date | null,
+      started_at: (doc.started_at ?? null) as Date | null,
+      finished_at: (doc.finished_at ?? null) as Date | null,
+      duration_ms: typeof doc.duration_ms === 'number' ? doc.duration_ms : null,
+      summary: doc.summary ?? null,
+      error: typeof doc.error === 'string' ? doc.error : ''
+    };
+  });
+}

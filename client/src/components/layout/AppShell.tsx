@@ -29,6 +29,7 @@ import { useMediaQuery } from '../../hooks/useMediaQuery';
 import { cn } from '../../lib/cn';
 import { getVisibleNavItems, type NavIconKey } from '../../lib/nav';
 import type { Capability } from '../../lib/permissions';
+import { prefetchRouteData } from '../../lib/routePrefetch';
 import { useSeasonFilter } from '../../lib/season';
 import { useNotifications } from '../../api/notifications';
 import { useAuthStore } from '../../stores/authStore';
@@ -178,6 +179,7 @@ export function AppShell({
           }
           logoutLabel={t('nav.logout')}
           onLogout={() => void logout()}
+          onPrefetchItem={(to) => prefetchRouteData(queryClient, to, season)}
         />
       ) : null}
 

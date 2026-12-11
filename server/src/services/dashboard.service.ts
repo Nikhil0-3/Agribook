@@ -9,11 +9,12 @@ import MarketSyncRun from '../db/models/MarketSyncRun.js';
 import PartnerLedger from '../db/models/PartnerLedger.js';
 import Partnership from '../db/models/Partnership.js';
 import Plot from '../db/models/Plot.js';
+import Receipt from '../db/models/Receipt.js';
 import Sale from '../db/models/Sale.js';
 import SprayLog from '../db/models/SprayLog.js';
 import User from '../db/models/User.js';
 import WorkerPayment from '../db/models/WorkerPayment.js';
-import { getAggregateFarmMatch, ownOnly, scoped } from '../db/scope.js';
+import { getAggregateFarmMatch, getScope, ownOnly, scoped } from '../db/scope.js';
 import { getLatestSucceededSyncAt, isMarketConfigured } from './mandi.service.js';
 import { computePhiCountdownDays, toIstCalendarYmd, utcTodayMidnight } from './spray.service.js';
 
@@ -107,7 +108,18 @@ function buildSaleKgExpression() {
   };
 }
 
+interface ExpenseFacetResult {
+  by_category: CategoryAggRow[];
+  by_month: MonthlyAggRow[];
+  by_cycle: Array<{ _id: mongoose.Types.ObjectId; total: number; count: number }>;
+}
+
+interface SaleFacetResult {
+  by_cycle: CycleSaleAggRow[];
+}
+
 export async function getDashboardSummary(req: Request) {
+  const scope = getScope(req);
   const farmMatch = getAggregateFarmMatch(req);
   const rawSeason = typeof req.query.season === 'string' ? req.query.season.trim() : '';
   const seasonFilter = rawSeason && rawSeason !== 'all' ? rawSeason : null;
@@ -129,28 +141,23 @@ export async function getDashboardSummary(req: Request) {
   }
 
   const todayMidnight = utcTodayMidnight();
+  const needsExtraAllFarmCounts = Boolean(seasonFilter) || scope.role === 'partner';
 
   const [
     totalPlots,
-    totalCycles,
-    activeCrops,
     totalWorkers,
-    allFarmPlotsCount,
-    allFarmCyclesCount,
-    allFarmExpensesCount,
-    expenseAgg,
-    saleAgg,
+    extraAllFarmPlotsCount,
+    extraAllFarmCyclesCount,
+    extraAllFarmExpensesCount,
+    expenseFacetRows,
+    saleFacetRows,
     recentExpenses,
     recentSales,
-    categoryAgg,
-    monthlyAgg,
     openPartnerships,
-    unpaidSalesRows,
+    unpaidSalesDocs,
     workerWageRows,
     workerPaymentRows,
     scopedCyclesList,
-    cycleExpenseRows,
-    cycleSaleRows,
     pendingRequestsCount,
     draftAttendanceCount,
     activeSprayDocs,
@@ -159,27 +166,72 @@ export async function getDashboardSummary(req: Request) {
     latestPriceDoc
   ] = await Promise.all([
     ownOnly(req, scoped(Plot, req).where({ is_active: { $ne: false } }), 'plot').countDocuments(),
-    ownOnly(req, scoped(CropCycle, req).where(cycleScopeFilter), 'cycleSelf').countDocuments(),
-    ownOnly(
-      req,
-      scoped(CropCycle, req).where({ ...cycleScopeFilter, status: 'active' }),
-      'cycleSelf'
-    ).countDocuments(),
     scoped(User, req).where({ role: 'worker', is_active: true }).countDocuments(),
-    scoped(Plot, req).where({ is_active: { $ne: false } }).countDocuments(),
-    scoped(CropCycle, req).countDocuments(),
-    scoped(Expense, req).where({ status: { $in: ['posted', 'reversed'] } }).countDocuments(),
-    Expense.aggregate<AggregateTotal>([
+    needsExtraAllFarmCounts
+      ? scoped(Plot, req).where({ is_active: { $ne: false } }).countDocuments()
+      : Promise.resolve(-1),
+    needsExtraAllFarmCounts ? scoped(CropCycle, req).countDocuments() : Promise.resolve(-1),
+    needsExtraAllFarmCounts
+      ? scoped(Expense, req).where({ status: { $in: ['posted', 'reversed'] } }).countDocuments()
+      : Promise.resolve(-1),
+    Expense.aggregate<ExpenseFacetResult>([
       { $match: { ...farmMatch, ...cycleMatch, status: { $in: ['posted', 'reversed'] } } },
-      { $group: { _id: null, total: { $sum: '$amount_paise' } } }
+      {
+        $facet: {
+          by_category: [
+            { $group: { _id: '$category_id', total: { $sum: '$amount_paise' } } },
+            {
+              $lookup: {
+                from: 'expense_categories',
+                localField: '_id',
+                foreignField: '_id',
+                as: '_cat'
+              }
+            },
+            {
+              $project: {
+                _id: 1,
+                total: 1,
+                category_name: { $ifNull: [{ $arrayElemAt: ['$_cat.name', 0] }, 'Other'] },
+                local_name: { $ifNull: [{ $arrayElemAt: ['$_cat.local_name', 0] }, ''] }
+              }
+            },
+            { $sort: { total: -1 } }
+          ],
+          by_month: [
+            {
+              $group: {
+                _id: { $dateToString: { format: '%Y-%m', date: '$expense_date' } },
+                total: { $sum: '$amount_paise' }
+              }
+            },
+            { $sort: { _id: 1 } }
+          ],
+          by_cycle: [
+            {
+              $group: {
+                _id: '$cycle_id',
+                total: { $sum: '$amount_paise' },
+                count: { $sum: 1 }
+              }
+            }
+          ]
+        }
+      }
     ]),
-    Sale.aggregate<SaleAggRow>([
+    Sale.aggregate<SaleFacetResult>([
       { $match: { ...farmMatch, ...cycleMatch, status: { $ne: 'void' } } },
       {
-        $group: {
-          _id: null,
-          total_net: { $sum: '$net_paise' },
-          total_kg: buildSaleKgExpression()
+        $facet: {
+          by_cycle: [
+            {
+              $group: {
+                _id: '$cycle_id',
+                total_net: { $sum: '$net_paise' },
+                total_kg: buildSaleKgExpression()
+              }
+            }
+          ]
         }
       }
     ]),
@@ -197,37 +249,6 @@ export async function getDashboardSummary(req: Request) {
       .sort({ sale_date: -1 })
       .limit(5)
       .lean(),
-    Expense.aggregate<CategoryAggRow>([
-      { $match: { ...farmMatch, ...cycleMatch, status: { $in: ['posted', 'reversed'] } } },
-      { $group: { _id: '$category_id', total: { $sum: '$amount_paise' } } },
-      {
-        $lookup: {
-          from: 'expense_categories',
-          localField: '_id',
-          foreignField: '_id',
-          as: '_cat'
-        }
-      },
-      {
-        $project: {
-          _id: 1,
-          total: 1,
-          category_name: { $ifNull: [{ $arrayElemAt: ['$_cat.name', 0] }, 'Other'] },
-          local_name: { $ifNull: [{ $arrayElemAt: ['$_cat.local_name', 0] }, ''] }
-        }
-      },
-      { $sort: { total: -1 } }
-    ]),
-    Expense.aggregate<MonthlyAggRow>([
-      { $match: { ...farmMatch, ...cycleMatch, status: { $in: ['posted', 'reversed'] } } },
-      {
-        $group: {
-          _id: { $dateToString: { format: '%Y-%m', date: '$expense_date' } },
-          total: { $sum: '$amount_paise' }
-        }
-      },
-      { $sort: { _id: 1 } }
-    ]),
     Partnership.find({
       ...farmMatch,
       ...(seasonFilter ? { cycle_id: { $in: scopedCycleIds } } : {}),
@@ -235,43 +256,13 @@ export async function getDashboardSummary(req: Request) {
     })
       .populate('cycle_id', 'crop_name season_label status')
       .lean(),
-    Sale.aggregate<UnpaidSaleRow>([
-      {
-        $match: {
-          ...farmMatch,
-          status: { $ne: 'void' },
-          payment_status: { $ne: 'paid' }
-        }
-      },
-      {
-        $lookup: {
-          from: 'receipts',
-          let: { sid: '$_id', fid: '$farm_id' },
-          pipeline: [
-            {
-              $match: {
-                $expr: {
-                  $and: [
-                    { $eq: ['$farm_id', '$$fid'] },
-                    { $eq: ['$sale_id', '$$sid'] },
-                    { $ne: ['$status', 'void'] }
-                  ]
-                }
-              }
-            },
-            { $group: { _id: null, total: { $sum: '$amount_paise' } } }
-          ],
-          as: '_rec'
-        }
-      },
-      {
-        $project: {
-          _id: 1,
-          net_paise: 1,
-          received_paise: { $ifNull: [{ $arrayElemAt: ['$_rec.total', 0] }, 0] }
-        }
-      }
-    ]),
+    Sale.find({
+      ...farmMatch,
+      status: { $ne: 'void' },
+      payment_status: { $ne: 'paid' }
+    })
+      .select('_id net_paise')
+      .lean(),
     Attendance.aggregate<WorkerAggRow>([
       { $match: { ...farmMatch, status: 'approved' } },
       {
@@ -289,20 +280,6 @@ export async function getDashboardSummary(req: Request) {
       .populate('plot_id', 'name')
       .sort({ updated_at: -1, planting_date: -1 })
       .lean(),
-    Expense.aggregate<CycleBalanceAggRow>([
-      { $match: { ...farmMatch, ...cycleMatch, status: { $in: ['posted', 'reversed'] } } },
-      { $group: { _id: '$cycle_id', total: { $sum: '$amount_paise' } } }
-    ]),
-    Sale.aggregate<CycleSaleAggRow>([
-      { $match: { ...farmMatch, ...cycleMatch, status: { $ne: 'void' } } },
-      {
-        $group: {
-          _id: '$cycle_id',
-          total_net: { $sum: '$net_paise' },
-          total_kg: buildSaleKgExpression()
-        }
-      }
-    ]),
     ChangeRequest.countDocuments({ ...farmMatch, status: 'pending' }),
     Attendance.countDocuments({ ...farmMatch, status: 'draft' }),
     SprayLog.find({
@@ -318,10 +295,44 @@ export async function getDashboardSummary(req: Request) {
     MandiPrice.findOne().sort({ arrival_date: -1 }).select('arrival_date').lean()
   ]);
 
+  const expenseFacet = expenseFacetRows[0] ?? {
+    by_category: [],
+    by_month: [],
+    by_cycle: []
+  };
+  const categoryAgg = expenseFacet.by_category;
+  const monthlyAgg = expenseFacet.by_month;
+  const cycleExpenseRows: CycleBalanceAggRow[] = expenseFacet.by_cycle.map((r) => ({
+    _id: r._id,
+    total: r.total
+  }));
+  const scopedExpensesCount = expenseFacet.by_cycle.reduce((sum, r) => sum + (r.count ?? 0), 0);
+  const expenseAgg: AggregateTotal[] = [
+    { total: expenseFacet.by_cycle.reduce((sum, r) => sum + (r.total ?? 0), 0) }
+  ];
+
+  const saleFacet = saleFacetRows[0] ?? { by_cycle: [] };
+  const cycleSaleRows = saleFacet.by_cycle;
+  const saleAgg: SaleAggRow[] = [
+    {
+      total_net: cycleSaleRows.reduce((sum, r) => sum + (r.total_net ?? 0), 0),
+      total_kg: cycleSaleRows.reduce((sum, r) => sum + (r.total_kg ?? 0), 0)
+    }
+  ];
+
+  const totalCycles = scopedCyclesList.length;
+  const activeCrops = scopedCyclesList.filter((c) => c.status === 'active').length;
+  const allFarmPlotsCount = extraAllFarmPlotsCount >= 0 ? extraAllFarmPlotsCount : totalPlots;
+  const allFarmCyclesCount = extraAllFarmCyclesCount >= 0 ? extraAllFarmCyclesCount : totalCycles;
+  const allFarmExpensesCount =
+    extraAllFarmExpensesCount >= 0 ? extraAllFarmExpensesCount : scopedExpensesCount;
+
   const partnershipIds = openPartnerships.map((p) => p._id);
-  const partnerLedgerRows =
+  const unpaidSaleIds = unpaidSalesDocs.map((s) => s._id);
+
+  const [partnerLedgerRows, receiptAggRows] = await Promise.all([
     partnershipIds.length > 0
-      ? await PartnerLedger.aggregate<PartnershipLedgerAggRow>([
+      ? PartnerLedger.aggregate<PartnershipLedgerAggRow>([
           {
             $match: {
               ...farmMatch,
@@ -337,7 +348,27 @@ export async function getDashboardSummary(req: Request) {
             }
           }
         ])
-      : [];
+      : Promise.resolve([]),
+    unpaidSaleIds.length > 0
+      ? Receipt.aggregate<{ _id: mongoose.Types.ObjectId; total: number }>([
+          {
+            $match: {
+              ...farmMatch,
+              sale_id: { $in: unpaidSaleIds },
+              status: { $ne: 'void' }
+            }
+          },
+          { $group: { _id: '$sale_id', total: { $sum: '$amount_paise' } } }
+        ])
+      : Promise.resolve([])
+  ]);
+
+  const receiptBySale = new Map(receiptAggRows.map((r) => [r._id.toString(), r.total]));
+  const unpaidSalesRows: UnpaidSaleRow[] = unpaidSalesDocs.map((s) => ({
+    _id: s._id,
+    net_paise: s.net_paise,
+    received_paise: receiptBySale.get(s._id.toString()) ?? 0
+  }));
 
   const ledgerByPartnership = new Map(
     partnerLedgerRows.map((row) => [row._id.toString(), row.credit - row.debit])

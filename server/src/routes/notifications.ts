@@ -3,9 +3,11 @@ import { z } from 'zod';
 import { getScope } from '../db/scope.js';
 import { authenticate } from '../middleware/auth.js';
 import {
+  getUserNotificationPreferences,
   listUserNotifications,
   markAllNotificationsRead,
-  markNotificationRead
+  markNotificationRead,
+  updateUserNotificationPreferences
 } from '../services/notification.service.js';
 import {
   getPushStatus,
@@ -37,6 +39,49 @@ const pushPrefsSchema = z.object({
 const unsubscribeSchema = z.object({
   endpoint: z.string().trim().optional()
 });
+
+const notificationPreferencesSchema = z.object({
+  channels: z
+    .object({
+      in_app: z.boolean().optional(),
+      push: z.boolean().optional(),
+      whatsapp_share: z.boolean().optional()
+    })
+    .optional(),
+  events: z
+    .object({
+      partner_requests: z.boolean().optional(),
+      settlements: z.boolean().optional(),
+      daily_reminder: z.boolean().optional(),
+      overdue_receivables: z.boolean().optional(),
+      mandi_alerts: z.boolean().optional()
+    })
+    .optional()
+});
+
+router.get(
+  '/preferences',
+  asyncHandler(async (req, res) => {
+    const scope = getScope(req);
+    const prefs = await getUserNotificationPreferences(scope.userId);
+    ok(res, prefs);
+  })
+);
+
+router.patch(
+  '/preferences',
+  asyncHandler(async (req, res) => {
+    const scope = getScope(req);
+    const body = notificationPreferencesSchema.parse(req.body ?? {});
+    const prefs = await updateUserNotificationPreferences(scope.userId, body, {
+      farmId: scope.farmId,
+      role: scope.role,
+      ip: req.ip,
+      userAgent: req.get('user-agent') ?? ''
+    });
+    ok(res, prefs);
+  })
+);
 
 router.get(
   '/push/status',

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useRef, useState } from 'react';
 import { Card } from './Card';
 import { cn } from '../../lib/cn';
 
@@ -18,6 +18,10 @@ export interface TableProps<T> {
   className?: string;
 }
 
+const VIRTUALIZE_THRESHOLD = 200;
+const VIRTUAL_ROW_HEIGHT = 48;
+const VIRTUAL_OVERSCAN = 10;
+
 export function Table<T>({
   columns,
   rows,
@@ -26,11 +30,28 @@ export function Table<T>({
   onRowClick,
   className
 }: TableProps<T>) {
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const [scrollTop, setScrollTop] = useState(0);
+
   if (rows.length === 0 && emptyState) {
     return <Card padding="lg">{emptyState}</Card>;
   }
 
   const stackOnMobile = columns.length > 3;
+  const shouldVirtualize = rows.length > VIRTUALIZE_THRESHOLD;
+  const viewportHeight = 440;
+  const startIdx = shouldVirtualize
+    ? Math.max(0, Math.floor(scrollTop / VIRTUAL_ROW_HEIGHT) - VIRTUAL_OVERSCAN)
+    : 0;
+  const visibleCount = Math.ceil(viewportHeight / VIRTUAL_ROW_HEIGHT) + VIRTUAL_OVERSCAN * 2;
+  const endIdx = shouldVirtualize
+    ? Math.min(rows.length, startIdx + visibleCount)
+    : rows.length;
+  const renderedRows = shouldVirtualize ? rows.slice(startIdx, endIdx) : rows;
+  const topSpacerHeight = shouldVirtualize ? startIdx * VIRTUAL_ROW_HEIGHT : 0;
+  const bottomSpacerHeight = shouldVirtualize
+    ? Math.max(0, (rows.length - endIdx) * VIRTUAL_ROW_HEIGHT)
+    : 0;
 
   return (
     <>
@@ -41,7 +62,7 @@ export function Table<T>({
             className
           )}
         >
-          {rows.map((row) => (
+          {(shouldVirtualize ? rows.slice(0, VIRTUALIZE_THRESHOLD) : rows).map((row) => (
             <Card
               key={rowKey(row)}
               padding="md"
@@ -78,7 +99,11 @@ export function Table<T>({
           className
         )}
       >
-        <div className="overflow-x-auto overscroll-x-contain max-h-[440px] landscape-table-wrap">
+        <div
+          ref={scrollContainerRef}
+          onScroll={shouldVirtualize ? (e) => setScrollTop(e.currentTarget.scrollTop) : undefined}
+          className="overflow-x-auto overflow-y-auto overscroll-x-contain max-h-[440px] landscape-table-wrap"
+        >
           <table className="w-full min-w-max border-collapse text-left">
             <thead className="sticky top-0 z-10 bg-sand-100 border-b border-sand-200">
               <tr>
@@ -97,10 +122,16 @@ export function Table<T>({
               </tr>
             </thead>
             <tbody className="divide-y divide-sand-200">
-              {rows.map((row) => (
+              {topSpacerHeight > 0 ? (
+                <tr aria-hidden="true">
+                  <td colSpan={columns.length} style={{ height: topSpacerHeight, padding: 0 }} />
+                </tr>
+              ) : null}
+              {renderedRows.map((row) => (
                 <tr
                   key={rowKey(row)}
                   onClick={onRowClick ? () => onRowClick(row) : undefined}
+                  style={shouldVirtualize ? { height: VIRTUAL_ROW_HEIGHT } : undefined}
                   className={cn(
                     'bg-surface transition-colors',
                     onRowClick && 'hover:bg-brand-50/30 cursor-pointer'
@@ -119,9 +150,19 @@ export function Table<T>({
                   ))}
                 </tr>
               ))}
+              {bottomSpacerHeight > 0 ? (
+                <tr aria-hidden="true">
+                  <td colSpan={columns.length} style={{ height: bottomSpacerHeight, padding: 0 }} />
+                </tr>
+              ) : null}
             </tbody>
           </table>
         </div>
+        {shouldVirtualize ? (
+          <div className="px-3.5 py-1.5 bg-sand-50 border-t border-sand-200 text-caption text-ink-500 tabular-nums">
+            Showing {startIdx + 1}–{endIdx} of {rows.length} rows
+          </div>
+        ) : null}
       </div>
     </>
   );

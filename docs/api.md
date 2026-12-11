@@ -509,3 +509,15 @@ All `/api/v1/market/*` mandi endpoints return `503 MARKET_NOT_CONFIGURED` when `
   - Combines every accessible crop cycle into one multi-page PDF / print document preceded by a Table of Contents with page numbers.
 - `GET /api/v1/farms/current/export?format=json|csv|xlsx` (`owner`)
   - `json` and `csv` ZIP archives now include `audit.json` alongside expenses, sales, attendance, worker payments, ledger entries, sprays, and cycles. `xlsx` returns a multi-sheet OOXML workbook (`expenses`, `sales`, `attendance`, `worker_payments`, `ledger_entries`, `sprays`, `cycles`, `audit`).
+
+## Performance & Operations Extensions (Part 6)
+
+- `POST /api/v1/auth/users/:id/erase` (`authenticated` owner/superadmin/self-non-owner)
+  - Body: `{ confirm: 'DELETE', reason? }`. Erases user PII (`name`, `phone`, `village`, sessions, WebAuthn credentials, push subscriptions, login history, notifications, saved places) while preserving immutable financial ledger history, and logs a `USER_DATA_DELETED` audit row.
+- `GET /api/v1/notifications/preferences` & `PATCH /api/v1/notifications/preferences` (`authenticated`)
+  - Reads and updates per-channel (`in_app`, `push`, `whatsapp_share`) and per-event (`partner_requests`, `settlements`, `daily_reminder`, `overdue_receivables`, `mandi_alerts`) notification settings.
+- `GET /api/v1/farms/current/operations/jobs` & `GET /api/v1/jobs/status` (`owner | superadmin`)
+  - Returns last status, run timestamps, duration (`duration_ms`), summary, and errors across all seven `SUPPORTED_JOBS`.
+- `GET /api/v1/farms/current/operations/health` (`owner | superadmin`)
+  - Returns MongoDB connectivity & ping latency (`db_latency_ms`), server uptime, version, all 7 job status summaries, 30-day rotating log retention stats, and recent errors.
+- Reference data endpoints (`/api/v1/crops/master`, `/api/v1/partnerships/template`, `/api/v1/market/commodities`, `/api/v1/market/commodities-master`, `/api/v1/market/districts`) include `Cache-Control: private, max-age=1800`.

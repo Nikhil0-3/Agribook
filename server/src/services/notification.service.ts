@@ -9,7 +9,87 @@ import Notification from '../db/models/Notification.js';
 import Sale from '../db/models/Sale.js';
 import User from '../db/models/User.js';
 import { AppError } from '../utils/errors.js';
+import { recordAudit } from './auditService.js';
 import { sendPushAlertToUser } from './push.service.js';
+
+export interface NotificationPreferencesShape {
+  channels: {
+    in_app: boolean;
+    push: boolean;
+    whatsapp_share: boolean;
+  };
+  events: {
+    partner_requests: boolean;
+    settlements: boolean;
+    daily_reminder: boolean;
+    overdue_receivables: boolean;
+    mandi_alerts: boolean;
+  };
+}
+
+export const DEFAULT_NOTIFICATION_PREFERENCES: NotificationPreferencesShape = {
+  channels: {
+    in_app: true,
+    push: true,
+    whatsapp_share: true
+  },
+  events: {
+    partner_requests: true,
+    settlements: true,
+    daily_reminder: true,
+    overdue_receivables: true,
+    mandi_alerts: true
+  }
+};
+
+function resolveNotificationEventBucket(
+  type: string
+): keyof NotificationPreferencesShape['events'] | null {
+  if (type.includes('request') || type.includes('approval') || type.includes('expense_pending')) {
+    return 'partner_requests';
+  }
+  if (type.includes('settlement') || type.includes('ledger')) {
+    return 'settlements';
+  }
+  if (type.includes('daily') || type.includes('reminder')) {
+    return 'daily_reminder';
+  }
+  if (type.includes('overdue') || type.includes('receivable')) {
+    return 'overdue_receivables';
+  }
+  if (type.includes('mandi') || type.includes('price')) {
+    return 'mandi_alerts';
+  }
+  return null;
+}
+
+function normalizeUserNotificationPrefs(
+  raw: {
+    channels?: Partial<NotificationPreferencesShape['channels']> | null;
+    events?: Partial<NotificationPreferencesShape['events']> | null;
+  } | null | undefined,
+  legacyPushEnabled = true
+): NotificationPreferencesShape {
+  return {
+    channels: {
+      in_app: raw?.channels?.in_app ?? DEFAULT_NOTIFICATION_PREFERENCES.channels.in_app,
+      push: raw?.channels?.push ?? Boolean(legacyPushEnabled),
+      whatsapp_share:
+        raw?.channels?.whatsapp_share ?? DEFAULT_NOTIFICATION_PREFERENCES.channels.whatsapp_share
+    },
+    events: {
+      partner_requests:
+        raw?.events?.partner_requests ?? DEFAULT_NOTIFICATION_PREFERENCES.events.partner_requests,
+      settlements: raw?.events?.settlements ?? DEFAULT_NOTIFICATION_PREFERENCES.events.settlements,
+      daily_reminder:
+        raw?.events?.daily_reminder ?? DEFAULT_NOTIFICATION_PREFERENCES.events.daily_reminder,
+      overdue_receivables:
+        raw?.events?.overdue_receivables ??
+        DEFAULT_NOTIFICATION_PREFERENCES.events.overdue_receivables,
+      mandi_alerts: raw?.events?.mandi_alerts ?? DEFAULT_NOTIFICATION_PREFERENCES.events.mandi_alerts
+    }
+  };
+}
 
 export type WhatsAppTemplateName = 'settlement_ready' | 'wage_paid' | 'monthly_summary';
 
@@ -296,15 +376,40 @@ export async function notify(userId: string, input: NotifyInput) {
     throw new AppError(400, 'VALIDATION_FAILED', 'Valid userId is required for notification');
   }
 
-  const user = await User.findById(userId).select('farm_id phone').lean();
+  const user = await User.findById(userId)
+    .select('farm_id phone notification_preferences push_reminders_enabled')
+    .lean();
+  const prefs = normalizeUserNotificationPrefs(
+    user?.notification_preferences,
+    user?.push_reminders_enabled ?? true
+  );
+  const eventBucket = resolveNotificationEventBucket(input.type);
+  const eventAllowed = eventBucket ? prefs.events[eventBucket] : true;
+
   const resolvedFarmId = input.farmId ?? (user?.farm_id ? user.farm_id.toString() : null);
   const provider = getWhatsAppProvider();
   const templateName = resolveWhatsAppTemplate(input.type);
   const hasPhone = Boolean(user?.phone?.trim());
   const shouldDispatch =
+    eventAllowed &&
+    prefs.channels.whatsapp_share &&
     hasPhone &&
     provider.name !== 'noop' &&
     (templateName !== null || customProviderOverride !== null);
+
+  if (!eventAllowed || !prefs.channels.in_app) {
+    return {
+      id: '',
+      user_id: userId,
+      farm_id: resolvedFarmId,
+      type: input.type,
+      title: input.title,
+      body: input.body ?? '',
+      link: input.link ?? '',
+      read_at: null,
+      skipped_by_preferences: true
+    };
+  }
 
   const doc = await Notification.create({
     user_id: userId,
@@ -543,4 +648,71 @@ export async function markAllNotificationsRead(userId: string) {
     marked_count: result.modifiedCount ?? 0,
     unread_count: 0
   };
+}
+
+export async function getUserNotificationPreferences(
+  userId: string
+): Promise<NotificationPreferencesShape> {
+  const user = await User.findById(userId)
+    .select('notification_preferences push_reminders_enabled')
+    .lean();
+  if (!user) {
+    throw new AppError(404, 'NOT_FOUND', 'User not found');
+  }
+  return normalizeUserNotificationPrefs(
+    user.notification_preferences,
+    user.push_reminders_enabled ?? true
+  );
+}
+
+export async function updateUserNotificationPreferences(
+  userId: string,
+  patch: {
+    channels?: Partial<NotificationPreferencesShape['channels']>;
+    events?: Partial<NotificationPreferencesShape['events']>;
+  },
+  meta: { farmId?: string | null; role?: string; ip?: string; userAgent?: string } = {}
+): Promise<NotificationPreferencesShape> {
+  const user = await User.findById(userId);
+  if (!user) {
+    throw new AppError(404, 'NOT_FOUND', 'User not found');
+  }
+
+  const current = normalizeUserNotificationPrefs(
+    user.notification_preferences,
+    user.push_reminders_enabled ?? true
+  );
+  const next: NotificationPreferencesShape = {
+    channels: {
+      in_app: patch.channels?.in_app ?? current.channels.in_app,
+      push: patch.channels?.push ?? current.channels.push,
+      whatsapp_share: patch.channels?.whatsapp_share ?? current.channels.whatsapp_share
+    },
+    events: {
+      partner_requests: patch.events?.partner_requests ?? current.events.partner_requests,
+      settlements: patch.events?.settlements ?? current.events.settlements,
+      daily_reminder: patch.events?.daily_reminder ?? current.events.daily_reminder,
+      overdue_receivables: patch.events?.overdue_receivables ?? current.events.overdue_receivables,
+      mandi_alerts: patch.events?.mandi_alerts ?? current.events.mandi_alerts
+    }
+  };
+
+  user.notification_preferences = next;
+  user.push_reminders_enabled = next.channels.push && next.events.daily_reminder;
+  await user.save();
+
+  await recordAudit({
+    farmId: meta.farmId ?? (user.farm_id ? user.farm_id.toString() : null),
+    userId,
+    action: 'UPDATE_NOTIFICATION_PREFERENCES',
+    entity: 'users',
+    entityId: userId,
+    before: current,
+    after: next,
+    source: meta.role ?? '',
+    ip: meta.ip,
+    userAgent: meta.userAgent
+  });
+
+  return next;
 }

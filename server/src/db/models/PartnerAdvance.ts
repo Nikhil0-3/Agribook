@@ -38,6 +38,7 @@ partnerAdvanceSchema.index(
   { unique: true, partialFilterExpression: { client_uuid: { $type: 'string' } } }
 );
 partnerAdvanceSchema.index({ farm_id: 1, partnership_id: 1, advance_date: -1 });
+partnerAdvanceSchema.index({ farm_id: 1, partnership_id: 1, status: 1 });
 partnerAdvanceSchema.index({ farm_id: 1, partner_user_id: 1, advance_date: -1 });
 
 export type PartnerAdvanceDoc = InferSchemaType<typeof partnerAdvanceSchema>;

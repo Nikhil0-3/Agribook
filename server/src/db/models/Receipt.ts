@@ -27,6 +27,7 @@ receiptSchema.index(
   { farm_id: 1, client_uuid: 1 },
   { unique: true, partialFilterExpression: { client_uuid: { $type: 'string' } } }
 );
+receiptSchema.index({ farm_id: 1, sale_id: 1, status: 1 });
 
 const Receipt: Model<ReceiptDoc> =
   (mongoose.models.Receipt as Model<ReceiptDoc> | undefined) ??

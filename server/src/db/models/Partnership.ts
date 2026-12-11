@@ -66,6 +66,9 @@ const partnershipSchema = new Schema(
 );
 
 partnershipSchema.index({ cycle_id: 1, partner_user_id: 1 }, { unique: true });
+partnershipSchema.index({ farm_id: 1, status: 1 });
+partnershipSchema.index({ farm_id: 1, cycle_id: 1 });
+partnershipSchema.index({ farm_id: 1, partner_user_id: 1 });
 
 export type PartnershipDoc = InferSchemaType<typeof partnershipSchema>;
 

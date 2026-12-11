@@ -33,6 +33,7 @@ sprayLogSchema.index(
   { unique: true, partialFilterExpression: { client_uuid: { $type: 'string' } } }
 );
 sprayLogSchema.index({ farm_id: 1, cycle_id: 1, status: 1, safe_harvest_date: -1 });
+sprayLogSchema.index({ farm_id: 1, status: 1, safe_harvest_date: 1 });
 sprayLogSchema.index({ farm_id: 1, applied_on: -1 });
 
 export type SprayLogDoc = InferSchemaType<typeof sprayLogSchema>;

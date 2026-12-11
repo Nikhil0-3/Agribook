@@ -3,6 +3,7 @@ import type { AuthenticationResponseJSON, RegistrationResponseJSON } from '@simp
 import { Router } from 'express';
 import bcrypt from 'bcryptjs';
 import { z } from 'zod';
+import AuthSession from '../db/models/AuthSession.js';
 import User from '../db/models/User.js';
 import { getFarmFilter, getScope, resolveWriteFarmId } from '../db/scope.js';
 import { authenticate, requireCapability } from '../middleware/auth.js';
@@ -10,6 +11,7 @@ import { loginLimiter, resetLimiter, webAuthnLimiter } from '../middleware/rateL
 import { getLastResetByUserIds, recordAudit } from '../services/auditService.js';
 import {
   acceptPartnerInvite,
+  eraseUserPersonalData,
   getAuthContext,
   listUserSessionsAndHistory,
   loginWithPassword,
@@ -513,6 +515,18 @@ router.post(
         created_by: scope.userId
       });
 
+      await recordAudit({
+        farmId: targetFarmId,
+        userId: scope.userId,
+        action: 'USER_CREATED',
+        entity: 'users',
+        entityId: created._id.toString(),
+        after: { name: created.name, role: created.role, onboarded_via: 'invite' },
+        source: scope.role,
+        ip: req.ip,
+        userAgent: req.get('user-agent') ?? ''
+      });
+
       ok(
         res,
         {
@@ -550,6 +564,18 @@ router.post(
       birth_year: body.birth_year ?? null,
       language: body.language,
       created_by: scope.userId
+    });
+
+    await recordAudit({
+      farmId: targetFarmId,
+      userId: scope.userId,
+      action: 'USER_CREATED',
+      entity: 'users',
+      entityId: created._id.toString(),
+      after: { name: created.name, role: created.role },
+      source: scope.role,
+      ip: req.ip,
+      userAgent: req.get('user-agent') ?? ''
     });
 
     ok(
@@ -631,13 +657,42 @@ router.patch(
       throw new AppError(403, 'FORBIDDEN', 'Cannot promote user to this role');
     }
 
+    const wasActive = target.is_active;
     if (body.name !== undefined) target.name = body.name;
     if (body.phone !== undefined) target.phone = body.phone;
     if (body.role !== undefined) target.role = body.role;
     if (body.language !== undefined) target.language = body.language;
-    if (body.is_active !== undefined) target.is_active = body.is_active;
+    if (body.is_active !== undefined) {
+      target.is_active = body.is_active;
+      if (!body.is_active) {
+        target.refresh_token_hash = '';
+      }
+    }
 
     await target.save();
+    if (body.is_active === false) {
+      await AuthSession.updateMany(
+        { user_id: target._id, revoked_at: null },
+        { $set: { revoked_at: new Date() } }
+      );
+    }
+
+    await recordAudit({
+      farmId: targetFarm,
+      userId: scope.userId,
+      action:
+        wasActive && target.is_active === false
+          ? 'USER_DEACTIVATED'
+          : !wasActive && target.is_active === true
+            ? 'USER_REACTIVATED'
+            : 'USER_UPDATED',
+      entity: 'users',
+      entityId: target._id.toString(),
+      after: { name: target.name, role: target.role, is_active: target.is_active },
+      source: scope.role,
+      ip: req.ip,
+      userAgent: req.get('user-agent') ?? ''
+    });
     ok(res, {
       id: target._id.toString(),
       name: target.name,
@@ -657,6 +712,30 @@ router.post(
     const scope = getScope(req);
     const { pin } = resetPinSchema.parse(req.body);
     const result = await resetUserPin(scope, String(req.params.id ?? ''), pin, {
+      ip: req.ip,
+      userAgent: req.get('user-agent') ?? ''
+    });
+    ok(res, result);
+  })
+);
+
+const eraseConfirmSchema = z.object({
+  confirm: z.literal('DELETE', { errorMap: () => ({ message: 'Type DELETE to confirm data erasure' }) }),
+  reason: z.string().trim().max(300).optional()
+});
+
+router.post(
+  '/users/:id/erase',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    const scope = getScope(req);
+    const body = eraseConfirmSchema.parse(req.body ?? {});
+    const targetId = String(req.params.id ?? '');
+    if (scope.role !== 'owner' && scope.role !== 'superadmin' && scope.userId !== targetId) {
+      throw new AppError(403, 'FORBIDDEN', 'Only owners/superadmins or the account holder can erase user data');
+    }
+    const result = await eraseUserPersonalData(scope, targetId, {
+      reason: body.reason,
       ip: req.ip,
       userAgent: req.get('user-agent') ?? ''
     });

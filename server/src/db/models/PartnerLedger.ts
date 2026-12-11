@@ -48,6 +48,15 @@ const partnerLedgerSchema = new Schema(
 );
 
 partnerLedgerSchema.index({ partnership_id: 1, created_at: 1, _id: 1 });
+partnerLedgerSchema.index({
+  farm_id: 1,
+  partnership_id: 1,
+  status: 1,
+  entry_date: 1,
+  created_at: 1,
+  _id: 1
+});
+partnerLedgerSchema.index({ record_hash: 1 }, { sparse: true });
 
 export type PartnerLedgerDoc = InferSchemaType<typeof partnerLedgerSchema>;
 

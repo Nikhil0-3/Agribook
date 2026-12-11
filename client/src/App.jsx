@@ -37,6 +37,7 @@ const Reports = lazy(() => import('./pages/Reports'));
 const CyclePnl = lazy(() => import('./pages/CyclePnl'));
 const Settings = lazy(() => import('./pages/Settings'));
 const FarmAudit = lazy(() => import('./pages/FarmAudit'));
+const OperationsHealth = lazy(() => import('./pages/OperationsHealth'));
 const PermissionMatrix = lazy(() => import('./pages/PermissionMatrix'));
 const ChangePin = lazy(() => import('./pages/ChangePin'));
 const VerifyStatement = lazy(() => import('./pages/VerifyStatement'));
@@ -408,6 +409,14 @@ const AppRoutes = () => {
           element={
             <CapabilityGuard capability="audit.read">
               <FarmAudit />
+            </CapabilityGuard>
+          }
+        />
+        <Route
+          path="operations"
+          element={
+            <CapabilityGuard capability="settings.manage">
+              <OperationsHealth />
             </CapabilityGuard>
           }
         />

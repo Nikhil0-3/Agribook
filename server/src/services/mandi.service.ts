@@ -2241,6 +2241,66 @@ export async function getYourCropsToday(req: Request) {
     }
   }
 
+  const resolvedKeys = await Promise.all(
+    cropNames.map(async (crop) => ({
+      crop,
+      key: (await resolveCommodityMasterAndKey(crop)).canonical_key
+    }))
+  );
+
+  const uniqueKeys = Array.from(new Set(resolvedKeys.map((r) => r.key).filter(Boolean)));
+  const districtRegex = farm?.district?.trim()
+    ? new RegExp(escapeRegex(farm.district.trim()), 'i')
+    : null;
+
+  type PricePick = {
+    _id: string;
+    market: string;
+    district: string;
+    modal_paise: number;
+    arrival_date: Date;
+    fetched_at: Date;
+  };
+
+  const [districtAgg, nationalAgg] =
+    uniqueKeys.length > 0
+      ? await Promise.all([
+          districtRegex
+            ? MandiPrice.aggregate<PricePick>([
+                { $match: { commodity_key: { $in: uniqueKeys }, district: districtRegex } },
+                { $sort: { arrival_date: -1, fetched_at: -1 } },
+                {
+                  $group: {
+                    _id: '$commodity_key',
+                    market: { $first: '$market' },
+                    district: { $first: '$district' },
+                    modal_paise: { $first: '$modal_paise' },
+                    arrival_date: { $first: '$arrival_date' },
+                    fetched_at: { $first: '$fetched_at' }
+                  }
+                }
+              ])
+            : Promise.resolve([]),
+          MandiPrice.aggregate<PricePick>([
+            { $match: { commodity_key: { $in: uniqueKeys } } },
+            { $sort: { arrival_date: -1, fetched_at: -1 } },
+            {
+              $group: {
+                _id: '$commodity_key',
+                market: { $first: '$market' },
+                district: { $first: '$district' },
+                modal_paise: { $first: '$modal_paise' },
+                arrival_date: { $first: '$arrival_date' },
+                fetched_at: { $first: '$fetched_at' }
+              }
+            }
+          ])
+        ])
+      : [[], []];
+
+  const districtByKey = new Map(districtAgg.map((row) => [row._id, row]));
+  const nationalByKey = new Map(nationalAgg.map((row) => [row._id, row]));
+
   const results: Array<{
     crop_name: string;
     commodity_key: string;
@@ -2254,23 +2314,8 @@ export async function getYourCropsToday(req: Request) {
   let latestArrival: Date | null = null;
   let latestFetched: Date | null = null;
 
-  for (const crop of cropNames) {
-    const resolved = await resolveCommodityMasterAndKey(crop);
-    const key = resolved.canonical_key;
-    const districtMatch = farm?.district
-      ? await MandiPrice.findOne({
-          commodity_key: key,
-          district: new RegExp(escapeRegex(farm.district.trim()), 'i')
-        })
-          .sort({ arrival_date: -1, fetched_at: -1 })
-          .lean()
-      : null;
-
-    const match =
-      districtMatch ??
-      (await MandiPrice.findOne({ commodity_key: key })
-        .sort({ arrival_date: -1, fetched_at: -1 })
-        .lean());
+  for (const { crop, key } of resolvedKeys) {
+    const match = districtByKey.get(key) ?? nationalByKey.get(key) ?? null;
 
     if (match) {
       if (!latestArrival || match.arrival_date > latestArrival) latestArrival = match.arrival_date;

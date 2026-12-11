@@ -27,6 +27,7 @@ mandiPriceSchema.index(
   { unique: true }
 );
 mandiPriceSchema.index({ arrival_date: -1, commodity_key: 1 });
+mandiPriceSchema.index({ commodity_key: 1, arrival_date: -1, modal_paise: -1 });
 mandiPriceSchema.index({ market: 1, arrival_date: -1 });
 mandiPriceSchema.index({ commodity_key: 1, district: 1, arrival_date: -1 });
 

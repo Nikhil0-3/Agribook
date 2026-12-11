@@ -20,15 +20,27 @@ export default defineConfig({
       registerType: 'autoUpdate',
       injectRegister: 'auto',
       workbox: {
-        cacheId: 'agribook-v5',
+        cacheId: 'agribook-v6',
         cleanupOutdatedCaches: true,
         skipWaiting: true,
         clientsClaim: true,
         importScripts: ['/push-sw.js'],
         globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
-        globIgnores: ['**/brand/logo-source.png'],
+        globIgnores: ['**/brand/logo-source.png', '**/assets/LazyChart-*.js'],
         maximumFileSizeToCacheInBytes: 3 * 1024 * 1024,
         runtimeCaching: [
+          {
+            urlPattern: ({ url }) => url.pathname.includes('/assets/LazyChart-'),
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'lazy-chart-runtime-v1',
+              expiration: {
+                maxEntries: 5,
+                maxAgeSeconds: 30 * 24 * 60 * 60
+              },
+              cacheableResponse: { statuses: [0, 200] }
+            }
+          },
           {
             urlPattern: ({ url }) =>
               (url.pathname.startsWith('/api/v1/cycles') || url.pathname.startsWith('/api/v1/crops')) &&

@@ -4,7 +4,7 @@
  */
 export async function compressImageFile(
   file: File,
-  maxDimension = 1280,
+  maxDimension = 1200,
   quality = 0.72
 ): Promise<string> {
   const objectUrl = URL.createObjectURL(file);

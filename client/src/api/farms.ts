@@ -299,3 +299,52 @@ export async function downloadFarmAuditCsv(filters: {
   }
   return filename;
 }
+
+export interface JobStatusSummaryItem {
+  job: string;
+  last_status: 'queued' | 'running' | 'succeeded' | 'failed' | 'never_run';
+  last_run_id: string | null;
+  last_run_at: string | null;
+  started_at: string | null;
+  finished_at: string | null;
+  duration_ms: number | null;
+  summary: Record<string, unknown> | null;
+  error: string;
+}
+
+export interface OperationsHealthData {
+  status: 'healthy' | 'degraded';
+  db_connected: boolean;
+  db_latency_ms: number | null;
+  uptime_seconds: number;
+  version: string;
+  jobs: JobStatusSummaryItem[];
+  log_retention: {
+    log_dir: string;
+    retention_days: number;
+    active_file: string;
+    file_count: number;
+    total_bytes: number;
+    oldest_file: string | null;
+    newest_file: string | null;
+  };
+  recent_errors: Array<{
+    source: string;
+    time: string;
+    level: string;
+    message: string;
+  }>;
+}
+
+export function useFarmOperationsHealth(enabled = true) {
+  return useQuery({
+    queryKey: ['farm-operations-health'],
+    enabled,
+    queryFn: async () => {
+      const res = await apiClient.get<ApiEnvelope<OperationsHealthData>>(
+        '/farms/current/operations/health'
+      );
+      return res.data.data;
+    }
+  });
+}

@@ -34,6 +34,7 @@ cropCycleSchema.index(
 );
 cropCycleSchema.index({ farm_id: 1, plot_id: 1, status: 1 });
 cropCycleSchema.index({ farm_id: 1, season_label: 1 });
+cropCycleSchema.index({ farm_id: 1, status: 1, updated_at: -1 });
 
 export type CropCycleDoc = InferSchemaType<typeof cropCycleSchema>;
 

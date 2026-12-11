@@ -98,7 +98,8 @@ router.get(
       category: typeof req.query.category === 'string' ? req.query.category : undefined,
       q: typeof req.query.q === 'string' ? req.query.q : undefined
     });
-    ok(res, { items });
+    res.setHeader('Cache-Control', 'private, max-age=1800');
+    ok(res, { items: items.slice(0, 200) });
   })
 );
 
@@ -134,6 +135,7 @@ router.get(
   '/commodities',
   asyncHandler(async (_req, res) => {
     const data = await getMarketCommodities();
+    res.setHeader('Cache-Control', 'private, max-age=1800');
     ok(res, data);
   })
 );
@@ -144,6 +146,7 @@ router.get(
     const commodity =
       typeof req.query.commodity === 'string' ? req.query.commodity : undefined;
     const data = await getMarketDistricts(commodity);
+    res.setHeader('Cache-Control', 'private, max-age=1800');
     ok(res, data);
   })
 );
@@ -198,7 +201,8 @@ router.get(
   '/sync-runs',
   asyncHandler(async (req, res) => {
     const rawLimit = req.query.limit ? Number(req.query.limit) : 20;
-    const runs = await listMarketSyncRuns(Number.isFinite(rawLimit) ? rawLimit : 20);
+    const bounded = Math.min(200, Math.max(1, Number.isFinite(rawLimit) ? rawLimit : 20));
+    const runs = await listMarketSyncRuns(bounded);
     ok(res, runs);
   })
 );

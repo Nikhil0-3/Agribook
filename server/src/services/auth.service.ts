@@ -8,8 +8,13 @@ import AuthSession from '../db/models/AuthSession.js';
 import ChangeRequest from '../db/models/ChangeRequest.js';
 import Farm from '../db/models/Farm.js';
 import LoginEvent from '../db/models/LoginEvent.js';
+import Notification from '../db/models/Notification.js';
 import Partnership from '../db/models/Partnership.js';
+import PushSubscription from '../db/models/PushSubscription.js';
 import User from '../db/models/User.js';
+import UserPlace from '../db/models/UserPlace.js';
+import WebAuthnChallenge from '../db/models/WebAuthnChallenge.js';
+import WebAuthnCredential from '../db/models/WebAuthnCredential.js';
 import type { AuthTokenPayload, RequestScope, UserRole } from '../types/express.js';
 import { AppError } from '../utils/errors.js';
 import { getCapabilitiesForRole, type Capability } from '../utils/permissions.js';
@@ -859,5 +864,105 @@ export async function getAuthContext(userId: string) {
     pending_requests_count: pendingRequestsCount,
     market_enabled: Boolean(env.APMC_API_KEY && env.APMC_API_KEY.trim()),
     weather_api_enabled: Boolean(env.WEATHER_API_KEY && env.WEATHER_API_KEY.trim())
+  };
+}
+
+export async function eraseUserPersonalData(
+  actorScope: RequestScope,
+  targetUserId: string,
+  meta: { reason?: string; ip?: string; userAgent?: string } = {}
+) {
+  if (!mongoose.Types.ObjectId.isValid(targetUserId)) {
+    throw new AppError(404, 'NOT_FOUND', 'User not found');
+  }
+
+  const target = await User.findById(targetUserId);
+  if (!target) {
+    throw new AppError(404, 'NOT_FOUND', 'User not found');
+  }
+
+  const targetFarmId = target.farm_id ? target.farm_id.toString() : null;
+  const isSelf = actorScope.userId === target._id.toString();
+
+  if (actorScope.role === 'owner') {
+    if (!actorScope.farmId || targetFarmId !== actorScope.farmId) {
+      throw new AppError(404, 'NOT_FOUND', 'User not found');
+    }
+    if (target.role === 'owner' || target.role === 'superadmin') {
+      throw new AppError(403, 'FORBIDDEN', 'Owner cannot delete an owner or superadmin account here');
+    }
+  } else if (actorScope.role !== 'superadmin') {
+    if (!isSelf || target.role === 'owner' || target.role === 'superadmin') {
+      throw new AppError(403, 'FORBIDDEN', 'You can only request deletion of your own member profile');
+    }
+  } else if (target.role === 'superadmin' && !isSelf) {
+    throw new AppError(403, 'FORBIDDEN', 'Cannot erase another superadmin account');
+  }
+
+  const [
+    authSessionRes,
+    webauthnCredRes,
+    webauthnChalRes,
+    pushSubRes,
+    loginEvtRes,
+    notifRes,
+    placeRes
+  ] = await Promise.all([
+    AuthSession.deleteMany({ user_id: target._id }),
+    WebAuthnCredential.deleteMany({ user_id: target._id }),
+    WebAuthnChallenge.deleteMany({ user_id: target._id }),
+    PushSubscription.deleteMany({ user_id: target._id }),
+    LoginEvent.deleteMany({ user_id: target._id }),
+    Notification.deleteMany({ user_id: target._id }),
+    UserPlace.deleteMany({ user_id: target._id })
+  ]);
+
+  const previousRole = target.role;
+  target.name = `Deleted User (${target._id.toString().slice(-6)})`;
+  target.phone = `deleted_${target._id.toString()}`;
+  target.village = '';
+  target.pin_hash = '';
+  target.password_hash = '';
+  target.refresh_token_hash = '';
+  target.invite_code_hash = '';
+  target.otp_hash = '';
+  target.is_active = false;
+  target.deleted_at = new Date();
+  await target.save();
+
+  const erasedCounts = {
+    sessions: authSessionRes.deletedCount ?? 0,
+    webauthn_credentials: webauthnCredRes.deletedCount ?? 0,
+    webauthn_challenges: webauthnChalRes.deletedCount ?? 0,
+    push_subscriptions: pushSubRes.deletedCount ?? 0,
+    login_events: loginEvtRes.deletedCount ?? 0,
+    notifications: notifRes.deletedCount ?? 0,
+    saved_places: placeRes.deletedCount ?? 0
+  };
+
+  await recordAudit({
+    farmId: targetFarmId,
+    userId: actorScope.userId,
+    action: 'USER_DATA_DELETED',
+    entity: 'users',
+    entityId: target._id.toString(),
+    before: { role: previousRole, was_active: true },
+    after: {
+      anonymized: true,
+      deleted_at: target.deleted_at.toISOString(),
+      reason: meta.reason ?? 'Deleted on user request',
+      erased_counts: erasedCounts
+    },
+    source: actorScope.role,
+    ip: meta.ip,
+    userAgent: meta.userAgent
+  });
+
+  return {
+    id: target._id.toString(),
+    anonymized: true,
+    is_active: false,
+    deleted_at: target.deleted_at.toISOString(),
+    erased_counts: erasedCounts
   };
 }

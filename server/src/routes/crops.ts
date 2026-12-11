@@ -69,7 +69,8 @@ router.get(
   '/master',
   requireCapability('cycle.read'),
   asyncHandler(async (_req, res) => {
-    const crops = await Crop.find({}).sort({ name: 1 }).lean();
+    const crops = await Crop.find({}).sort({ name: 1 }).limit(200).lean();
+    res.setHeader('Cache-Control', 'private, max-age=1800');
     ok(
       res,
       crops.map((c) => ({ ...c, id: c._id.toString() }))

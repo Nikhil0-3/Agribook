@@ -145,3 +145,73 @@ export function usePermissionMatrix() {
     }
   });
 }
+
+export function useCreateFarmUser() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (payload: {
+      name: string;
+      phone: string;
+      role: 'partner' | 'worker' | 'manager';
+      pin?: string;
+      language?: 'mr' | 'hi' | 'en';
+    }) => {
+      const res = await apiClient.post<
+        ApiEnvelope<FarmUserItem & { invite?: { code: string; expires_at: string } }>
+      >('/auth/users', payload);
+      return res.data.data;
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['farm-users'] });
+      void queryClient.invalidateQueries({ queryKey: ['farm-partners'] });
+      void queryClient.invalidateQueries({ queryKey: ['workers'] });
+    }
+  });
+}
+
+export function useUpdateFarmUser() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (params: {
+      userId: string;
+      patch: { name?: string; phone?: string; role?: 'partner' | 'worker' | 'manager'; is_active?: boolean };
+    }) => {
+      const res = await apiClient.patch<ApiEnvelope<FarmUserItem>>(
+        `/auth/users/${params.userId}`,
+        params.patch
+      );
+      return res.data.data;
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['farm-users'] });
+      void queryClient.invalidateQueries({ queryKey: ['farm-partners'] });
+      void queryClient.invalidateQueries({ queryKey: ['workers'] });
+    }
+  });
+}
+
+export function useEraseUserData() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (params: { userId: string; reason?: string }) => {
+      const res = await apiClient.post<
+        ApiEnvelope<{
+          id: string;
+          anonymized: boolean;
+          deleted_at: string;
+          erased_counts: Record<string, number>;
+        }>
+      >(`/auth/users/${params.userId}/erase`, {
+        confirm: 'DELETE',
+        reason: params.reason
+      });
+      return res.data.data;
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['farm-users'] });
+      void queryClient.invalidateQueries({ queryKey: ['farm-partners'] });
+      void queryClient.invalidateQueries({ queryKey: ['workers'] });
+      void queryClient.invalidateQueries({ queryKey: ['farm-audit'] });
+    }
+  });
+}

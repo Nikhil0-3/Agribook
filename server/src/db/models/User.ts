@@ -34,7 +34,22 @@ const userSchema = new Schema(
     push_consecutive_ignored: { type: Number, default: 0, min: 0 },
     push_last_reminder_date: { type: String, default: '' },
     push_last_interaction_at: { type: Date, default: null },
+    notification_preferences: {
+      channels: {
+        in_app: { type: Boolean, default: true },
+        push: { type: Boolean, default: true },
+        whatsapp_share: { type: Boolean, default: true }
+      },
+      events: {
+        partner_requests: { type: Boolean, default: true },
+        settlements: { type: Boolean, default: true },
+        daily_reminder: { type: Boolean, default: true },
+        overdue_receivables: { type: Boolean, default: true },
+        mandi_alerts: { type: Boolean, default: true }
+      }
+    },
     last_login_at: { type: Date, default: null },
+    deleted_at: { type: Date, default: null },
     created_by: { type: Schema.Types.ObjectId, ref: 'User', default: null }
   },
   {

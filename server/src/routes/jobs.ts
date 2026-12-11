@@ -1,8 +1,15 @@
 import crypto from 'crypto';
 import { Router, type NextFunction, type Request, type Response } from 'express';
-import { enqueueJobRun, getJobRunById, listJobRuns } from '../services/jobRun.service.js';
+import {
+  enqueueJobRun,
+  getAllJobsStatusSummary,
+  getJobRunById,
+  listJobRuns
+} from '../services/jobRun.service.js';
+import { authenticate, authorize } from '../middleware/auth.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { AppError } from '../utils/errors.js';
+import { buildMeta, parsePagination } from '../utils/pagination.js';
 import { ok } from '../utils/respond.js';
 
 const router = Router();
@@ -50,12 +57,22 @@ router.post(
 );
 
 router.get(
+  '/status',
+  authenticate,
+  authorize('owner', 'superadmin'),
+  asyncHandler(async (_req, res) => {
+    const jobs = await getAllJobsStatusSummary();
+    ok(res, jobs);
+  })
+);
+
+router.get(
   '/runs',
   requireJobSecret,
   asyncHandler(async (req, res) => {
-    const rawLimit = req.query.limit ? Number(req.query.limit) : 20;
-    const runs = await listJobRuns(Number.isFinite(rawLimit) ? rawLimit : 20);
-    ok(res, runs);
+    const { page, limit } = parsePagination(req);
+    const runs = await listJobRuns(limit);
+    ok(res, runs, buildMeta(page, limit, runs.length));
   })
 );
 
