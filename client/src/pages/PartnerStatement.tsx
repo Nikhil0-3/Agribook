@@ -4,6 +4,7 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { usePartnershipLedger } from '../api/expensesAndLedger';
 import { buildPdfLabelsDict, fetchReportPrintHtml } from '../api/reports';
+import { PartnerStatementActions } from '../components/domain/PartnerStatementActions';
 import { Badge, Button, Card, UpdatingBadge } from '../components/ui';
 import { formatINR } from '../lib/money';
 import { openAndPrintAsyncHtml } from '../lib/printHtml';
@@ -228,6 +229,8 @@ export default function PartnerStatement() {
             <div className="border-t border-ink-300 pt-2">{t('statement.partnerSignature')}</div>
           </div>
         </div>
+
+        <PartnerStatementActions statement={statement} />
       </Card>
     </div>
   );

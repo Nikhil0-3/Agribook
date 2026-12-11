@@ -16,7 +16,12 @@ import {
 import { AppError } from '../utils/errors.js';
 import { parseDateInput } from '../utils/pagination.js';
 import { getCycleYearsByScope } from './cycle.service.js';
-import { formatBalanceSentence, formatRupeesFromPaise } from './ledger.service.js';
+import {
+  formatBalanceSentence,
+  formatRupeesFromPaise,
+  verifyPartnerLedgerChain,
+  type LedgerIntegrityReport
+} from './ledger.service.js';
 
 export function convertQuantityToKg(quantity: number, unit: string): number {
   if (!Number.isFinite(quantity) || quantity <= 0) return 0;
@@ -495,7 +500,17 @@ export interface PartnerStatementReport {
     settled_at: Date | null;
     settled_paise: number;
     settlement_note: string;
+    settlement_status: '' | 'pending' | 'attested' | 'disputed';
+    settlement_dispute_deadline_at: Date | null;
+    settlement_dispute_reason: string;
+    owner_attested_at: Date | null;
+    owner_attested_by: string | null;
+    owner_attested_method: string;
+    partner_attested_at: Date | null;
+    partner_attested_by: string | null;
+    partner_attested_method: string;
   };
+  integrity: LedgerIntegrityReport;
   cycle: {
     id: string;
     crop_name: string;
@@ -540,6 +555,15 @@ interface PartnerStmtAggDoc {
   settled_at: Date | null;
   settled_paise: number;
   settlement_note: string;
+  settlement_status?: '' | 'pending' | 'attested' | 'disputed';
+  settlement_dispute_deadline_at?: Date | null;
+  settlement_dispute_reason?: string;
+  owner_attested_at?: Date | null;
+  owner_attested_by?: mongoose.Types.ObjectId | null;
+  owner_attested_method?: string;
+  partner_attested_at?: Date | null;
+  partner_attested_by?: mongoose.Types.ObjectId | null;
+  partner_attested_method?: string;
   farm: Array<{ _id: mongoose.Types.ObjectId; name: string; village: string; district: string }>;
   cycle: Array<{ _id: mongoose.Types.ObjectId; crop_name: string; season_label: string; status: string }>;
   partner_user: Array<{ phone: string }>;
@@ -684,6 +708,9 @@ export async function partnerStatement(
 
   const farmDoc = doc.farm[0] ?? null;
   const cycleDoc = doc.cycle[0] ?? null;
+  const integrity = await verifyPartnerLedgerChain(doc._id.toString(), {
+    farmId: doc.farm_id.toString()
+  });
 
   return {
     partnership: {
@@ -698,8 +725,18 @@ export async function partnerStatement(
       status: doc.status,
       settled_at: doc.settled_at ?? null,
       settled_paise: doc.settled_paise ?? 0,
-      settlement_note: doc.settlement_note ?? ''
+      settlement_note: doc.settlement_note ?? '',
+      settlement_status: doc.settlement_status ?? '',
+      settlement_dispute_deadline_at: doc.settlement_dispute_deadline_at ?? null,
+      settlement_dispute_reason: doc.settlement_dispute_reason ?? '',
+      owner_attested_at: doc.owner_attested_at ?? null,
+      owner_attested_by: doc.owner_attested_by ? doc.owner_attested_by.toString() : null,
+      owner_attested_method: doc.owner_attested_method ?? '',
+      partner_attested_at: doc.partner_attested_at ?? null,
+      partner_attested_by: doc.partner_attested_by ? doc.partner_attested_by.toString() : null,
+      partner_attested_method: doc.partner_attested_method ?? ''
     },
+    integrity,
     cycle: cycleDoc
       ? {
           id: cycleDoc._id.toString(),

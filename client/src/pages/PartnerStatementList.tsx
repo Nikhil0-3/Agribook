@@ -3,6 +3,7 @@ import { BookOpen, Printer } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { usePartnershipLedger } from '../api/expensesAndLedger';
 import { usePartnerMineOverview } from '../api/requests';
+import { PartnerStatementActions } from '../components/domain/PartnerStatementActions';
 import { PageHeader } from '../components/layout/PageHeader';
 import {
   Badge,
@@ -175,6 +176,8 @@ export default function PartnerStatementList() {
                   rowKey={(row) => row.id}
                 />
               )}
+
+              <PartnerStatementActions statement={statement} />
             </Card>
           ) : null}
         </div>

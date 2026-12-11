@@ -23,11 +23,11 @@ import {
 } from '../lib/webauthn';
 import { ApiClientError, useAuthStore, type SessionPayload } from '../stores/authStore';
 
-type LoginMode = 'pin' | 'otp' | 'setPin' | 'password' | 'offerBiometric';
+type LoginMode = 'pin' | 'setPin' | 'password' | 'offerBiometric';
 
 const KEYPAD_DIGITS = ['1', '2', '3', '4', '5', '6', '7', '8', '9'] as const;
 
-export default function Login() {
+export default function Login({ adminOnly = false }: { adminOnly?: boolean } = {}) {
   const { t, i18n } = useTranslation();
   const navigate = useNavigate();
 
@@ -38,17 +38,12 @@ export default function Login() {
   const login = useAuthStore((s) => s.login);
   const loginWithPassword = useAuthStore((s) => s.loginWithPassword);
   const applyBiometricSession = useAuthStore((s) => s.applyBiometricSession);
-  const requestOtp = useAuthStore((s) => s.requestOtp);
-  const loginWithOtp = useAuthStore((s) => s.loginWithOtp);
   const setInitialPin = useAuthStore((s) => s.setInitialPin);
 
-  const [mode, setMode] = useState<LoginMode>('pin');
+  const [mode, setMode] = useState<LoginMode>(adminOnly ? 'password' : 'pin');
   const [phone, setPhone] = useState('');
   const [pin, setPin] = useState('');
   const [staySignedIn, setStaySignedIn] = useState(true);
-  const [otpCode, setOtpCode] = useState('');
-  const [otpSent, setOtpSent] = useState(false);
-  const [devCode, setDevCode] = useState<string | null>(null);
   const [password, setPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [holdRedirect, setHoldRedirect] = useState(false);
@@ -61,14 +56,20 @@ export default function Login() {
 
   const [phoneError, setPhoneError] = useState('');
   const [pinError, setPinError] = useState('');
-  const [otpError, setOtpError] = useState('');
   const [passwordError, setPasswordError] = useState('');
 
   useEffect(() => {
-    if (!user && biometricDevice?.credentialId) {
+    setMode(adminOnly ? 'password' : 'pin');
+    setPhoneError('');
+    setPinError('');
+    setPasswordError('');
+  }, [adminOnly]);
+
+  useEffect(() => {
+    if (!user && !adminOnly && biometricDevice?.credentialId) {
       void prefetchBiometricLoginOptions(biometricDevice.credentialId);
     }
-  }, [user, biometricDevice?.credentialId]);
+  }, [user, adminOnly, biometricDevice?.credentialId]);
 
   if (user && !needsPin && !holdRedirect && mode !== 'setPin' && mode !== 'offerBiometric') {
     return <Navigate to={getFirstAccessibleRoute(capabilities, user.role)} replace />;
@@ -77,7 +78,6 @@ export default function Login() {
   const clearErrors = () => {
     setPhoneError('');
     setPinError('');
-    setOtpError('');
     setPasswordError('');
   };
 
@@ -96,22 +96,19 @@ export default function Login() {
     setPin('');
   };
 
-  const applyApiErrors = (err: unknown, fallbackTarget: 'pin' | 'otp' | 'password') => {
+  const applyApiErrors = (err: unknown, fallbackTarget: 'pin' | 'password') => {
     if (err instanceof ApiClientError) {
       if (err.fields.phone) setPhoneError(err.fields.phone);
       if (err.fields.pin) setPinError(err.fields.pin);
-      if (err.fields.code) setOtpError(err.fields.code);
       if (err.fields.password) setPasswordError(err.fields.password);
-      if (!err.fields.phone && !err.fields.pin && !err.fields.code && !err.fields.password) {
+      if (!err.fields.phone && !err.fields.pin && !err.fields.password) {
         if (fallbackTarget === 'pin') setPinError(err.message);
-        if (fallbackTarget === 'otp') setOtpError(err.message);
         if (fallbackTarget === 'password') setPasswordError(err.message);
       }
       return;
     }
     const msg = err instanceof Error ? err.message : 'Request failed';
     if (fallbackTarget === 'pin') setPinError(msg);
-    if (fallbackTarget === 'otp') setOtpError(msg);
     if (fallbackTarget === 'password') setPasswordError(msg);
   };
 
@@ -156,53 +153,6 @@ export default function Login() {
       setHoldRedirect(false);
       applyApiErrors(err, 'pin');
       setPin('');
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  const handleRequestOtp = async () => {
-    clearErrors();
-    if (!phone.trim()) {
-      setPhoneError(t('auth.phoneRequired'));
-      return;
-    }
-
-    setSubmitting(true);
-    try {
-      const res = await requestOtp(phone);
-      setOtpSent(true);
-      setDevCode(res.code ?? null);
-    } catch (err) {
-      applyApiErrors(err, 'otp');
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  const handleVerifyOtp = async (e: React.FormEvent) => {
-    e.preventDefault();
-    clearErrors();
-    if (!phone.trim()) {
-      setPhoneError(t('auth.phoneRequired'));
-      return;
-    }
-    if (otpCode.trim().length !== 6) {
-      setOtpError(t('auth.otpIncomplete'));
-      return;
-    }
-
-    setSubmitting(true);
-    try {
-      const session = await loginWithOtp(phone, otpCode);
-      if (session.needs_pin) {
-        setPin('');
-        setMode('setPin');
-      } else {
-        navigate(getFirstAccessibleRoute(session.capabilities, session.user.role), { replace: true });
-      }
-    } catch (err) {
-      applyApiErrors(err, 'otp');
     } finally {
       setSubmitting(false);
     }
@@ -405,14 +355,18 @@ export default function Login() {
               </h1>
             </div>
             <p className="text-sm text-ink-500 mt-1">
-              {mode === 'setPin' ? t('resetCredentials.mustChangePinTitle') : t('auth.title')}
+              {mode === 'setPin'
+                ? t('resetCredentials.mustChangePinTitle')
+                : adminOnly
+                  ? t('adminApp.consoleLabel')
+                  : t('auth.title')}
             </p>
             {mode === 'setPin' && (
               <p className="text-xs text-ink-500 mt-1">{t('resetCredentials.mustChangePinSubtitle')}</p>
             )}
           </div>
 
-          {mode === 'pin' && biometricDevice && (
+          {!adminOnly && mode === 'pin' && biometricDevice && (
             <div className="mb-5 pb-4 border-b border-sand-200 space-y-2 text-center">
               <button
                 type="button"
@@ -573,99 +527,6 @@ export default function Login() {
                     ? t('auth.savePin')
                     : t('auth.signIn')}
               </button>
-
-              {mode === 'pin' && (
-                <div className="mt-4 flex items-center justify-between text-sm">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      clearErrors();
-                      setMode('otp');
-                    }}
-                    className="min-h-[44px] text-brand-700 hover:underline font-semibold"
-                  >
-                    {t('auth.getCodeInstead')}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      clearErrors();
-                      setMode('password');
-                    }}
-                    className="min-h-[44px] text-ink-500 hover:text-ink-900 text-xs font-medium"
-                  >
-                    {t('auth.superadminLink')}
-                  </button>
-                </div>
-              )}
-            </form>
-          )}
-
-          {mode === 'otp' && (
-            <form onSubmit={handleVerifyOtp} className="space-y-4">
-              {!otpSent ? (
-                <button
-                  type="button"
-                  disabled={submitting}
-                  onClick={handleRequestOtp}
-                  className="w-full min-h-[48px] rounded-[14px] bg-brand-700 hover:bg-brand-800 active:bg-brand-900 text-surface font-semibold text-base shadow-cta disabled:opacity-60 transition-colors cursor-pointer"
-                >
-                  {t('auth.sendCode')}
-                </button>
-              ) : (
-                <div>
-                  <label htmlFor="otp-code" className="block text-sm font-semibold text-ink-800 mb-1.5">
-                    {t('auth.otpLabel')}
-                  </label>
-                  <input
-                    id="otp-code"
-                    type="text"
-                    inputMode="numeric"
-                    maxLength={6}
-                    value={otpCode}
-                    onChange={(e) => {
-                      setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6));
-                      setOtpError('');
-                    }}
-                    placeholder={t('auth.otpPlaceholder')}
-                    className="w-full min-h-[46px] px-3.5 rounded-[12px] border border-sand-200 bg-sand-50 text-base text-ink-900 tracking-widest tabular-nums placeholder:text-ink-300 focus:outline-none focus:border-brand-600 focus:ring-2 focus:ring-brand-600/20"
-                  />
-                  {devCode && (
-                    <p className="mt-1.5 text-xs text-ink-500">
-                      {t('auth.devCodeHint')}: {devCode}
-                    </p>
-                  )}
-                </div>
-              )}
-
-              {otpError && (
-                <p className="text-sm font-medium text-red-600" role="alert">
-                  {otpError}
-                </p>
-              )}
-
-              {otpSent && (
-                <button
-                  type="submit"
-                  disabled={submitting}
-                  className="w-full min-h-[48px] rounded-[14px] bg-brand-700 hover:bg-brand-800 active:bg-brand-900 text-surface font-semibold text-base shadow-cta disabled:opacity-60 transition-colors cursor-pointer"
-                >
-                  {submitting ? t('auth.signingIn') : t('auth.verifyCode')}
-                </button>
-              )}
-
-              <button
-                type="button"
-                onClick={() => {
-                  clearErrors();
-                  setOtpSent(false);
-                  setDevCode(null);
-                  setMode('pin');
-                }}
-                className="w-full min-h-[44px] text-sm text-brand-700 hover:underline font-semibold"
-              >
-                {t('auth.usePinInstead')}
-              </button>
             </form>
           )}
 
@@ -713,17 +574,6 @@ export default function Login() {
                 className="w-full min-h-[48px] rounded-[14px] bg-brand-700 hover:bg-brand-800 active:bg-brand-900 text-surface font-semibold text-base shadow-cta disabled:opacity-60 transition-colors cursor-pointer"
               >
                 {submitting ? t('auth.signingIn') : t('auth.signIn')}
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  clearErrors();
-                  setMode('pin');
-                }}
-                className="w-full min-h-[44px] text-sm text-brand-700 hover:underline font-semibold"
-              >
-                {t('auth.usePinInstead')}
               </button>
             </form>
           )}

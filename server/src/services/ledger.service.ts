@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import type { Request } from 'express';
 import mongoose, { type ClientSession } from 'mongoose';
 import CropCycle from '../db/models/CropCycle.js';
@@ -6,13 +7,73 @@ import PartnerLedger, { type PartnerLedgerDoc } from '../db/models/PartnerLedger
 import Partnership from '../db/models/Partnership.js';
 import Plot from '../db/models/Plot.js';
 import User from '../db/models/User.js';
+import WebAuthnCredential from '../db/models/WebAuthnCredential.js';
 import { getScope } from '../db/scope.js';
 import { AppError } from '../utils/errors.js';
 import { parseDateInput } from '../utils/pagination.js';
-import { recordAudit } from './auditService.js';
+import { getLastResetByUserIds, recordAudit, type LastResetInfo } from './auditService.js';
 import { notify } from './notification.service.js';
 
+export const LEDGER_HASH_GENESIS = crypto
+  .createHash('sha256')
+  .update('AGRIBOOK_PARTNER_LEDGER_GENESIS_V1', 'utf8')
+  .digest('hex');
+
+export const SETTLEMENT_DISPUTE_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+
 export type LedgerEntryType = PartnerLedgerDoc['type'];
+
+export interface LedgerIntegrityBrokenEntry {
+  id: string;
+  index: number;
+  entry_date: Date;
+  narration: string;
+  expected_prev_hash: string;
+  actual_prev_hash: string;
+  expected_record_hash: string;
+  actual_record_hash: string;
+  reason: string;
+}
+
+export interface LedgerIntegrityReport {
+  partnership_id: string;
+  ok: boolean;
+  verified_count: number;
+  total_entries: number;
+  head_hash: string;
+  broken_entry: LedgerIntegrityBrokenEntry | null;
+}
+
+export function computePartnerLedgerEntryHash(
+  entry: {
+    farm_id: { toString(): string } | string;
+    partnership_id: { toString(): string } | string;
+    entry_date: Date | string;
+    type: string;
+    ref_type?: string;
+    ref_id?: { toString(): string } | string | null;
+    debit_paise: number;
+    credit_paise: number;
+    narration: string;
+    is_reversal?: boolean;
+  },
+  prevHash: string
+): string {
+  const canonical = JSON.stringify({
+    credit_paise: Number(entry.credit_paise ?? 0),
+    debit_paise: Number(entry.debit_paise ?? 0),
+    entry_date: new Date(entry.entry_date).toISOString(),
+    farm_id: entry.farm_id.toString(),
+    is_reversal: Boolean(entry.is_reversal),
+    narration: entry.narration ?? '',
+    partnership_id: entry.partnership_id.toString(),
+    prev_hash: prevHash,
+    ref_id: entry.ref_id ? entry.ref_id.toString() : null,
+    ref_type: entry.ref_type ?? '',
+    type: entry.type
+  });
+  return crypto.createHash('sha256').update(canonical, 'utf8').digest('hex');
+}
 
 export interface LedgerLineInput {
   farm_id: mongoose.Types.ObjectId | string;
@@ -59,6 +120,18 @@ export interface LedgerStatementResult {
     settled_at: Date | null;
     settled_paise: number;
     settlement_note: string;
+    balance_paise: number;
+    settlement_status: '' | 'pending' | 'attested' | 'disputed';
+    settlement_proposed_at: Date | null;
+    settlement_dispute_deadline_at: Date | null;
+    settlement_dispute_reason: string;
+    settlement_disputed_at: Date | null;
+    owner_attested_at: Date | null;
+    owner_attested_by: string | null;
+    owner_attested_method: string;
+    partner_attested_at: Date | null;
+    partner_attested_by: string | null;
+    partner_attested_method: string;
   };
   cycle: {
     id: string;
@@ -78,6 +151,7 @@ export interface LedgerStatementResult {
   total_credit_paise: number;
   balance_paise: number;
   summary_sentence: string;
+  integrity: LedgerIntegrityReport;
 }
 
 const inrFormatter = new Intl.NumberFormat('en-IN', {
@@ -254,22 +328,133 @@ export async function postLedgerLines(
     }
   }
 
-  const docs = lines.map((l) => ({
-    farm_id: l.farm_id,
-    partnership_id: l.partnership_id,
-    entry_date: l.entry_date,
-    type: l.type,
-    ref_type: l.ref_type ?? '',
-    ref_id: l.ref_id ?? null,
-    debit_paise: l.debit_paise,
-    credit_paise: l.credit_paise,
-    narration: l.narration,
-    created_by: l.created_by ?? null,
-    is_reversal: Boolean(l.is_reversal),
-    status: 'posted' as const
-  }));
+  let tipQuery = PartnerLedger.findOne({ partnership_id: partnershipId })
+    .sort({ created_at: -1, _id: -1 })
+    .select('record_hash created_at')
+    .lean();
+  if (session) {
+    tipQuery = tipQuery.session(session);
+  }
+  const latestEntry = await tipQuery;
+  let runningPrevHash = latestEntry?.record_hash ? latestEntry.record_hash : LEDGER_HASH_GENESIS;
+  const baseMs = Math.max(Date.now(), (latestEntry?.created_at?.getTime() ?? 0) + 1);
 
-  return PartnerLedger.create(docs, session ? { session, ordered: true } : { ordered: true });
+  let netDeltaPaise = 0;
+  const docs = lines.map((l, idx) => {
+    const createdAt = new Date(baseMs + idx);
+    const prevHash = runningPrevHash;
+    const recordHash = computePartnerLedgerEntryHash(l, prevHash);
+    runningPrevHash = recordHash;
+    netDeltaPaise += l.credit_paise - l.debit_paise;
+
+    return {
+      _id: new mongoose.Types.ObjectId(),
+      farm_id: l.farm_id,
+      partnership_id: l.partnership_id,
+      entry_date: l.entry_date,
+      type: l.type,
+      ref_type: l.ref_type ?? '',
+      ref_id: l.ref_id ?? null,
+      debit_paise: l.debit_paise,
+      credit_paise: l.credit_paise,
+      narration: l.narration,
+      created_by: l.created_by ?? null,
+      is_reversal: Boolean(l.is_reversal),
+      status: 'posted' as const,
+      prev_hash: prevHash,
+      record_hash: recordHash,
+      created_at: createdAt
+    };
+  });
+
+  const created = await PartnerLedger.create(
+    docs,
+    session ? { session, ordered: true } : { ordered: true }
+  );
+
+  if (netDeltaPaise !== 0) {
+    await Partnership.updateOne(
+      { _id: partnershipId },
+      { $inc: { balance_paise: netDeltaPaise } },
+      session ? { session } : undefined
+    );
+  }
+
+  return created;
+}
+
+export async function verifyPartnerLedgerChain(
+  partnershipId: string,
+  options: { farmId?: string | null; role?: string; userId?: string } = {}
+): Promise<LedgerIntegrityReport> {
+  if (!mongoose.Types.ObjectId.isValid(partnershipId)) {
+    throw new AppError(404, 'NOT_FOUND', 'Partnership not found');
+  }
+  const pFilter: Record<string, unknown> = { _id: partnershipId };
+  if (options.farmId) {
+    pFilter.farm_id = options.farmId;
+  }
+  const partnership = await Partnership.findOne(pFilter).lean();
+  if (!partnership) {
+    throw new AppError(404, 'NOT_FOUND', 'Partnership not found');
+  }
+  if (
+    options.role === 'partner' &&
+    options.userId &&
+    partnership.partner_user_id.toString() !== options.userId
+  ) {
+    throw new AppError(404, 'NOT_FOUND', 'Partnership not found');
+  }
+
+  const rows = await PartnerLedger.find({
+    farm_id: partnership.farm_id,
+    partnership_id: partnership._id
+  })
+    .sort({ created_at: 1, _id: 1 })
+    .lean();
+
+  let expectedPrevHash = LEDGER_HASH_GENESIS;
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i]!;
+    const actualPrevHash = row.prev_hash ?? '';
+    const actualRecordHash = row.record_hash ?? '';
+    const expectedRecordHash = computePartnerLedgerEntryHash(row, expectedPrevHash);
+
+    if (actualPrevHash !== expectedPrevHash || actualRecordHash !== expectedRecordHash) {
+      return {
+        partnership_id: partnership._id.toString(),
+        ok: false,
+        verified_count: i,
+        total_entries: rows.length,
+        head_hash: expectedPrevHash,
+        broken_entry: {
+          id: row._id.toString(),
+          index: i,
+          entry_date: row.entry_date,
+          narration: row.narration,
+          expected_prev_hash: expectedPrevHash,
+          actual_prev_hash: actualPrevHash,
+          expected_record_hash: expectedRecordHash,
+          actual_record_hash: actualRecordHash,
+          reason:
+            actualPrevHash !== expectedPrevHash
+              ? 'prev_hash link mismatch'
+              : 'record_hash content digest mismatch'
+        }
+      };
+    }
+
+    expectedPrevHash = actualRecordHash;
+  }
+
+  return {
+    partnership_id: partnership._id.toString(),
+    ok: true,
+    verified_count: rows.length,
+    total_entries: rows.length,
+    head_hash: expectedPrevHash,
+    broken_entry: null
+  };
 }
 
 export function computeLedgerRunningBalances(
@@ -367,13 +552,16 @@ export async function getLedger(
     ledgerFilter.entry_date = dateCond;
   }
 
-  const [rows, partnerUser, cycle, farm] = await Promise.all([
+  const [rows, partnerUser, cycle, farm, integrity] = await Promise.all([
     PartnerLedger.find(ledgerFilter).sort({ entry_date: 1, created_at: 1, _id: 1 }).lean(),
     User.findById(partnership.partner_user_id).select('phone name').lean(),
     CropCycle.findOne({ _id: partnership.cycle_id, farm_id: partnership.farm_id })
       .select('crop_name season_label status planting_date')
       .lean(),
-    Farm.findById(partnership.farm_id).select('name village district').lean()
+    Farm.findById(partnership.farm_id).select('name village district').lean(),
+    verifyPartnerLedgerChain(partnership._id.toString(), {
+      farmId: partnership.farm_id.toString()
+    })
   ]);
 
   const computed = computeLedgerRunningBalances(rows, partnership.partner_name);
@@ -391,7 +579,23 @@ export async function getLedger(
       status: partnership.status,
       settled_at: partnership.settled_at ?? null,
       settled_paise: partnership.settled_paise,
-      settlement_note: partnership.settlement_note
+      settlement_note: partnership.settlement_note,
+      balance_paise: partnership.balance_paise ?? computed.balance_paise,
+      settlement_status: partnership.settlement_status ?? '',
+      settlement_proposed_at: partnership.settlement_proposed_at ?? null,
+      settlement_dispute_deadline_at: partnership.settlement_dispute_deadline_at ?? null,
+      settlement_dispute_reason: partnership.settlement_dispute_reason ?? '',
+      settlement_disputed_at: partnership.settlement_disputed_at ?? null,
+      owner_attested_at: partnership.owner_attested_at ?? null,
+      owner_attested_by: partnership.owner_attested_by
+        ? partnership.owner_attested_by.toString()
+        : null,
+      owner_attested_method: partnership.owner_attested_method ?? '',
+      partner_attested_at: partnership.partner_attested_at ?? null,
+      partner_attested_by: partnership.partner_attested_by
+        ? partnership.partner_attested_by.toString()
+        : null,
+      partner_attested_method: partnership.partner_attested_method ?? ''
     },
     cycle: cycle
       ? {
@@ -410,7 +614,8 @@ export async function getLedger(
           district: farm.district
         }
       : null,
-    ...computed
+    ...computed,
+    integrity
   };
 }
 
@@ -524,6 +729,9 @@ export async function getPartnerMineOverview(req: Request) {
       status: p.status,
       settled_at: p.settled_at,
       settled_paise: p.settled_paise,
+      settlement_status: p.settlement_status ?? '',
+      settlement_dispute_deadline_at: p.settlement_dispute_deadline_at ?? null,
+      settlement_dispute_reason: p.settlement_dispute_reason ?? '',
       credit_paise: creditPaise,
       debit_paise: debitPaise,
       balance_paise: balancePaise,
@@ -626,6 +834,7 @@ export async function settlePartnership(
     mode: 'cash' | 'upi' | 'bank';
     date: string;
     note?: string;
+    method?: string;
   },
   actor: { farmId: string | null; userId: string }
 ): Promise<LedgerStatementResult> {
@@ -713,6 +922,7 @@ export async function settlePartnership(
       );
     }
 
+    const now = new Date();
     const isFullSettlement = input.amountPaise === maxSettlePaise;
     if (isFullSettlement) {
       partnership.status = 'closed';
@@ -721,6 +931,20 @@ export async function settlePartnership(
     }
     partnership.settled_paise = (partnership.settled_paise ?? 0) + input.amountPaise;
     partnership.settlement_note = input.note?.trim() ?? '';
+    partnership.settlement_status = 'pending';
+    partnership.settlement_proposed_at = now;
+    partnership.settlement_dispute_deadline_at = new Date(
+      now.getTime() + SETTLEMENT_DISPUTE_WINDOW_MS
+    );
+    partnership.settlement_dispute_reason = '';
+    partnership.settlement_disputed_at = null;
+    partnership.settlement_disputed_by = null;
+    partnership.owner_attested_at = now;
+    partnership.owner_attested_by = new mongoose.Types.ObjectId(actor.userId);
+    partnership.owner_attested_method = input.method?.trim() || 'in_app';
+    partnership.partner_attested_at = null;
+    partnership.partner_attested_by = null;
+    partnership.partner_attested_method = '';
     await partnership.save({ session });
 
     await session.commitTransaction();
@@ -737,7 +961,8 @@ export async function settlePartnership(
         partial: !isFullSettlement,
         mode: input.mode,
         date: settleDate,
-        note: partnership.settlement_note
+        note: partnership.settlement_note,
+        settlement_status: 'pending'
       }
     });
 
@@ -746,7 +971,7 @@ export async function settlePartnership(
       type: 'settlement_ready',
       title: isFullSettlement ? 'Settlement ready to sign' : 'Partial settlement recorded',
       body: isFullSettlement
-        ? `Settlement statement (${formatRupeesFromPaise(input.amountPaise)}) is ready for your review and signature.`
+        ? `Settlement statement (${formatRupeesFromPaise(input.amountPaise)}) is ready for your confirmation.`
         : `Partial settlement (${formatRupeesFromPaise(input.amountPaise)}) recorded. Remaining balance: ${formatRupeesFromPaise(maxSettlePaise - input.amountPaise)}.`,
       link: `/statements/partner/${partnership._id.toString()}`
     });
@@ -758,4 +983,377 @@ export async function settlePartnership(
   }
 
   return getLedger(partnershipId, { farmId: actor.farmId });
+}
+
+export async function confirmPartnershipSettlement(
+  partnershipId: string,
+  input: { method?: string },
+  actor: { farmId: string | null; userId: string; role: string }
+): Promise<LedgerStatementResult> {
+  if (!mongoose.Types.ObjectId.isValid(partnershipId)) {
+    throw new AppError(404, 'NOT_FOUND', 'Partnership not found');
+  }
+  const pFilter: Record<string, unknown> = { _id: partnershipId };
+  if (actor.farmId) pFilter.farm_id = actor.farmId;
+
+  const partnership = await Partnership.findOne(pFilter);
+  if (!partnership) {
+    throw new AppError(404, 'NOT_FOUND', 'Partnership not found');
+  }
+  if (partnership.partner_user_id.toString() !== actor.userId) {
+    throw new AppError(403, 'FORBIDDEN', 'Only the named partner can attest this settlement');
+  }
+  if (partnership.settlement_status !== 'pending' && partnership.settled_at === null && partnership.settled_paise <= 0) {
+    throw new AppError(409, 'NO_PENDING_SETTLEMENT', 'No proposed settlement is awaiting confirmation');
+  }
+
+  const now = new Date();
+  const method = input.method?.trim() || 'in_app';
+  partnership.settlement_status = 'attested';
+  partnership.partner_attested_at = now;
+  partnership.partner_attested_by = new mongoose.Types.ObjectId(actor.userId);
+  partnership.partner_attested_method = method;
+  await partnership.save();
+
+  const farmIdStr = partnership.farm_id.toString();
+  await recordAudit({
+    farmId: farmIdStr,
+    userId: actor.userId,
+    action: 'ATTEST_SETTLEMENT',
+    entity: 'partnerships',
+    entityId: partnership._id.toString(),
+    after: {
+      settlement_status: 'attested',
+      partner_attested_at: now,
+      partner_attested_method: method
+    },
+    source: actor.role
+  });
+
+  const owner = await User.findOne({ farm_id: farmIdStr, role: 'owner', is_active: true })
+    .select('_id')
+    .lean();
+  if (owner) {
+    await notify(owner._id.toString(), {
+      farmId: farmIdStr,
+      type: 'settlement_attested',
+      title: 'Partner confirmed settlement',
+      body: `${partnership.partner_name} confirmed the settlement statement.`,
+      link: `/partnerships/${partnership._id.toString()}/statement`
+    });
+  }
+
+  return getLedger(partnershipId, {
+    farmId: actor.farmId,
+    role: actor.role,
+    userId: actor.userId
+  });
+}
+
+export async function disputePartnershipSettlement(
+  partnershipId: string,
+  input: { reason: string; method?: string; now?: Date },
+  actor: { farmId: string | null; userId: string; role: string }
+): Promise<LedgerStatementResult> {
+  if (!mongoose.Types.ObjectId.isValid(partnershipId)) {
+    throw new AppError(404, 'NOT_FOUND', 'Partnership not found');
+  }
+  const cleanReason = input.reason.trim();
+  if (cleanReason.length < 3) {
+    throw new AppError(400, 'VALIDATION_FAILED', 'Dispute reason must be at least 3 characters', {
+      reason: 'Please enter a reason'
+    });
+  }
+
+  const now = input.now ?? new Date();
+  const session = await mongoose.startSession();
+  let farmIdStr = '';
+  let partnerName = '';
+
+  try {
+    session.startTransaction();
+
+    const pFilter: Record<string, unknown> = { _id: partnershipId };
+    if (actor.farmId) pFilter.farm_id = actor.farmId;
+
+    const partnership = await Partnership.findOne(pFilter).session(session);
+    if (!partnership) {
+      throw new AppError(404, 'NOT_FOUND', 'Partnership not found');
+    }
+    if (partnership.partner_user_id.toString() !== actor.userId) {
+      throw new AppError(403, 'FORBIDDEN', 'Only the named partner can dispute this settlement');
+    }
+    if (partnership.settlement_status === 'disputed' || (!partnership.settlement_status && !partnership.settled_at && (partnership.settled_paise ?? 0) === 0)) {
+      throw new AppError(409, 'NO_ACTIVE_SETTLEMENT', 'No active settlement proposal to dispute');
+    }
+
+    const deadline =
+      partnership.settlement_dispute_deadline_at ??
+      (partnership.settlement_proposed_at
+        ? new Date(partnership.settlement_proposed_at.getTime() + SETTLEMENT_DISPUTE_WINDOW_MS)
+        : partnership.settled_at
+          ? new Date(partnership.settled_at.getTime() + SETTLEMENT_DISPUTE_WINDOW_MS)
+          : null);
+
+    if (deadline && now.getTime() > deadline.getTime()) {
+      throw new AppError(
+        409,
+        'DISPUTE_WINDOW_EXPIRED',
+        'The 7-day dispute window has closed for this settlement'
+      );
+    }
+
+    farmIdStr = partnership.farm_id.toString();
+    partnerName = partnership.partner_name;
+
+    const settleLinesFilter: Record<string, unknown> = {
+      farm_id: partnership.farm_id,
+      partnership_id: partnership._id,
+      type: 'settlement',
+      is_reversal: false,
+      status: { $ne: 'void' }
+    };
+    if (partnership.settlement_proposed_at) {
+      settleLinesFilter.created_at = { $gte: partnership.settlement_proposed_at };
+    }
+
+    const linesToReverse = await PartnerLedger.find(settleLinesFilter).session(session).lean();
+    if (linesToReverse.length > 0) {
+      const reversedPaise = linesToReverse.reduce(
+        (sum, row) => sum + row.debit_paise + row.credit_paise,
+        0
+      );
+      const reversalInputs = buildReversalLines(
+        linesToReverse,
+        `Disputed by partner: ${cleanReason}`,
+        actor.userId
+      );
+      await postLedgerLines(partnership._id.toString(), reversalInputs, session);
+      partnership.settled_paise = Math.max(0, (partnership.settled_paise ?? 0) - reversedPaise);
+    }
+
+    partnership.status = 'active';
+    partnership.settled_at = null;
+    partnership.end_date = null;
+    partnership.settlement_status = 'disputed';
+    partnership.settlement_dispute_reason = cleanReason;
+    partnership.settlement_disputed_at = now;
+    partnership.settlement_disputed_by = new mongoose.Types.ObjectId(actor.userId);
+    partnership.partner_attested_at = null;
+    partnership.partner_attested_by = null;
+    partnership.partner_attested_method = '';
+    await partnership.save({ session });
+
+    await session.commitTransaction();
+
+    await recordAudit({
+      farmId: farmIdStr,
+      userId: actor.userId,
+      action: 'DISPUTE_SETTLEMENT',
+      entity: 'partnerships',
+      entityId: partnership._id.toString(),
+      after: {
+        settlement_status: 'disputed',
+        reason: cleanReason,
+        disputed_at: now
+      },
+      source: actor.role
+    });
+
+    const owner = await User.findOne({ farm_id: farmIdStr, role: 'owner', is_active: true })
+      .select('_id')
+      .lean();
+    if (owner) {
+      await notify(owner._id.toString(), {
+        farmId: farmIdStr,
+        type: 'settlement_disputed',
+        title: 'Partner disputed settlement',
+        body: `${partnerName} rejected the settlement proposal: "${cleanReason}"`,
+        link: `/partnerships/${partnership._id.toString()}/statement`
+      });
+    }
+  } catch (err) {
+    if (session.inTransaction()) await session.abortTransaction();
+    throw err;
+  } finally {
+    await session.endSession();
+  }
+
+  return getLedger(partnershipId, {
+    farmId: actor.farmId,
+    role: actor.role,
+    userId: actor.userId
+  });
+}
+
+export interface PartnerDirectoryEntry {
+  id: string;
+  name: string;
+  phone: string;
+  last_reset: LastResetInfo | null;
+  registered_devices_count: number;
+  total_balance_paise: number;
+  summary_sentence: string;
+  primary_partnership_id: string | null;
+  cycles: Array<{
+    partnership_id: string;
+    cycle_id: string;
+    crop_name: string;
+    season_label: string;
+    status: string;
+    settlement_status: string;
+    revenue_share_pct: number;
+    balance_paise: number;
+    summary_sentence: string;
+  }>;
+}
+
+export async function listFarmPartnersDirectory(farmId: string): Promise<PartnerDirectoryEntry[]> {
+  const partnerUsers = await User.find({
+    farm_id: farmId,
+    role: 'partner',
+    is_active: true
+  })
+    .select('_id name phone')
+    .sort({ name: 1 })
+    .lean();
+
+  if (partnerUsers.length === 0) {
+    return [];
+  }
+
+  const userIds = partnerUsers.map((u) => u._id);
+  const userIdStrings = userIds.map((u) => u.toString());
+
+  const [lastResetMap, partnerships, credCounts] = await Promise.all([
+    getLastResetByUserIds(userIdStrings),
+    Partnership.find({ farm_id: farmId, partner_user_id: { $in: userIds } })
+      .sort({ created_at: -1 })
+      .lean(),
+    WebAuthnCredential.aggregate<{ _id: mongoose.Types.ObjectId; count: number }>([
+      { $match: { user_id: { $in: userIds } } },
+      { $group: { _id: '$user_id', count: { $sum: 1 } } }
+    ])
+  ]);
+
+  const cycleIds = partnerships.map((p) => p.cycle_id);
+  const partnershipIds = partnerships.map((p) => p._id);
+
+  const [cycles, ledgerAgg] = await Promise.all([
+    cycleIds.length > 0
+      ? CropCycle.find({ _id: { $in: cycleIds }, farm_id: farmId })
+          .select('crop_name season_label status')
+          .lean()
+      : Promise.resolve([]),
+    partnershipIds.length > 0
+      ? PartnerLedger.aggregate<{
+          _id: mongoose.Types.ObjectId;
+          credit_paise: number;
+          debit_paise: number;
+        }>([
+          {
+            $match: {
+              farm_id: new mongoose.Types.ObjectId(farmId),
+              partnership_id: { $in: partnershipIds },
+              status: { $ne: 'void' }
+            }
+          },
+          {
+            $group: {
+              _id: '$partnership_id',
+              credit_paise: { $sum: '$credit_paise' },
+              debit_paise: { $sum: '$debit_paise' }
+            }
+          }
+        ])
+      : Promise.resolve([])
+  ]);
+
+  const cycleMap = new Map(cycles.map((c) => [c._id.toString(), c]));
+  const ledgerMap = new Map(ledgerAgg.map((l) => [l._id.toString(), l]));
+  const credMap = new Map(credCounts.map((c) => [c._id.toString(), c.count]));
+
+  return partnerUsers.map((u) => {
+    const uid = u._id.toString();
+    const userPartnerships = partnerships.filter((p) => p.partner_user_id.toString() === uid);
+    let totalBalance = 0;
+
+    const cycleEntries = userPartnerships.map((p) => {
+      const agg = ledgerMap.get(p._id.toString());
+      const bal = (agg?.credit_paise ?? 0) - (agg?.debit_paise ?? 0);
+      totalBalance += bal;
+      const cycleDoc = cycleMap.get(p.cycle_id.toString());
+      return {
+        partnership_id: p._id.toString(),
+        cycle_id: p.cycle_id.toString(),
+        crop_name: cycleDoc?.crop_name ?? 'Crop Cycle',
+        season_label: cycleDoc?.season_label ?? '',
+        status: p.status,
+        settlement_status: p.settlement_status ?? '',
+        revenue_share_pct: p.revenue_share_pct,
+        balance_paise: bal,
+        summary_sentence: formatBalanceSentence(u.name, bal)
+      };
+    });
+
+    return {
+      id: uid,
+      name: u.name,
+      phone: u.phone,
+      last_reset: lastResetMap.get(uid) ?? null,
+      registered_devices_count: credMap.get(uid) ?? 0,
+      total_balance_paise: totalBalance,
+      summary_sentence: formatBalanceSentence(u.name, totalBalance),
+      primary_partnership_id: cycleEntries[0]?.partnership_id ?? null,
+      cycles: cycleEntries
+    };
+  });
+}
+
+export async function invitePartnerDevice(
+  partnerUserId: string,
+  farmId: string,
+  actorUserId: string
+): Promise<{ invited: boolean; partner_name: string; partner_phone: string }> {
+  if (!mongoose.Types.ObjectId.isValid(partnerUserId)) {
+    throw new AppError(404, 'NOT_FOUND', 'Partner user not found');
+  }
+  const partner = await User.findOne({
+    _id: partnerUserId,
+    farm_id: farmId,
+    role: 'partner',
+    is_active: true
+  })
+    .select('_id name phone')
+    .lean();
+
+  if (!partner) {
+    throw new AppError(404, 'NOT_FOUND', 'Partner user not found');
+  }
+
+  await notify(partner._id.toString(), {
+    farmId,
+    type: 'device_register_invite',
+    title: 'Register your device fingerprint',
+    body: 'Sign in on your phone and open Profile to register fingerprint unlock for AgriBook.',
+    link: '/partner/profile'
+  });
+
+  await recordAudit({
+    farmId,
+    userId: actorUserId,
+    action: 'INVITE_PARTNER_DEVICE',
+    entity: 'users',
+    entityId: partner._id.toString(),
+    after: {
+      partner_user_id: partner._id.toString(),
+      partner_name: partner.name
+    }
+  });
+
+  return {
+    invited: true,
+    partner_name: partner.name,
+    partner_phone: partner.phone
+  };
 }

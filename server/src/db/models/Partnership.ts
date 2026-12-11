@@ -13,7 +13,24 @@ const partnershipSchema = new Schema(
     approval_required: { type: Boolean, default: true },
     settled_at: { type: Date, default: null },
     settled_paise: { type: Number, default: 0 },
-    settlement_note: { type: String, default: '' }
+    settlement_note: { type: String, default: '' },
+    balance_paise: { type: Number, default: 0 },
+    settlement_status: {
+      type: String,
+      enum: ['', 'pending', 'attested', 'disputed'],
+      default: ''
+    },
+    settlement_proposed_at: { type: Date, default: null },
+    settlement_dispute_deadline_at: { type: Date, default: null },
+    settlement_dispute_reason: { type: String, default: '' },
+    settlement_disputed_at: { type: Date, default: null },
+    settlement_disputed_by: { type: Schema.Types.ObjectId, ref: 'User', default: null },
+    owner_attested_at: { type: Date, default: null },
+    owner_attested_by: { type: Schema.Types.ObjectId, ref: 'User', default: null },
+    owner_attested_method: { type: String, default: '' },
+    partner_attested_at: { type: Date, default: null },
+    partner_attested_by: { type: Schema.Types.ObjectId, ref: 'User', default: null },
+    partner_attested_method: { type: String, default: '' }
   },
   {
     collection: 'partnerships',

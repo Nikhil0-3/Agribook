@@ -50,6 +50,7 @@ import {
   startDailyExpenseReminderJob,
   stopDailyExpenseReminderJob
 } from './jobs/dailyExpenseReminder.job.js';
+import { startBalanceAssertJob, stopBalanceAssertJob } from './jobs/balanceAssert.job.js';
 
 export function createApp() {
   const app = express();
@@ -154,6 +155,7 @@ async function start(): Promise<void> {
     startMandiRetentionJob();
     startOverdueReceivablesJob();
     startDailyExpenseReminderJob();
+    startBalanceAssertJob();
   }
 }
 
@@ -164,6 +166,7 @@ async function shutdown(signal: string): Promise<void> {
   stopMandiRetentionJob();
   stopOverdueReceivablesJob();
   stopDailyExpenseReminderJob();
+  stopBalanceAssertJob();
 
   if (server) {
     await new Promise<void>((resolve, reject) => {

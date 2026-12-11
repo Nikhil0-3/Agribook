@@ -100,6 +100,7 @@ function wrapPrintDocument(options: {
   title: string;
   labels: ReportLabels;
   bodyHtml: string;
+  integrityLine?: string;
 }): string {
   const printBtnText =
     options.lang === 'mr' ? 'प्रिंट करा / PDF म्हणून जतन करा' : 'Print / Save as PDF';
@@ -304,7 +305,7 @@ function wrapPrintDocument(options: {
     ${options.bodyHtml}
     <footer class="doc-footer">
       <span>${escapeHtml(options.labels.generatedOn)}: ${escapeHtml(formatPdfDate(new Date()))}</span>
-      <span>${escapeHtml(options.labels.farmHeaderSubtitle)}</span>
+      <span>${escapeHtml(options.integrityLine ?? options.labels.farmHeaderSubtitle)}</span>
     </footer>
   </main>
 </body>
@@ -324,6 +325,15 @@ export function renderPartnerStatementPrintHtml(
       : labels.allDatesLabel;
 
   const closingText = lang === 'mr' ? report.summary_sentence_mr : report.summary_sentence;
+  const attestationLine =
+    report.partnership.settlement_status === 'attested'
+      ? labels.attestedBothPartiesLabel
+      : report.partnership.settlement_status === 'disputed'
+        ? `${labels.disputedSettlementLabel}: ${report.partnership.settlement_dispute_reason}`
+        : labels.awaitingPartnerConfirmationLabel;
+  const integrityLine = report.integrity.ok
+    ? `Integrity: ${report.integrity.verified_count} entries verified, chain intact | Head: ${report.integrity.head_hash}`
+    : `Integrity alert: chain broken at entry ${(report.integrity.broken_entry?.index ?? 0) + 1}`;
 
   const bodyHtml = [
     renderBannerHtml({
@@ -363,6 +373,7 @@ export function renderPartnerStatementPrintHtml(
     `<div class="callout">
       <div class="callout-label">${escapeHtml(labels.closingStatementLabel)}</div>
       <div>${escapeHtml(closingText)}</div>
+      <div style="margin-top:6px;font-size:12px;color:#1F5B3A;">${escapeHtml(attestationLine)}</div>
     </div>`,
     `<div class="signatures">
       <span>${escapeHtml(labels.farmerSignature)}</span>
@@ -374,7 +385,8 @@ export function renderPartnerStatementPrintHtml(
     lang,
     title: `${labels.partnerStatementTitle} — ${report.partnership.partner_name}`,
     labels,
-    bodyHtml
+    bodyHtml,
+    integrityLine
   });
 }
 

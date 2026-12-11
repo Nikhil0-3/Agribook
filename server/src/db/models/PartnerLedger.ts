@@ -35,13 +35,17 @@ const partnerLedgerSchema = new Schema(
     status: { type: String, enum: ['draft', 'posted', 'void'], default: 'posted' },
     void_reason: { type: String, default: '' },
     voided_by: { type: Schema.Types.ObjectId, ref: 'User', default: null },
-    voided_at: { type: Date, default: null }
+    voided_at: { type: Date, default: null },
+    prev_hash: { type: String, default: '' },
+    record_hash: { type: String, default: '' }
   },
   {
     collection: 'partner_ledger',
     timestamps: { createdAt: 'created_at', updatedAt: 'updated_at' }
   }
 );
+
+partnerLedgerSchema.index({ partnership_id: 1, created_at: 1, _id: 1 });
 
 export type PartnerLedgerDoc = InferSchemaType<typeof partnerLedgerSchema>;
 

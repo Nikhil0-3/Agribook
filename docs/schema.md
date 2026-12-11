@@ -160,6 +160,19 @@ Generated from Mongoose models in `server/src/db/models/`. Every collection uses
 | `settled_at` | Date | default: null |
 | `settled_paise` | Number | default: 0 |
 | `settlement_note` | String | default: "" |
+| `balance_paise` | Number | default: 0 |
+| `settlement_status` | String | enum: ["", pending, attested, disputed]; default: "" |
+| `settlement_proposed_at` | Date | default: null |
+| `settlement_dispute_deadline_at` | Date | default: null |
+| `settlement_dispute_reason` | String | default: "" |
+| `settlement_disputed_at` | Date | default: null |
+| `settlement_disputed_by` | ObjectId | ref: User; default: null |
+| `owner_attested_at` | Date | default: null |
+| `owner_attested_by` | ObjectId | ref: User; default: null |
+| `owner_attested_method` | String | default: "" |
+| `partner_attested_at` | Date | default: null |
+| `partner_attested_by` | ObjectId | ref: User; default: null |
+| `partner_attested_method` | String | default: "" |
 | `_id` | ObjectId | - |
 | `created_at` | Date | - |
 | `updated_at` | Date | - |
@@ -302,6 +315,8 @@ Generated from Mongoose models in `server/src/db/models/`. Every collection uses
 | `void_reason` | String | default: "" |
 | `voided_by` | ObjectId | ref: User; default: null |
 | `voided_at` | Date | default: null |
+| `prev_hash` | String | SHA-256 hex digest of preceding ledger entry or genesis; default: "" |
+| `record_hash` | String | SHA-256 hex digest over canonical entry fields + prev_hash; default: "" |
 | `_id` | ObjectId | - |
 | `created_at` | Date | - |
 | `updated_at` | Date | - |
@@ -309,6 +324,7 @@ Generated from Mongoose models in `server/src/db/models/`. Every collection uses
 **Indexes:**
 - `{"farm_id":1}` ({"background":true})
 - `{"partnership_id":1}` ({"background":true})
+- `{"partnership_id":1,"created_at":1,"_id":1}` ({"background":true})
 
 ## 12. `attendance`
 

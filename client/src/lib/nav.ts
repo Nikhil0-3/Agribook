@@ -7,6 +7,7 @@ export type NavIconKey =
   | 'expenses'
   | 'attendance'
   | 'workers'
+  | 'partners'
   | 'payments'
   | 'market'
   | 'weather'
@@ -52,14 +53,6 @@ export const NAV_CONFIG: readonly NavItemConfig[] = [
     mobilePrimary: true
   },
   {
-    id: 'attendance',
-    to: '/attendance',
-    labelKey: 'nav.attendance',
-    icon: 'attendance',
-    capability: 'attendance.read',
-    mobilePrimary: true
-  },
-  {
     id: 'plots',
     to: '/plots',
     labelKey: 'nav.plots',
@@ -73,6 +66,22 @@ export const NAV_CONFIG: readonly NavItemConfig[] = [
     labelKey: 'nav.workers',
     icon: 'workers',
     capability: 'worker.read',
+    mobilePrimary: true
+  },
+  {
+    id: 'partners',
+    to: '/partners',
+    labelKey: 'nav.partners',
+    icon: 'partners',
+    capability: 'partnership.write',
+    mobilePrimary: false
+  },
+  {
+    id: 'attendance',
+    to: '/attendance',
+    labelKey: 'nav.attendance',
+    icon: 'attendance',
+    capability: 'attendance.read',
     mobilePrimary: true
   },
   {

@@ -5,6 +5,7 @@ import { runMandiRetentionJob } from '../jobs/mandiRetention.job.js';
 import { notifyOverdueReceivables } from '../jobs/overdueReceivables.job.js';
 import { runDailyExpenseReminderJob } from '../jobs/dailyExpenseReminder.job.js';
 import { runMandiSyncAllFarms } from '../jobs/syncMandi.job.js';
+import { runBalanceAssertJob } from '../jobs/balanceAssert.job.js';
 import { AppError } from '../utils/errors.js';
 import { expireStaleRequests } from './request.service.js';
 import { sendMonthlyOwnerSummaries } from './notification.service.js';
@@ -15,7 +16,8 @@ export const SUPPORTED_JOBS = [
   'expire-requests',
   'overdue-receivables',
   'monthly-summary',
-  'daily-expense-reminder'
+  'daily-expense-reminder',
+  'balance-assert'
 ] as const;
 
 export type SupportedJobName = (typeof SUPPORTED_JOBS)[number];
@@ -69,6 +71,9 @@ async function defaultExecuteJob(job: SupportedJobName, options: { force?: boole
   }
   if (job === 'daily-expense-reminder') {
     return runDailyExpenseReminderJob();
+  }
+  if (job === 'balance-assert') {
+    return runBalanceAssertJob();
   }
   return notifyOverdueReceivables();
 }

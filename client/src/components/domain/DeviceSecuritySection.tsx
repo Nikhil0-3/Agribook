@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Bell, BellOff, Fingerprint, Send, Smartphone, Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { extractNormalizedError, useAuthStore } from '../../stores/authStore';
@@ -24,6 +25,7 @@ import { Badge, Button, Card, Checkbox, ConfirmDialog, SectionCard, notify } fro
 
 export function DeviceSecuritySection({ showPush = true }: { showPush?: boolean }) {
   const { t } = useTranslation();
+  const queryClient = useQueryClient();
   const user = useAuthStore((s) => s.user);
   const accessToken = useAuthStore((s) => s.accessToken);
 
@@ -46,33 +48,37 @@ export function DeviceSecuritySection({ showPush = true }: { showPush?: boolean 
   const [enablingBrowserPush, setEnablingBrowserPush] = useState(false);
   const [sendingTestPush, setSendingTestPush] = useState(false);
 
+  const { data: serverCreds } = useQuery({
+    queryKey: ['webauthn', 'credentials', user?.id],
+    enabled: Boolean(accessToken && user?.id),
+    queryFn: () => listServerWebAuthnCredentials(accessToken!)
+  });
+
   useEffect(() => {
     const currentLocal = getStoredBiometricDevice(user?.id);
     setLocalBiometric(currentLocal);
     setRegisteredAt(currentLocal?.registeredAt ?? null);
-    if (!accessToken || !user) return;
-    void listServerWebAuthnCredentials(accessToken)
-      .then((creds) => {
-        setServerCredCount(creds.length);
-        const matching = currentLocal
-          ? creds.find((c) => c.credential_id === currentLocal.credentialId)
-          : creds[0];
-        if (matching?.created_at) {
-          setRegisteredAt(matching.created_at);
-        }
-        if (currentLocal && creds.length === 0) {
-          clearStoredBiometricDevice(user.id);
-          setLocalBiometric(null);
-          setRegisteredAt(null);
-        }
-      })
-      .catch(() => undefined);
+    if (!user || !serverCreds) return;
 
-    if (showPush) {
-      void fetchPushStatus()
-        .then((status) => setPushStatus(status))
-        .catch(() => undefined);
+    setServerCredCount(serverCreds.length);
+    const matching = currentLocal
+      ? serverCreds.find((c) => c.credential_id === currentLocal.credentialId)
+      : serverCreds[0];
+    if (matching?.created_at) {
+      setRegisteredAt(matching.created_at);
     }
+    if (currentLocal && serverCreds.length === 0) {
+      clearStoredBiometricDevice(user.id);
+      setLocalBiometric(null);
+      setRegisteredAt(null);
+    }
+  }, [user, serverCreds]);
+
+  useEffect(() => {
+    if (!accessToken || !user || !showPush) return;
+    void fetchPushStatus()
+      .then((status) => setPushStatus(status))
+      .catch(() => undefined);
   }, [accessToken, user, showPush]);
 
   if (!user) return null;
@@ -101,6 +107,7 @@ export function DeviceSecuritySection({ showPush = true }: { showPush?: boolean 
       setLocalBiometric(saved);
       setRegisteredAt(saved.registeredAt);
       setServerCredCount((c) => Math.max(1, c));
+      await queryClient.invalidateQueries({ queryKey: ['webauthn', 'credentials'] });
       notify.success(t('biometric.enabledToast'));
     } catch (err) {
       const isCancelled =
@@ -127,6 +134,7 @@ export function DeviceSecuritySection({ showPush = true }: { showPush?: boolean 
       setLocalBiometric(null);
       setRegisteredAt(null);
       setServerCredCount(0);
+      await queryClient.invalidateQueries({ queryKey: ['webauthn', 'credentials'] });
       setForgetConfirmOpen(false);
       notify.success(t('biometric.forgotToast'));
     } catch (err) {

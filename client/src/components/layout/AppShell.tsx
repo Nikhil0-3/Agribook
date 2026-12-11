@@ -7,6 +7,7 @@ import {
   CloudSun,
   CreditCard,
   FileBarChart2,
+  Handshake,
   LayoutDashboard,
   LogOut,
   MapPin,
@@ -31,6 +32,7 @@ import { useNotifications } from '../../api/notifications';
 import { useAuthStore } from '../../stores/authStore';
 import { useUiStore } from '../../stores/uiStore';
 import { NotificationsSheet } from '../domain/NotificationsSheet';
+import { ProfileMenuButton } from '../domain/ProfileMenuButton';
 import { Avatar } from '../ui/Avatar';
 import { IconButton } from '../ui/IconButton';
 import { LanguageToggle } from '../ui/LanguageToggle';
@@ -50,6 +52,7 @@ const ICON_MAP: Record<NavIconKey, React.ReactNode> = {
   expenses: <ReceiptIndianRupee className="w-5 h-5 shrink-0" aria-hidden="true" />,
   attendance: <CalendarCheck className="w-5 h-5 shrink-0" aria-hidden="true" />,
   workers: <Users className="w-5 h-5 shrink-0" aria-hidden="true" />,
+  partners: <Handshake className="w-5 h-5 shrink-0" aria-hidden="true" />,
   payments: <CreditCard className="w-5 h-5 shrink-0" aria-hidden="true" />,
   market: <TrendingUp className="w-5 h-5 shrink-0" aria-hidden="true" />,
   weather: <CloudSun className="w-5 h-5 shrink-0" aria-hidden="true" />,
@@ -302,14 +305,15 @@ export function AppShell({
               ) : null}
             </div>
             {user ? (
-              <div className="hidden sm:block lg:hidden">
-                <IconButton
-                  aria-label={t('nav.logout')}
-                  variant="ghost"
-                  onClick={() => void logout()}
-                  icon={<LogOut className="w-5 h-5 text-ink-700" aria-hidden="true" />}
-                />
-              </div>
+              <ProfileMenuButton
+                settingsTo={
+                  isPartnerRole
+                    ? '/partner/profile'
+                    : user.role === 'owner'
+                      ? '/settings'
+                      : undefined
+                }
+              />
             ) : null}
           </div>
         </header>

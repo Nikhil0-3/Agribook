@@ -34,6 +34,46 @@ describe('split.service', () => {
     }
   });
 
+  it('conserves exact paise across 10,000 random splits with awkward amounts and percentages', () => {
+    const awkwardPercentages = [
+      [33.33, 66.67],
+      [66.67, 33.33],
+      [12.34, 87.66],
+      [0.01, 99.99],
+      [19.99, 80.01],
+      [49.5, 50.5],
+      [17.75, 82.25],
+      [37.13, 62.87],
+      [100, 0],
+      [0, 100]
+    ] as const;
+
+    // Deterministic LCG PRNG so all 10,000 cases are reproducible
+    let seed = 0x9e3779b9;
+    const nextInt = (maxExclusive: number) => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      return seed % maxExclusive;
+    };
+
+    for (let i = 0; i < 10_000; i += 1) {
+      const amount =
+        i < 100
+          ? i + 1 // cover tiny odd amounts 1..100 paise
+          : nextInt(50_000_000) + 1; // up to Rs 5,00,000 in awkward integer paise
+      const pair = awkwardPercentages[nextInt(awkwardPercentages.length)]!;
+      const res = splitAmount(amount, {
+        farmer_pct: pair[0],
+        partner_pct: pair[1]
+      });
+
+      expect(Number.isInteger(res.farmerPaise)).toBe(true);
+      expect(Number.isInteger(res.partnerPaise)).toBe(true);
+      expect(res.farmerPaise).toBeGreaterThanOrEqual(0);
+      expect(res.partnerPaise).toBeGreaterThanOrEqual(0);
+      expect(res.farmerPaise + res.partnerPaise).toBe(amount);
+    }
+  });
+
   it('selects the most recent effective rule for a date', () => {
     const rules = [
       {

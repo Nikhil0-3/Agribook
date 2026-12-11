@@ -24,6 +24,7 @@ const CreateCycle = lazy(() => import('./pages/CreateCycle'));
 const CycleDetail = lazy(() => import('./pages/CycleDetail'));
 const PartnerStatement = lazy(() => import('./pages/PartnerStatement'));
 const Workers = lazy(() => import('./pages/Workers'));
+const Partners = lazy(() => import('./pages/Partners'));
 const WorkerDetail = lazy(() => import('./pages/WorkerDetail'));
 const WorkerStatement = lazy(() => import('./pages/WorkerStatement'));
 const Attendance = lazy(() => import('./pages/Attendance'));
@@ -176,6 +177,7 @@ const AppRoutes = () => {
         <Routes>
       {import.meta.env.DEV ? <Route path="/design" element={<DesignSystem />} /> : null}
       <Route path="/login" element={<Login />} />
+      <Route path="/admin/login" element={<Login adminOnly />} />
       <Route path="/" element={<RootEntry />} />
       <Route element={<ProtectedRoute><RoleShell /></ProtectedRoute>}>
         <Route
@@ -263,6 +265,14 @@ const AppRoutes = () => {
           element={
             <CapabilityGuard capability="worker.read">
               <WorkerStatement />
+            </CapabilityGuard>
+          }
+        />
+        <Route
+          path="partners"
+          element={
+            <CapabilityGuard capability="partnership.write">
+              <Partners />
             </CapabilityGuard>
           }
         />

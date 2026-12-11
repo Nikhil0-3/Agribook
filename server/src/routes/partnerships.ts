@@ -5,10 +5,15 @@ import ExpenseCategory from '../db/models/ExpenseCategory.js';
 import { resolveWriteFarmId, getScope } from '../db/scope.js';
 import { authenticate, requireCapability } from '../middleware/auth.js';
 import {
+  confirmPartnershipSettlement,
+  disputePartnershipSettlement,
   getLedger,
   getPartnerMineOverview,
+  invitePartnerDevice,
+  listFarmPartnersDirectory,
   recordManualLedgerTransaction,
-  settlePartnership
+  settlePartnership,
+  verifyPartnerLedgerChain
 } from '../services/ledger.service.js';
 import {
   closePartnership,
@@ -59,7 +64,17 @@ const settleSchema = z.object({
   amount_paise: z.coerce.number().int().nonnegative(),
   mode: z.enum(['cash', 'upi', 'bank']).optional().default('cash'),
   date: z.string().trim().min(1, 'Settlement date is required'),
-  note: z.string().trim().optional().default('')
+  note: z.string().trim().optional().default(''),
+  method: z.string().trim().max(40).optional()
+});
+
+const confirmSettlementSchema = z.object({
+  method: z.string().trim().max(40).optional().default('in_app')
+});
+
+const disputeSettlementSchema = z.object({
+  reason: z.string().trim().min(3, 'Dispute reason must be at least 3 characters').max(500),
+  method: z.string().trim().max(40).optional().default('in_app')
 });
 
 router.get(
@@ -105,6 +120,31 @@ router.get(
   requireCapability('partnership.read'),
   asyncHandler(async (req, res) => {
     const data = await getPartnerMineOverview(req);
+    ok(res, data);
+  })
+);
+
+router.get(
+  '/partners',
+  requireCapability('partnership.write'),
+  asyncHandler(async (req, res) => {
+    const farmId = resolveWriteFarmId(req);
+    const data = await listFarmPartnersDirectory(farmId);
+    ok(res, data);
+  })
+);
+
+router.post(
+  '/partners/:userId/invite-device',
+  requireCapability('partnership.write'),
+  asyncHandler(async (req, res) => {
+    const scope = getScope(req);
+    const farmId = resolveWriteFarmId(req);
+    const data = await invitePartnerDevice(
+      String(req.params.userId ?? ''),
+      farmId,
+      scope.userId
+    );
     ok(res, data);
   })
 );
@@ -210,13 +250,58 @@ router.post(
         amountPaise: body.amount_paise,
         mode: body.mode,
         date: body.date,
-        note: body.note
+        note: body.note,
+        method: body.method
       },
       {
         farmId: scope.farmId,
         userId: scope.userId
       }
     );
+    ok(res, data);
+  })
+);
+
+router.post(
+  '/:id/settlement/confirm',
+  requireCapability('partnership.read'),
+  asyncHandler(async (req, res) => {
+    const scope = getScope(req);
+    const body = confirmSettlementSchema.parse(req.body ?? {});
+    const data = await confirmPartnershipSettlement(String(req.params.id ?? ''), body, {
+      farmId: scope.farmId,
+      userId: scope.userId,
+      role: scope.role
+    });
+    ok(res, data);
+  })
+);
+
+router.post(
+  '/:id/settlement/dispute',
+  requireCapability('partnership.read'),
+  asyncHandler(async (req, res) => {
+    const scope = getScope(req);
+    const body = disputeSettlementSchema.parse(req.body ?? {});
+    const data = await disputePartnershipSettlement(String(req.params.id ?? ''), body, {
+      farmId: scope.farmId,
+      userId: scope.userId,
+      role: scope.role
+    });
+    ok(res, data);
+  })
+);
+
+router.get(
+  '/:id/verify-integrity',
+  requireCapability('partnership.read'),
+  asyncHandler(async (req, res) => {
+    const scope = getScope(req);
+    const data = await verifyPartnerLedgerChain(String(req.params.id ?? ''), {
+      farmId: scope.farmId,
+      role: scope.role,
+      userId: scope.userId
+    });
     ok(res, data);
   })
 );

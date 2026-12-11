@@ -7,6 +7,7 @@ import { cn } from '../../lib/cn';
 import { useAuthStore } from '../../stores/authStore';
 import { useUiStore } from '../../stores/uiStore';
 import { Avatar } from '../ui/Avatar';
+import { ProfileMenuButton } from '../domain/ProfileMenuButton';
 import { IconButton } from '../ui/IconButton';
 import { LanguageToggle } from '../ui/LanguageToggle';
 import { DesktopSidebar } from './DesktopSidebar';
@@ -193,7 +194,10 @@ export function AdminShell({ children }: AdminShellProps) {
               {t('adminApp.consoleTitle')}
             </div>
           </div>
-          <LanguageToggle />
+          <div className="flex items-center gap-2 shrink-0">
+            <LanguageToggle />
+            <ProfileMenuButton />
+          </div>
         </header>
 
         <main className="flex-1 w-full max-w-[1400px] mx-auto px-4 lg:px-6 py-5 space-y-5">

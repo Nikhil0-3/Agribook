@@ -98,6 +98,25 @@ export interface LedgerLineItem {
   created_at: string;
 }
 
+export interface LedgerIntegrityReport {
+  partnership_id: string;
+  ok: boolean;
+  verified_count: number;
+  total_entries: number;
+  head_hash: string;
+  broken_entry: {
+    id: string;
+    index: number;
+    entry_date: string;
+    narration: string;
+    expected_prev_hash: string;
+    actual_prev_hash: string;
+    expected_record_hash: string;
+    actual_record_hash: string;
+    reason: string;
+  } | null;
+}
+
 export interface PartnerStatementData {
   partnership: {
     id: string;
@@ -112,6 +131,18 @@ export interface PartnerStatementData {
     settled_at: string | null;
     settled_paise: number;
     settlement_note: string;
+    balance_paise?: number;
+    settlement_status?: '' | 'pending' | 'attested' | 'disputed';
+    settlement_proposed_at?: string | null;
+    settlement_dispute_deadline_at?: string | null;
+    settlement_dispute_reason?: string;
+    settlement_disputed_at?: string | null;
+    owner_attested_at?: string | null;
+    owner_attested_by?: string | null;
+    owner_attested_method?: string;
+    partner_attested_at?: string | null;
+    partner_attested_by?: string | null;
+    partner_attested_method?: string;
   };
   cycle: {
     id: string;
@@ -131,6 +162,7 @@ export interface PartnerStatementData {
   total_credit_paise: number;
   balance_paise: number;
   summary_sentence: string;
+  integrity?: LedgerIntegrityReport;
 }
 
 export function useExpenses(filters: ExpenseFilterParams) {
@@ -182,6 +214,7 @@ async function invalidateExpenseAndLedgerQueries(
     queryClient.invalidateQueries({ queryKey: ['plots'], refetchType: 'all' }),
     queryClient.invalidateQueries({ queryKey: ['requests'], refetchType: 'all' }),
     queryClient.invalidateQueries({ queryKey: ['partner-mine'], refetchType: 'all' }),
+    queryClient.invalidateQueries({ queryKey: ['partners-directory'], refetchType: 'all' }),
     queryClient.invalidateQueries({ queryKey: ['dashboard'], refetchType: 'all' }),
     queryClient.invalidateQueries({ queryKey: ['reports'], refetchType: 'all' }),
     refreshAuthContext()
@@ -309,6 +342,71 @@ export function useSettlePartnershipLedger(partnershipId: string, cycleId: strin
     }) => {
       const res = await apiClient.post<ApiEnvelope<PartnerStatementData>>(
         `/partnerships/${partnershipId}/settle`,
+        payload
+      );
+      return res.data.data;
+    },
+    onSuccess: async () => {
+      await Promise.all([
+        invalidateExpenseAndLedgerQueries(queryClient, refreshAuthContext, cycleId),
+        queryClient.invalidateQueries({
+          queryKey: ['partnership-ledger', partnershipId],
+          refetchType: 'all'
+        }),
+        queryClient.invalidateQueries({
+          queryKey: ['partnership', partnershipId],
+          refetchType: 'all'
+        })
+      ]);
+    }
+  });
+}
+
+export function useVerifyLedgerIntegrity() {
+  return useMutation({
+    mutationFn: async (partnershipId: string) => {
+      const res = await apiClient.get<ApiEnvelope<LedgerIntegrityReport>>(
+        `/partnerships/${partnershipId}/verify-integrity`
+      );
+      return res.data.data;
+    }
+  });
+}
+
+export function useConfirmPartnershipSettlement(partnershipId: string, cycleId?: string) {
+  const queryClient = useQueryClient();
+  const refreshAuthContext = useAuthStore((s) => s.refreshAuthContext);
+  return useMutation({
+    mutationFn: async (payload: { method?: string } = {}) => {
+      const res = await apiClient.post<ApiEnvelope<PartnerStatementData>>(
+        `/partnerships/${partnershipId}/settlement/confirm`,
+        payload
+      );
+      return res.data.data;
+    },
+    onSuccess: async () => {
+      await Promise.all([
+        invalidateExpenseAndLedgerQueries(queryClient, refreshAuthContext, cycleId),
+        queryClient.invalidateQueries({
+          queryKey: ['partnership-ledger', partnershipId],
+          refetchType: 'all'
+        }),
+        queryClient.invalidateQueries({
+          queryKey: ['partnership', partnershipId],
+          refetchType: 'all'
+        })
+      ]);
+    }
+  });
+}
+
+export function useDisputePartnershipSettlement(partnershipId: string, cycleId?: string) {
+  const queryClient = useQueryClient();
+  const refreshAuthContext = useAuthStore((s) => s.refreshAuthContext);
+  return useMutation({
+    mutationFn: async (payload: { reason: string; method?: string }) => {
+      const res = await apiClient.post<ApiEnvelope<PartnerStatementData>>(
+        `/partnerships/${partnershipId}/settlement/dispute`,
         payload
       );
       return res.data.data;

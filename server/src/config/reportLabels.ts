@@ -89,7 +89,10 @@ export const REPORT_LABEL_KEYS = [
   'yearBreakdownTitle',
   'harvestSalesTitle',
   'noOrchardsMessage',
-  'plantingDateLabel'
+  'plantingDateLabel',
+  'attestedBothPartiesLabel',
+  'awaitingPartnerConfirmationLabel',
+  'disputedSettlementLabel'
 ] as const;
 
 export type ReportLabelKey = (typeof REPORT_LABEL_KEYS)[number];
@@ -182,7 +185,10 @@ export const DEFAULT_REPORT_LABELS: Record<ReportLang, ReportLabels> = {
     yearBreakdownTitle: 'Year-by-Year Summary',
     harvestSalesTitle: 'Harvest & Sales',
     noOrchardsMessage: 'No orchard crop cycles found on this farm.',
-    plantingDateLabel: 'Planted'
+    plantingDateLabel: 'Planted',
+    attestedBothPartiesLabel: 'Attested by both parties',
+    awaitingPartnerConfirmationLabel: 'Awaiting partner confirmation',
+    disputedSettlementLabel: 'Disputed by partner'
   },
   mr: {
     farmHeaderSubtitle: `${APP_NAME} शेती हिशोब अहवाल`,
@@ -270,7 +276,10 @@ export const DEFAULT_REPORT_LABELS: Record<ReportLang, ReportLabels> = {
     yearBreakdownTitle: 'वर्षनिहाय कामगिरी',
     harvestSalesTitle: 'काढणी व विक्री',
     noOrchardsMessage: 'या शेतावर कोणतीही फळबाग नोंदवलेली नाही.',
-    plantingDateLabel: 'लागवड दिनांक'
+    plantingDateLabel: 'लागवड दिनांक',
+    attestedBothPartiesLabel: 'दोन्ही बाजूंनी प्रमाणित',
+    awaitingPartnerConfirmationLabel: 'भागीदाराच्या पुष्टीची प्रतीक्षा',
+    disputedSettlementLabel: 'भागीदाराने आक्षेप नोंदवला'
   }
 };
 

@@ -396,7 +396,8 @@ function drawKeyValueRow(
 
 function finalizeFootersAndToBuffer(
   doc: PDFKit.PDFDocument,
-  labels: ReportLabels
+  labels: ReportLabels,
+  integrityFooterLine?: string
 ): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
@@ -408,13 +409,23 @@ function finalizeFootersAndToBuffer(
     const generatedDate = formatPdfDate(new Date());
     for (let i = 0; i < range.count; i += 1) {
       doc.switchToPage(range.start + i);
-      const footerY = A4_HEIGHT - 48;
+      const footerY = A4_HEIGHT - 44;
+      const lineY = integrityFooterLine ? footerY - 17 : footerY - 6;
       doc
-        .moveTo(MARGIN_PT, footerY - 6)
-        .lineTo(MARGIN_PT + CONTENT_WIDTH, footerY - 6)
+        .moveTo(MARGIN_PT, lineY)
+        .lineTo(MARGIN_PT + CONTENT_WIDTH, lineY)
         .strokeColor('#E8E0D2')
         .lineWidth(0.5)
         .stroke();
+
+      if (integrityFooterLine) {
+        drawMixedText(doc, integrityFooterLine, MARGIN_PT, footerY - 13, {
+          size: 7.2,
+          color: '#1F5B3A',
+          width: CONTENT_WIDTH,
+          align: 'left'
+        });
+      }
 
       drawMixedText(doc, `${labels.generatedOn}: ${generatedDate}`, MARGIN_PT, footerY, {
         size: 8,
@@ -623,25 +634,38 @@ export async function generatePartnerStatementPdfBuffer(
     ]
   );
 
-  if (y + 70 > PAGE_BOTTOM_LIMIT) {
+  if (y + 92 > PAGE_BOTTOM_LIMIT) {
     doc.addPage();
     y = MARGIN_PT;
   }
 
-  doc.rect(MARGIN_PT, y, CONTENT_WIDTH, 42).fill('#F4EFE6');
+  doc.rect(MARGIN_PT, y, CONTENT_WIDTH, 58).fill('#F4EFE6');
   const closingText = lang === 'mr' ? report.summary_sentence_mr : report.summary_sentence;
+  const attestationLine =
+    report.partnership.settlement_status === 'attested'
+      ? labels.attestedBothPartiesLabel
+      : report.partnership.settlement_status === 'disputed'
+        ? `${labels.disputedSettlementLabel}: ${report.partnership.settlement_dispute_reason}`
+        : labels.awaitingPartnerConfirmationLabel;
+
   drawMixedText(doc, labels.closingStatementLabel, MARGIN_PT + 10, y + 7, {
     size: 8.5,
     color: '#55655C',
     width: CONTENT_WIDTH - 20
   });
-  drawMixedText(doc, closingText, MARGIN_PT + 10, y + 21, {
+  drawMixedText(doc, closingText, MARGIN_PT + 10, y + 20, {
     size: 11,
     bold: true,
     color: '#10201A',
     width: CONTENT_WIDTH - 20
   });
-  y += 64;
+  drawMixedText(doc, attestationLine, MARGIN_PT + 10, y + 38, {
+    size: 8.5,
+    bold: true,
+    color: report.partnership.settlement_status === 'attested' ? '#1F5B3A' : '#A8492B',
+    width: CONTENT_WIDTH - 20
+  });
+  y += 74;
 
   drawMixedText(doc, labels.farmerSignature, MARGIN_PT, y, {
     size: 9,
@@ -655,7 +679,11 @@ export async function generatePartnerStatementPdfBuffer(
     align: 'right'
   });
 
-  return finalizeFootersAndToBuffer(doc, labels);
+  const integrityFooterLine = report.integrity.ok
+    ? `Integrity: ${report.integrity.verified_count} entries verified, chain intact | Head: ${report.integrity.head_hash}`
+    : `Integrity alert: chain broken at entry ${(report.integrity.broken_entry?.index ?? 0) + 1} | Head: ${report.integrity.head_hash}`;
+
+  return finalizeFootersAndToBuffer(doc, labels, integrityFooterLine);
 }
 
 export async function generateWorkerStatementPdfBuffer(

@@ -85,6 +85,28 @@ export interface FarmPartnerUser {
   last_reset?: LastResetSummary | null;
 }
 
+export interface PartnerDirectoryItem {
+  id: string;
+  name: string;
+  phone: string;
+  last_reset: LastResetSummary | null;
+  registered_devices_count: number;
+  total_balance_paise: number;
+  summary_sentence: string;
+  primary_partnership_id: string | null;
+  cycles: Array<{
+    partnership_id: string;
+    cycle_id: string;
+    crop_name: string;
+    season_label: string;
+    status: string;
+    settlement_status: string;
+    revenue_share_pct: number;
+    balance_paise: number;
+    summary_sentence: string;
+  }>;
+}
+
 export interface CreatePartnershipPayload {
   partner_user_id?: string;
   new_partner?: {
@@ -199,9 +221,11 @@ export function useCreatePartnership(cycleId: string) {
       void queryClient.invalidateQueries({ queryKey: ['cycle', cycleId] });
       void queryClient.invalidateQueries({ queryKey: ['cycles'] });
       void queryClient.invalidateQueries({ queryKey: ['farm-partners'] });
+      void queryClient.invalidateQueries({ queryKey: ['partners-directory'] });
       void queryClient.invalidateQueries({ queryKey: ['cycle-ledger', cycleId] });
       void queryClient.invalidateQueries({ queryKey: ['partnership-ledger'] });
       void queryClient.invalidateQueries({ queryKey: ['partner-mine'] });
+      void queryClient.invalidateQueries({ queryKey: ['partners-directory'] });
       void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
       void queryClient.invalidateQueries({ queryKey: ['reports'] });
     }
@@ -286,8 +310,32 @@ export function useClosePartnership(partnershipId: string, cycleId: string) {
       void queryClient.invalidateQueries({ queryKey: ['cycle-ledger', cycleId] });
       void queryClient.invalidateQueries({ queryKey: ['partnership-ledger', partnershipId] });
       void queryClient.invalidateQueries({ queryKey: ['partner-mine'] });
+      void queryClient.invalidateQueries({ queryKey: ['partners-directory'] });
       void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
       void queryClient.invalidateQueries({ queryKey: ['reports'] });
+    }
+  });
+}
+
+export function usePartnersDirectory() {
+  return useQuery({
+    queryKey: ['partners-directory'],
+    queryFn: async () => {
+      const res = await apiClient.get<ApiEnvelope<PartnerDirectoryItem[]>>(
+        '/partnerships/partners'
+      );
+      return res.data.data;
+    }
+  });
+}
+
+export function useInvitePartnerDevice() {
+  return useMutation({
+    mutationFn: async (partnerUserId: string) => {
+      const res = await apiClient.post<
+        ApiEnvelope<{ invited: boolean; partner_name: string; partner_phone: string }>
+      >(`/partnerships/partners/${partnerUserId}/invite-device`, {});
+      return res.data.data;
     }
   });
 }

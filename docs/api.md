@@ -204,12 +204,22 @@ All money fields use integer paise (`*_paise`). Dates accept `YYYY-MM-DD` (store
   - Marks expense `void` with `reason`, creates `is_reversal: true` ledger lines, and writes an audit row.
 
 ### Partner Ledger & Settlement
+- `GET /api/v1/partnerships/partners` (`partnership.write`)
+  - Lists all farm partners with phone, attached cycles, total net balance sentence (`summary_sentence`), registered WebAuthn credential count, and last credential reset metadata.
+- `POST /api/v1/partnerships/partners/:userId/invite-device` (`partnership.write`)
+  - Sends an in-app notification inviting the partner to register device fingerprint unlock (`INVITE_PARTNER_DEVICE` audit log).
 - `GET /api/v1/partnerships/:id/ledger?from=&to=` (`partnership.read`)
-  - Returns ledger lines oldest first with `running_balance_paise`, `total_debit_paise`, `total_credit_paise`, `balance_paise`, and `summary_sentence` (e.g. `"Farmer pays Ramesh Rs 70,500"`).
+  - Returns ledger lines oldest first with `running_balance_paise`, `total_debit_paise`, `total_credit_paise`, `balance_paise`, `summary_sentence`, settlement attestation fields (`settlement_status`, owner/partner attestation timestamps & methods), and `integrity` hash-chain status.
+- `GET /api/v1/partnerships/:id/verify-integrity` (`partnership.read`)
+  - Walks the SHA-256 hash chain for the partnership's `partner_ledger` entries from genesis and returns `{ ok, verified_count, total_entries, head_hash, broken_entry }`.
 - `POST /api/v1/partnerships/:id/ledger` (`partnership.write`)
   - Records manual partner cash events (`cash_advance`, `cash_received`, `capital_in`, `adjustment`) via `postLedgerLines`.
 - `POST /api/v1/partnerships/:id/settle` (`partnership.settle`)
-  - Body: `{ amount_paise, mode, date, note? }`. Rejects amounts above `Math.abs(balance)` with `400 SETTLEMENT_EXCEEDS_BALANCE` (`fields.max_amount_paise`). Partial settlements leave status `active`; settling the exact remaining balance closes the partnership (`status: 'closed'`).
+  - Body: `{ amount_paise, mode, date, note?, method? }`. Rejects amounts above `Math.abs(balance)` with `400 SETTLEMENT_EXCEEDS_BALANCE` (`fields.max_amount_paise`). Proposes the settlement (`settlement_status: 'pending'`), opens a 7-day partner dispute window (`settlement_dispute_deadline_at`), records the owner attestation (`owner_attested_at`, `owner_attested_by`, `owner_attested_method`), and notifies the partner. Settling the exact remaining balance closes the partnership (`status: 'closed'`).
+- `POST /api/v1/partnerships/:id/settlement/confirm` (`partnership.read`)
+  - Partner confirms a pending settlement in-app (`{ method? }`), storing `partner_attested_at`, `partner_attested_by`, and `partner_attested_method`, transitioning `settlement_status` to `'attested'`, and notifying the owner.
+- `POST /api/v1/partnerships/:id/settlement/dispute` (`partnership.read`)
+  - Partner rejects a settlement within the 7-day window (`{ reason, method? }`), posting a settlement reversal entry, reopening the partnership (`status: 'active'`, `settlement_status: 'disputed'`), and notifying the owner.
 - `GET /api/v1/cycles/:id/ledger?from=&to=` (`partnership.read`)
   - Returns ledgers for all scoped partnerships on the cycle.
 
@@ -428,7 +438,7 @@ All `/api/v1/market/*` mandi endpoints return `503 MARKET_NOT_CONFIGURED` when `
 - `POST /api/v1/uploads` (`authenticated`)
   - Uploads a bill, receipt, or crop photo (`multipart/form-data` `file` or JSON `{ data_url, kind }`) to the configured `UPLOAD_DRIVER` (`local` or `s3`-compatible R2/B2/S3) and returns `{ url, key, driver, content_type, size_bytes }`. Always stores and returns a reachable `http(s)://` public URL (never a local filesystem path).
 - `POST /api/v1/jobs/run/:job` (`x-job-secret: <JOB_SECRET>` or `Authorization: Bearer <JOB_SECRET>`)
-  - Enqueues a background maintenance job (`mandi-sync`, `mandi-retention`, `expire-requests`, `overdue-receivables`, `monthly-summary`, `daily-expense-reminder`) with an atomic MongoDB lock and returns `202` `{ run_id, job, accepted_at }` immediately. Concurrent runs of the same job return `409 JOB_ALREADY_RUNNING` with the active `run_id`; locks older than 30 minutes automatically expire (`status: "failed"`, `error: "stale lock expired"`).
+  - Enqueues a background maintenance job (`mandi-sync`, `mandi-retention`, `expire-requests`, `overdue-receivables`, `monthly-summary`, `daily-expense-reminder`, `balance-assert`) with an atomic MongoDB lock and returns `202` `{ run_id, job, accepted_at }` immediately. Concurrent runs of the same job return `409 JOB_ALREADY_RUNNING` with the active `run_id`; locks older than 30 minutes automatically expire (`status: "failed"`, `error: "stale lock expired"`).
 - `GET /api/v1/jobs/runs/:id` & `GET /api/v1/jobs/runs?limit=20` (`x-job-secret` or `Authorization: Bearer`)
   - Returns job run status (`queued | running | succeeded | failed`), timestamps (`accepted_at`, `started_at`, `finished_at`, `duration_ms`), and `summary` or `error`.
 - `npm run storage:check`
