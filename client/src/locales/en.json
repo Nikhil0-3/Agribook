@@ -1215,6 +1215,9 @@
     "darkModeHint": "Switch to the dark colour palette while keeping field contrasts readable",
     "largeTextLabel": "Larger text (120%)",
     "largeTextHint": "Scale text across screens by 120% for easier outdoor reading",
+    "englishNumeralsLabel": "Use English numerals (0-9)",
+    "englishNumeralsHint": "Show Latin digits (0-9) instead of Devanagari digits even in Marathi and Hindi",
+    "englishNumeralsSavedToast": "Numeral format updated",
     "notifPrefsTitle": "Notification Preferences",
     "notifPrefsSubtitle": "Control delivery channels and alert categories on your account",
     "notifChannelsHeading": "Channels",
@@ -2009,6 +2012,143 @@
       "q8": "I found the application cumbersome to use.",
       "q9": "I felt very confident using the application.",
       "q10": "I needed to learn a lot before I could get going with this application."
+    }
+  },
+  "enums": {
+    "role": {
+      "owner": "Owner",
+      "partner": "Partner",
+      "worker": "Worker",
+      "manager": "Manager",
+      "superadmin": "Super Admin"
+    },
+    "cycleStatus": {
+      "planned": "Planned",
+      "active": "Active",
+      "harvested": "Harvested",
+      "settled": "Settled"
+    },
+    "cycleMode": {
+      "batch": "Batch",
+      "orchard": "Orchard"
+    },
+    "partnershipStatus": {
+      "draft": "Draft",
+      "active": "Active",
+      "closed": "Closed"
+    },
+    "settlementStatus": {
+      "pending": "Pending confirmation",
+      "attested": "Attested",
+      "disputed": "Disputed"
+    },
+    "requestStatus": {
+      "pending": "Pending",
+      "approved": "Approved",
+      "rejected": "Rejected",
+      "withdrawn": "Withdrawn",
+      "expired": "Expired"
+    },
+    "paymentStatus": {
+      "paid": "Paid",
+      "partial": "Partial",
+      "unpaid": "Unpaid"
+    },
+    "paymentMode": {
+      "cash": "Cash",
+      "bank": "Bank",
+      "upi": "UPI",
+      "credit": "Credit"
+    },
+    "paymentType": {
+      "settlement": "Settlement",
+      "advance": "Advance",
+      "bonus": "Bonus",
+      "deduction": "Deduction",
+      "payment": "Payment",
+      "wage": "Wage"
+    },
+    "advanceKind": {
+      "advance": "Advance",
+      "repayment": "Repayment"
+    },
+    "jobStatus": {
+      "queued": "Queued",
+      "running": "Running",
+      "succeeded": "Succeeded",
+      "failed": "Failed",
+      "never_run": "Never run"
+    },
+    "scopeType": {
+      "month": "Month",
+      "season": "Season",
+      "year": "Year",
+      "custom": "Custom"
+    },
+    "wageType": {
+      "daily": "Daily",
+      "hourly": "Hourly",
+      "piece": "Piece Rate"
+    },
+    "saleUnit": {
+      "kg": "kg",
+      "quintal": "quintal",
+      "dozen": "dozen",
+      "tonne": "tonne",
+      "box": "box",
+      "crate": "crate"
+    },
+    "grade": {
+      "label": "Grade {{grade}}",
+      "A": "A",
+      "B": "B",
+      "C": "C",
+      "mix": "Mixed",
+      "Mixed": "Mixed"
+    },
+    "requestEntity": {
+      "expense": "Expense",
+      "sale": "Sale",
+      "receipt": "Receipt",
+      "attendance": "Attendance",
+      "advance": "Advance"
+    },
+    "requestAction": {
+      "create": "Create",
+      "update": "Update",
+      "void": "Void",
+      "reverse": "Reverse",
+      "mark": "Mark"
+    },
+    "areaUnit": {
+      "guntha": "guntha",
+      "acre": "acre",
+      "hectare": "hectare"
+    },
+    "loginMethod": {
+      "pin": "PIN",
+      "password": "Password",
+      "webauthn": "Fingerprint",
+      "otp": "OTP",
+      "invite": "Invite"
+    },
+    "errorSource": {
+      "job": "Job",
+      "market": "Market",
+      "server": "Server",
+      "log": "Log",
+      "api": "API"
+    },
+    "verifyStatus": {
+      "VERIFIED": "Verified",
+      "BROKEN": "Chain broken",
+      "NOT_FOUND": "Not found",
+      "UNVERIFIED": "Unverified",
+      "mismatch": "Mismatch"
+    },
+    "accountState": {
+      "active": "Active",
+      "inactive": "Inactive"
     }
   }
 }

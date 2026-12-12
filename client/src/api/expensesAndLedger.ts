@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import type { LocalizedNamesMap } from '../lib/localizedNames';
 import { apiClient } from './client';
 import type { ApiEnvelope } from './plotsAndCycles';
 import type { LedgerEntryType } from './typesAlias';
@@ -49,7 +50,7 @@ export interface ExpenseItem {
   crop_name: string | null;
   category_id: string;
   category_name: string | null;
-  category_local_name: string | null;
+  category_names: LocalizedNamesMap | null;
   category_group: string | null;
   description: string;
   amount_paise: number;

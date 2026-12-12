@@ -1,12 +1,13 @@
 import React from 'react';
 import { useTranslation } from 'react-i18next';
 import type { SplitBearer } from '../../api/partnerships';
+import { pickLocalizedName, type LocalizedNamesMap } from '../../lib/localizedNames';
 import { NumberInput, Select } from '../ui';
 
 export interface EditableRuleRow {
   category_id: string;
   category_name: string;
-  local_name: string;
+  names: LocalizedNamesMap | null;
   group: string;
   is_labour: boolean;
   bearer: SplitBearer;
@@ -40,7 +41,6 @@ function getPresetValue(row: EditableRuleRow): string {
 
 export function RuleEditorTable({ rows, onChange, disabled = false }: RuleEditorTableProps) {
   const { t, i18n } = useTranslation();
-  const isMarathi = i18n.language === 'mr';
 
   const updateRow = (index: number, nextFarmer: number, nextPartner: number) => {
     const f = clampPct(nextFarmer);
@@ -75,7 +75,7 @@ export function RuleEditorTable({ rows, onChange, disabled = false }: RuleEditor
 
       <div className="divide-y divide-sand-200 bg-surface">
         {rows.map((row, idx) => {
-          const label = isMarathi && row.local_name ? row.local_name : row.category_name;
+          const label = pickLocalizedName(row.names, i18n.language, row.category_name);
           const preset = getPresetValue(row);
 
           return (
@@ -85,7 +85,7 @@ export function RuleEditorTable({ rows, onChange, disabled = false }: RuleEditor
             >
               <div className="md:col-span-4 min-w-0">
                 <div className="text-sm font-medium text-ink-900 truncate">{label}</div>
-                {isMarathi && row.local_name ? (
+                {label !== row.category_name ? (
                   <div className="text-caption text-ink-500 truncate">{row.category_name}</div>
                 ) : null}
               </div>

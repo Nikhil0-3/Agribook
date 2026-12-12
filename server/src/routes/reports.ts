@@ -3,6 +3,7 @@ import jwt from 'jsonwebtoken';
 import { z } from 'zod';
 import { env } from '../config/env.js';
 import { parseReportLang } from '../config/reportLabels.js';
+import User from '../db/models/User.js';
 import { getScope } from '../db/scope.js';
 import { authenticate, requireAnyCapability } from '../middleware/auth.js';
 import { recordAudit } from '../services/auditService.js';
@@ -103,13 +104,30 @@ function buildQuerySuffix(params: Record<string, string | undefined>): string {
   return str ? `?${str}` : '';
 }
 
-function throwMarathiPdfUnavailable(printUrl: string, printHtmlUrl: string): never {
+async function resolveEnglishNumerals(req: Request): Promise<boolean> {
+  const param = queryStr(req, 'english_numerals');
+  if (param === '1' || param === 'true') return true;
+  if (param === '0' || param === 'false') return false;
+  try {
+    const scope = getScope(req);
+    if (scope.userId) {
+      const user = await User.findById(scope.userId).select('use_english_numerals').lean();
+      if (user?.use_english_numerals) return true;
+    }
+  } catch {
+    // Share-link context without regular user scope
+  }
+  return false;
+}
+
+function throwPrintOnlyUnavailable(lang: 'mr' | 'hi', printUrl: string, printHtmlUrl: string): never {
+  const langName = lang === 'hi' ? 'Hindi' : 'Marathi';
   throw new AppError(
     409,
     'PDF_NOT_AVAILABLE_IN_LANGUAGE',
-    'Server-side PDF generation is available in English only. Use the print-ready HTML view to print or save as PDF in Marathi.',
+    `Server-side PDF generation is available in English only. Use the print-ready HTML view to print or save as PDF in ${langName}.`,
     {
-      language: 'mr',
+      language: lang,
       print_url: printUrl,
       print_html_url: printHtmlUrl
     }
@@ -182,10 +200,11 @@ router.get(
     const download = queryStr(req, 'download') === '1';
 
     const report = await orchardReport(req, cycleId);
-    if (lang === 'mr') {
-      throwMarathiPdfUnavailable(
+    if (lang === 'mr' || lang === 'hi') {
+      throwPrintOnlyUnavailable(
+        lang,
         `/cycles/${cycleId}?tab=years`,
-        `/api/v1/reports/orchard/print${buildQuerySuffix({ cycle_id: cycleId, lang: 'mr', labels })}`
+        `/api/v1/reports/orchard/print${buildQuerySuffix({ cycle_id: cycleId, lang, labels })}`
       );
     }
     const pdfBuffer = await generateOrchardPdfBuffer(report, lang, labels);
@@ -206,9 +225,10 @@ router.get(
     }
     const lang = parseReportLang(req.query.lang ?? 'mr');
     const labels = queryStr(req, 'labels');
+    const englishNumerals = await resolveEnglishNumerals(req);
     const report = await orchardReport(req, cycleId);
     await auditPdfGeneration(req, 'orchard', cycleId, { lang, format: 'html_print' });
-    sendPrintHtml(res, renderOrchardPrintHtml(report, lang, labels));
+    sendPrintHtml(res, renderOrchardPrintHtml(report, lang, labels, englishNumerals));
   })
 );
 
@@ -222,10 +242,11 @@ router.get(
     const download = queryStr(req, 'download') === '1';
 
     const payload = await allOrchardsReport(req);
-    if (lang === 'mr') {
-      throwMarathiPdfUnavailable(
+    if (lang === 'mr' || lang === 'hi') {
+      throwPrintOnlyUnavailable(
+        lang,
         '/reports',
-        `/api/v1/reports/orchards/print${buildQuerySuffix({ lang: 'mr', labels })}`
+        `/api/v1/reports/orchards/print${buildQuerySuffix({ lang, labels })}`
       );
     }
     const pdfBuffer = await generateAllOrchardsPdfBuffer(payload, lang, labels);
@@ -241,12 +262,13 @@ router.get(
     const scope = getScope(req);
     const lang = parseReportLang(req.query.lang ?? 'mr');
     const labels = queryStr(req, 'labels');
+    const englishNumerals = await resolveEnglishNumerals(req);
     const payload = await allOrchardsReport(req);
     await auditPdfGeneration(req, 'orchards', scope.farmId ?? 'farm', {
       lang,
       format: 'html_print'
     });
-    sendPrintHtml(res, renderAllOrchardsPrintHtml(payload, lang, labels));
+    sendPrintHtml(res, renderAllOrchardsPrintHtml(payload, lang, labels, englishNumerals));
   })
 );
 
@@ -260,10 +282,11 @@ router.get(
     const download = queryStr(req, 'download') === '1';
 
     const report = await cyclePnl(req, cycleId);
-    if (lang === 'mr') {
-      throwMarathiPdfUnavailable(
+    if (lang === 'mr' || lang === 'hi') {
+      throwPrintOnlyUnavailable(
+        lang,
         `/reports/cycles/${cycleId}`,
-        `/api/v1/reports/cycle/${cycleId}/print${buildQuerySuffix({ lang: 'mr', labels })}`
+        `/api/v1/reports/cycle/${cycleId}/print${buildQuerySuffix({ lang, labels })}`
       );
     }
     const pdfBuffer = await generateCyclePnlPdfBuffer(report, lang, labels);
@@ -279,9 +302,10 @@ router.get(
     const cycleId = String(req.params.id ?? '');
     const lang = parseReportLang(req.query.lang ?? 'mr');
     const labels = queryStr(req, 'labels');
+    const englishNumerals = await resolveEnglishNumerals(req);
     const report = await cyclePnl(req, cycleId);
     await auditPdfGeneration(req, 'cycle_pnl', cycleId, { lang, format: 'html_print' });
-    sendPrintHtml(res, renderCyclePnlPrintHtml(report, lang, labels));
+    sendPrintHtml(res, renderCyclePnlPrintHtml(report, lang, labels, englishNumerals));
   })
 );
 
@@ -306,10 +330,11 @@ router.get(
     const download = queryStr(req, 'download') === '1';
 
     const report = await partnerStatement(req, partnershipId, { from, to });
-    if (lang === 'mr') {
-      throwMarathiPdfUnavailable(
+    if (lang === 'mr' || lang === 'hi') {
+      throwPrintOnlyUnavailable(
+        lang,
         `/statements/partner/${partnershipId}${buildQuerySuffix({ from, to })}`,
-        `/api/v1/reports/partner/${partnershipId}/print${buildQuerySuffix({ lang: 'mr', from, to, labels })}`
+        `/api/v1/reports/partner/${partnershipId}/print${buildQuerySuffix({ lang, from, to, labels })}`
       );
     }
     const pdfBuffer = await generatePartnerStatementPdfBuffer(report, lang, labels);
@@ -331,6 +356,7 @@ router.get(
     const from = queryStr(req, 'from');
     const to = queryStr(req, 'to');
     const labels = queryStr(req, 'labels');
+    const englishNumerals = await resolveEnglishNumerals(req);
     const report = await partnerStatement(req, partnershipId, { from, to });
     await auditPdfGeneration(req, 'partner_statement', partnershipId, {
       lang,
@@ -338,7 +364,7 @@ router.get(
       to: to ?? null,
       format: 'html_print'
     });
-    sendPrintHtml(res, await renderPartnerStatementPrintHtml(report, lang, labels));
+    sendPrintHtml(res, await renderPartnerStatementPrintHtml(report, lang, labels, englishNumerals));
   })
 );
 
@@ -366,10 +392,11 @@ router.get(
     const download = queryStr(req, 'download') === '1';
 
     const report = await workerStatement(req, workerId, { from, to });
-    if (lang === 'mr') {
-      throwMarathiPdfUnavailable(
+    if (lang === 'mr' || lang === 'hi') {
+      throwPrintOnlyUnavailable(
+        lang,
         `/workers/${workerId}/statement${buildQuerySuffix({ from, to })}`,
-        `/api/v1/reports/worker/${workerId}/print${buildQuerySuffix({ lang: 'mr', from, to, labels })}`
+        `/api/v1/reports/worker/${workerId}/print${buildQuerySuffix({ lang, from, to, labels })}`
       );
     }
     const pdfBuffer = await generateWorkerStatementPdfBuffer(report, lang, labels);
@@ -391,6 +418,7 @@ router.get(
     const from = queryStr(req, 'from');
     const to = queryStr(req, 'to');
     const labels = queryStr(req, 'labels');
+    const englishNumerals = await resolveEnglishNumerals(req);
     const report = await workerStatement(req, workerId, { from, to });
     await auditPdfGeneration(req, 'worker_statement', workerId, {
       lang,
@@ -398,7 +426,7 @@ router.get(
       to: to ?? null,
       format: 'html_print'
     });
-    sendPrintHtml(res, renderWorkerStatementPrintHtml(report, lang, labels));
+    sendPrintHtml(res, renderWorkerStatementPrintHtml(report, lang, labels, englishNumerals));
   })
 );
 
@@ -436,10 +464,11 @@ router.get(
     const download = queryStr(req, 'download') === '1';
 
     const report = await receivablesReport(req);
-    if (lang === 'mr') {
-      throwMarathiPdfUnavailable(
+    if (lang === 'mr' || lang === 'hi') {
+      throwPrintOnlyUnavailable(
+        lang,
         '/receivables',
-        `/api/v1/reports/receivables/print${buildQuerySuffix({ lang: 'mr', labels })}`
+        `/api/v1/reports/receivables/print${buildQuerySuffix({ lang, labels })}`
       );
     }
     const pdfBuffer = await generateReceivablesPdfBuffer(report, lang, labels);
@@ -455,12 +484,13 @@ router.get(
     const scope = getScope(req);
     const lang = parseReportLang(req.query.lang ?? 'mr');
     const labels = queryStr(req, 'labels');
+    const englishNumerals = await resolveEnglishNumerals(req);
     const report = await receivablesReport(req);
     await auditPdfGeneration(req, 'receivables', scope.farmId ?? 'farm', {
       lang,
       format: 'html_print'
     });
-    sendPrintHtml(res, renderReceivablesPrintHtml(report, lang, labels));
+    sendPrintHtml(res, renderReceivablesPrintHtml(report, lang, labels, englishNumerals));
   })
 );
 
@@ -500,7 +530,7 @@ router.get(
 const shareLinkSchema = z.object({
   type: z.enum(['cycle', 'partner', 'worker', 'receivables', 'orchard']),
   entity_id: z.string().trim().optional(),
-  lang: z.enum(['en', 'mr']).optional().default('en'),
+  lang: z.enum(['en', 'mr', 'hi']).optional().default('en'),
   from: z.string().trim().optional(),
   to: z.string().trim().optional()
 });
@@ -511,7 +541,7 @@ router.post(
   asyncHandler(async (req, res) => {
     const scope = getScope(req);
     const body = shareLinkSchema.parse(req.body);
-    const usePrint = body.lang === 'mr';
+    const usePrint = body.lang === 'mr' || body.lang === 'hi';
 
     let targetPath = '';
     const extraQuery: Record<string, string> = {};
@@ -587,11 +617,12 @@ router.get(
     const download = queryStr(req, 'download') === '1';
 
     const receipt = await settlementReceipt(req, partnershipId, settlementId);
-    if (lang === 'mr') {
-      throwMarathiPdfUnavailable(
+    if (lang === 'mr' || lang === 'hi') {
+      throwPrintOnlyUnavailable(
+        lang,
         `/partnerships/${partnershipId}/statement`,
         `/api/v1/reports/settlement-receipt/${partnershipId}/print${buildQuerySuffix({
-          lang: 'mr',
+          lang,
           settlement_id: settlementId,
           labels
         })}`
@@ -615,6 +646,7 @@ router.get(
     const settlementId = queryStr(req, 'settlement_id');
     const lang = parseReportLang(req.query.lang ?? 'mr');
     const labels = queryStr(req, 'labels');
+    const englishNumerals = await resolveEnglishNumerals(req);
 
     const receipt = await settlementReceipt(req, partnershipId, settlementId);
     await auditPdfGeneration(req, 'settlement_receipt', partnershipId, {
@@ -622,7 +654,7 @@ router.get(
       settlement_id: receipt.receipt_id,
       format: 'html_print'
     });
-    sendPrintHtml(res, renderSettlementReceiptPrintHtml(receipt, lang, labels));
+    sendPrintHtml(res, renderSettlementReceiptPrintHtml(receipt, lang, labels, englishNumerals));
   })
 );
 
@@ -638,10 +670,11 @@ router.get(
     const download = queryStr(req, 'download') === '1';
 
     const report = await bankIncomeStatement(req, { crop_year: cropYear });
-    if (lang === 'mr') {
-      throwMarathiPdfUnavailable(
+    if (lang === 'mr' || lang === 'hi') {
+      throwPrintOnlyUnavailable(
+        lang,
         '/reports',
-        `/api/v1/reports/bank-income/print${buildQuerySuffix({ crop_year: String(report.crop_year), lang: 'mr', labels })}`
+        `/api/v1/reports/bank-income/print${buildQuerySuffix({ crop_year: String(report.crop_year), lang, labels })}`
       );
     }
     const pdfBuffer = await generateBankIncomePdfBuffer(report, lang, labels);
@@ -662,13 +695,14 @@ router.get(
     const cropYear = cropYearRaw ? Number(cropYearRaw) : undefined;
     const lang = parseReportLang(req.query.lang ?? 'mr');
     const labels = queryStr(req, 'labels');
+    const englishNumerals = await resolveEnglishNumerals(req);
     const report = await bankIncomeStatement(req, { crop_year: cropYear });
     await auditPdfGeneration(req, 'bank_income', scope.farmId ?? 'farm', {
       lang,
       crop_year: report.crop_year,
       format: 'html_print'
     });
-    sendPrintHtml(res, renderBankIncomePrintHtml(report, lang, labels));
+    sendPrintHtml(res, renderBankIncomePrintHtml(report, lang, labels, englishNumerals));
   })
 );
 
@@ -705,12 +739,13 @@ router.get(
         ? Number(queryStr(req, 'expected_revenue_paise'))
         : undefined
     });
-    if (lang === 'mr') {
-      throwMarathiPdfUnavailable(
+    if (lang === 'mr' || lang === 'hi') {
+      throwPrintOnlyUnavailable(
+        lang,
         '/reports',
         `/api/v1/reports/insurance-claim/print${buildQuerySuffix({
           cycle_id: cycleId,
-          lang: 'mr',
+          lang,
           damage_description: queryStr(req, 'damage_description'),
           damage_date: queryStr(req, 'damage_date'),
           expected_revenue_paise: queryStr(req, 'expected_revenue_paise'),
@@ -736,6 +771,7 @@ router.get(
     }
     const lang = parseReportLang(req.query.lang ?? 'mr');
     const labels = queryStr(req, 'labels');
+    const englishNumerals = await resolveEnglishNumerals(req);
     const report = await insuranceClaimReport(req, {
       cycle_id: cycleId,
       damage_description: queryStr(req, 'damage_description'),
@@ -746,7 +782,7 @@ router.get(
         : undefined
     });
     await auditPdfGeneration(req, 'insurance_claim', cycleId, { lang, format: 'html_print' });
-    sendPrintHtml(res, renderInsuranceClaimPrintHtml(report, lang, labels));
+    sendPrintHtml(res, renderInsuranceClaimPrintHtml(report, lang, labels, englishNumerals));
   })
 );
 
@@ -787,15 +823,16 @@ router.get(
       year_a: queryStr(req, 'year_a') ? Number(queryStr(req, 'year_a')) : undefined,
       year_b: queryStr(req, 'year_b') ? Number(queryStr(req, 'year_b')) : undefined
     });
-    if (lang === 'mr') {
-      throwMarathiPdfUnavailable(
+    if (lang === 'mr' || lang === 'hi') {
+      throwPrintOnlyUnavailable(
+        lang,
         '/reports',
         `/api/v1/reports/season-comparison/print${buildQuerySuffix({
           plot_id: report.plot_id ?? undefined,
           crop_name: report.crop_name,
           year_a: String(report.year_a),
           year_b: String(report.year_b),
-          lang: 'mr',
+          lang,
           labels
         })}`
       );
@@ -813,6 +850,7 @@ router.get(
     const scope = getScope(req);
     const lang = parseReportLang(req.query.lang ?? 'mr');
     const labels = queryStr(req, 'labels');
+    const englishNumerals = await resolveEnglishNumerals(req);
     const report = await seasonComparisonReport(req, {
       plot_id: queryStr(req, 'plot_id'),
       crop_name: queryStr(req, 'crop_name'),
@@ -823,7 +861,7 @@ router.get(
       lang,
       format: 'html_print'
     });
-    sendPrintHtml(res, renderSeasonComparisonPrintHtml(report, lang, labels));
+    sendPrintHtml(res, renderSeasonComparisonPrintHtml(report, lang, labels, englishNumerals));
   })
 );
 
@@ -851,10 +889,11 @@ router.get(
     const download = queryStr(req, 'download') === '1';
 
     const payload = await bulkAllCyclesReport(req);
-    if (lang === 'mr') {
-      throwMarathiPdfUnavailable(
+    if (lang === 'mr' || lang === 'hi') {
+      throwPrintOnlyUnavailable(
+        lang,
         '/reports',
-        `/api/v1/reports/bulk-cycles/print${buildQuerySuffix({ lang: 'mr', labels })}`
+        `/api/v1/reports/bulk-cycles/print${buildQuerySuffix({ lang, labels })}`
       );
     }
     const pdfBuffer = await generateBulkCyclesPdfBuffer(payload, lang, labels);
@@ -873,13 +912,14 @@ router.get(
     const scope = getScope(req);
     const lang = parseReportLang(req.query.lang ?? 'mr');
     const labels = queryStr(req, 'labels');
+    const englishNumerals = await resolveEnglishNumerals(req);
     const payload = await bulkAllCyclesReport(req);
     await auditPdfGeneration(req, 'bulk_cycles', scope.farmId ?? 'farm', {
       lang,
       cycles_count: payload.cycles.length,
       format: 'html_print'
     });
-    sendPrintHtml(res, renderBulkCyclesPrintHtml(payload, lang, labels));
+    sendPrintHtml(res, renderBulkCyclesPrintHtml(payload, lang, labels, englishNumerals));
   })
 );
 

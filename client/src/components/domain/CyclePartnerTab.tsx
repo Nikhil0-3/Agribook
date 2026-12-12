@@ -25,6 +25,7 @@ import {
   type PartnershipListItem
 } from '../../api/partnerships';
 import { useCapability } from '../../hooks/useCapability';
+import { formatDate, formatPercent } from '../../lib/format';
 import {
   Badge,
   BalanceChip,
@@ -122,12 +123,12 @@ function PartnerCard({
             <span>
               {t('partnership.revenueShare')}:{' '}
               <strong className="text-ink-900 tabular-nums">
-                {partnership.revenue_share_pct}%
+                {formatPercent(partnership.revenue_share_pct, 0)}
               </strong>
             </span>
             <span>
               {t('partnership.startDate')}:{' '}
-              {new Date(partnership.start_date).toLocaleDateString('en-IN')}
+              {formatDate(partnership.start_date)}
             </span>
           </div>
         </div>
@@ -254,7 +255,7 @@ export function CyclePartnerTab({ cycleId, isSettled }: CyclePartnerTabProps) {
         template.map((item) => ({
           category_id: item.category_id,
           category_name: item.category_name,
-          local_name: item.local_name,
+          names: item.names,
           group: item.group,
           is_labour: item.is_labour,
           bearer: item.bearer,
@@ -271,7 +272,7 @@ export function CyclePartnerTab({ cycleId, isSettled }: CyclePartnerTabProps) {
         activeEditDetail.rules.map((r) => ({
           category_id: r.category_id,
           category_name: r.category_name,
-          local_name: r.local_name,
+          names: r.names,
           group: r.group,
           is_labour: r.is_labour,
           bearer: r.bearer,
@@ -296,7 +297,7 @@ export function CyclePartnerTab({ cycleId, isSettled }: CyclePartnerTabProps) {
       (template ?? []).map((item) => ({
         category_id: item.category_id,
         category_name: item.category_name,
-        local_name: item.local_name,
+        names: item.names,
         group: item.group,
         is_labour: item.is_labour,
         bearer: item.bearer,

@@ -13,6 +13,7 @@ import {
 import { Cell, Pie, PieChart, ResponsiveContainer, Tooltip } from 'recharts';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
+import { pickLocalizedName } from '../lib/localizedNames';
 import {
   buildPdfLabelsDict,
   fetchReportPrintHtml,
@@ -33,6 +34,7 @@ import {
   UpdatingBadge
 } from '../components/ui';
 import { LazyChart } from '../components/ui/LazyChart';
+import { formatQuantity, getActiveLanguage } from '../lib/format';
 import { formatINR } from '../lib/money';
 import { openAndPrintAsyncHtml } from '../lib/printHtml';
 import { useSeasonFilter } from '../lib/season';
@@ -93,9 +95,13 @@ export default function CyclePnl() {
     );
   }
 
-  const isMr = i18n.language === 'mr';
-  const cropDisplay =
-    isMr && report.cycle.crop_local_name ? report.cycle.crop_local_name : report.cycle.crop_name;
+  const activeLang = getActiveLanguage(i18n.language);
+  const isPrintLang = activeLang === 'mr' || activeLang === 'hi';
+  const cropDisplay = pickLocalizedName(
+    report.cycle.crop_names,
+    i18n.language,
+    report.cycle.crop_name
+  );
 
   const profitTone =
     report.gross_profit_paise > 0
@@ -158,11 +164,11 @@ export default function CyclePnl() {
               size="sm"
               leftIcon={<Printer className="w-4 h-4" aria-hidden="true" />}
               onClick={() => {
-                if (isMr) {
+                if (isPrintLang) {
                   void openAndPrintAsyncHtml(
                     () =>
                       fetchReportPrintHtml(`/reports/cycle/${report.cycle.id}/print`, {
-                        lang: 'mr',
+                        lang: activeLang,
                         labels: buildPdfLabelsDict(t)
                       }),
                     { loadingMessage: t('reportsPage.generatingPreview') }
@@ -234,7 +240,7 @@ export default function CyclePnl() {
               }
               delta={
                 report.total_harvest_kg > 0
-                  ? `${report.total_harvest_kg.toLocaleString('en-IN')} kg`
+                  ? formatQuantity(report.total_harvest_kg)
                   : t('cyclePnl.noHarvestYet')
               }
               icon={<Scale className="w-5 h-5" aria-hidden="true" />}
@@ -320,7 +326,7 @@ export default function CyclePnl() {
                       {report.expenses_by_category.map((row) => (
                         <tr key={row.category_id}>
                           <td className="py-2.5 px-3 text-ink-900">
-                            {isMr && row.local_name ? row.local_name : row.category_name}
+                            {pickLocalizedName(row.names, i18n.language, row.category_name)}
                             <span className="ml-2 text-caption text-ink-500 capitalize">
                               ({row.group})
                             </span>

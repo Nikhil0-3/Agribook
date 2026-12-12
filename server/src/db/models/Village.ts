@@ -1,10 +1,19 @@
 import mongoose, { Schema, type InferSchemaType, type Model } from 'mongoose';
 
+const localizedNamesSchema = new Schema(
+  {
+    en: { type: String, default: '', trim: true },
+    mr: { type: String, default: '', trim: true },
+    hi: { type: String, default: '', trim: true }
+  },
+  { _id: false }
+);
+
 const villageSchema = new Schema(
   {
     lgd_code: { type: Number },
     name: { type: String, required: true, trim: true },
-    name_local: { type: String, default: '', trim: true },
+    names: { type: localizedNamesSchema, default: () => ({ en: '', mr: '', hi: '' }) },
     aliases: { type: [String], default: [] },
     district: { type: String, default: '', trim: true },
     subdistrict: { type: String, default: '', trim: true },
@@ -27,12 +36,22 @@ const villageSchema = new Schema(
 
 villageSchema.index({ lgd_code: 1 }, { unique: true, sparse: true });
 villageSchema.index({ name: 1 });
-villageSchema.index({ name_local: 1 });
+villageSchema.index({ 'names.mr': 1 });
+villageSchema.index({ 'names.hi': 1 });
+villageSchema.index({ 'names.en': 1 });
 villageSchema.index({ pincode: 1 });
 villageSchema.index({ aliases: 1 });
 villageSchema.index({ district: 1, subdistrict: 1 });
 villageSchema.index(
-  { name: 'text', name_local: 'text', aliases: 'text', district: 'text', subdistrict: 'text' },
+  {
+    name: 'text',
+    'names.en': 'text',
+    'names.mr': 'text',
+    'names.hi': 'text',
+    aliases: 'text',
+    district: 'text',
+    subdistrict: 'text'
+  },
   { default_language: 'none' }
 );
 

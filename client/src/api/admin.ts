@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import type { LocalizedNamesMap } from '../lib/localizedNames';
 import { apiClient } from './client';
 import type { ApiEnvelope } from './plotsAndCycles';
 import type { AuthFarm, AuthUser, LastResetSummary } from '../stores/authStore';
@@ -114,7 +115,7 @@ export interface CreateAdminFarmResult {
 export interface AdminMasterCrop {
   id: string;
   name: string;
-  local_name: string;
+  names: LocalizedNamesMap;
   default_mode: 'batch' | 'orchard';
   sale_unit: 'kg' | 'quintal' | 'dozen' | 'tonne';
   is_perennial: boolean;
@@ -124,7 +125,7 @@ export interface AdminMasterCrop {
 export interface AdminMasterCategory {
   id: string;
   name: string;
-  local_name: string;
+  names: LocalizedNamesMap;
   group: string;
   default_bearer: 'both' | 'farmer' | 'partner';
   default_farmer_pct: number;

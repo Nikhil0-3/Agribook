@@ -14,6 +14,8 @@ import {
 import { Cell, Pie, PieChart, ResponsiveContainer, Tooltip } from 'recharts';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
+import { formatDate, formatNumber } from '../lib/format';
+import { pickLocalizedName } from '../lib/localizedNames';
 import {
   useCloseCycle,
   useCycleDetail,
@@ -44,6 +46,7 @@ import {
   type TabItem
 } from '../components/ui';
 import { LazyChart } from '../components/ui/LazyChart';
+import { enumLabel } from '../lib/enums';
 import { formatINR } from '../lib/money';
 import { useCapability } from '../hooks/useCapability';
 import { useSeasonFilter } from '../lib/season';
@@ -235,9 +238,7 @@ export default function CycleDetail() {
           ? ('neutral' as const)
           : ('info' as const);
 
-  const isMarathi = i18n.language === 'mr';
-  const displayCrop =
-    isMarathi && cycle.crop_local_name ? cycle.crop_local_name : cycle.crop_name;
+  const displayCrop = pickLocalizedName(cycle.crop_names, i18n.language, cycle.crop_name);
 
   return (
     <div className="space-y-6">
@@ -255,7 +256,7 @@ export default function CycleDetail() {
         title={`${displayCrop}${cycle.variety ? ` (${cycle.variety})` : ''}`}
         subtitle={[
           cycle.plot_name,
-          `${cycle.area} ${cycle.plot_area_unit ?? 'guntha'}`,
+          `${cycle.area} ${enumLabel(t, 'areaUnit', cycle.plot_area_unit ?? 'guntha')}`,
           cycle.season_label,
           cycle.mode === 'orchard' ? t('cycles.modeOrchard') : t('cycles.modeBatch')
         ]
@@ -381,12 +382,10 @@ export default function CycleDetail() {
             />
             <StatCard
               label={t('cycleDetail.kpiWorkerDays')}
-              value={`${cycle.summary.worker_days} ${t('cycleDetail.daysUnit')}`}
+              value={`${formatNumber(cycle.summary.worker_days)} ${t('cycleDetail.daysUnit')}`}
               delta={
                 cycle.summary.last_activity_date
-                  ? `${t('cycleDetail.lastActivity')}: ${new Date(
-                      cycle.summary.last_activity_date
-                    ).toLocaleDateString('en-IN')}`
+                  ? `${t('cycleDetail.lastActivity')}: ${formatDate(cycle.summary.last_activity_date)}`
                   : t('cycleDetail.noActivityYet')
               }
               icon={<Calendar className="w-5 h-5" aria-hidden="true" />}
@@ -395,7 +394,7 @@ export default function CycleDetail() {
             {cycle.has_partnership ? (
               <StatCard
                 label={t('cycleDetail.kpiPartners')}
-                value={String(cycle.summary.partner_count)}
+                value={formatNumber(cycle.summary.partner_count)}
                 icon={<Users className="w-5 h-5" aria-hidden="true" />}
                 tone="neutral"
               />
@@ -417,9 +416,12 @@ export default function CycleDetail() {
                       <ResponsiveContainer width="100%" height="100%">
                         <PieChart>
                           <Pie
-                            data={cycle.cost_breakdown}
+                            data={cycle.cost_breakdown.map((c) => ({
+                              ...c,
+                              display_name: pickLocalizedName(c.names, i18n.language, c.category_name)
+                            }))}
                             dataKey="total_paise"
-                            nameKey={isMarathi ? 'local_name' : 'category_name'}
+                            nameKey="display_name"
                             innerRadius={52}
                             outerRadius={82}
                             paddingAngle={2}
@@ -451,7 +453,7 @@ export default function CycleDetail() {
                             style={{ backgroundColor: CHART_PALETTE[idx % CHART_PALETTE.length] }}
                           />
                           <span className="text-ink-700 leading-snug break-words">
-                            {isMarathi && item.local_name ? item.local_name : item.category_name}
+                            {pickLocalizedName(item.names, i18n.language, item.category_name)}
                           </span>
                         </div>
                         <span className="font-semibold tabular-nums text-ink-900 shrink-0">
@@ -483,7 +485,7 @@ export default function CycleDetail() {
                           {act.title}
                         </div>
                         <div className="text-caption text-ink-500">
-                          {new Date(act.date).toLocaleDateString('en-IN')}
+                          {formatDate(act.date)}
                           {act.subtitle ? ` • ${act.subtitle}` : ''}
                         </div>
                       </div>
@@ -568,13 +570,13 @@ export default function CycleDetail() {
                         {row.worker_name ?? row.worker_id}
                       </div>
                       <div className="text-caption text-ink-500">
-                        {new Date(row.work_date).toLocaleDateString('en-IN', {
+                        {formatDate(row.work_date, {
                           day: '2-digit',
                           month: 'short',
                           year: 'numeric',
                           timeZone: 'UTC'
                         })}{' '}
-                        · {row.day_fraction} {t('cycleDetail.daysUnit')}
+                        · {formatNumber(row.day_fraction)} {t('cycleDetail.daysUnit')}
                       </div>
                     </div>
                     <div className="font-semibold tabular-nums text-ink-900 shrink-0">

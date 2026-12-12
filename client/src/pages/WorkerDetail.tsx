@@ -41,6 +41,8 @@ import {
   type TableColumn
 } from '../components/ui';
 import { useCapability } from '../hooks/useCapability';
+import { enumLabel } from '../lib/enums';
+import { formatDate } from '../lib/format';
 import { formatINR } from '../lib/money';
 import { useSeasonFilter } from '../lib/season';
 
@@ -207,14 +209,16 @@ export default function WorkerDetail() {
       header: t('ledger.colDate'),
       render: (row) => (
         <span className="tabular-nums">
-          {new Date(row.date).toLocaleDateString('en-IN')}
+          {formatDate(row.date)}
         </span>
       )
     },
     {
       key: 'type',
       header: t('workersPage.payType'),
-      render: (row) => <Badge tone="neutral">{row.payment_type ?? 'payment'}</Badge>
+      render: (row) => (
+        <Badge tone="neutral">{enumLabel(t, 'paymentType', row.payment_type ?? 'payment')}</Badge>
+      )
     },
     {
       key: 'desc',
@@ -349,7 +353,7 @@ export default function WorkerDetail() {
                 >
                   <div className="min-w-0 space-y-0.5">
                     <div className="text-sm font-semibold text-ink-900">
-                      {new Date(day.work_date).toLocaleDateString('en-IN', {
+                      {formatDate(day.work_date, {
                         day: '2-digit',
                         month: 'short',
                         year: 'numeric'
@@ -400,9 +404,12 @@ export default function WorkerDetail() {
                     >
                       <div className="min-w-0 space-y-0.5">
                         <div className="flex items-center gap-2 flex-wrap">
-                          <Badge tone={p.type === 'advance' ? 'warning' : 'neutral'}>{p.type}</Badge>
+                          <Badge tone={p.type === 'advance' ? 'warning' : 'neutral'}>
+                            {enumLabel(t, 'paymentType', p.type)}
+                          </Badge>
                           <span className="text-ink-900 font-medium">
-                            {new Date(p.payment_date).toLocaleDateString('en-IN')} • {p.mode.toUpperCase()}
+                            {formatDate(p.payment_date)} •{' '}
+                            {enumLabel(t, 'paymentMode', p.mode)}
                           </span>
                           {p.status === 'reversed' ? (
                             <Badge tone="warning">{t('workersPage.reversedBadge')}</Badge>
@@ -453,7 +460,7 @@ export default function WorkerDetail() {
                 <ListCard
                   key={row.id}
                   title={row.description}
-                  subtitle={new Date(row.date).toLocaleDateString('en-IN')}
+                  subtitle={formatDate(row.date)}
                   value={formatINR(row.paid_paise)}
                   badge={<Badge tone="neutral">{formatINR(row.running_balance_paise)}</Badge>}
                 />
@@ -616,12 +623,12 @@ export default function WorkerDetail() {
                       <div className="min-w-0">
                         <div className="font-semibold text-ink-900 tabular-nums">
                           {t('workersPage.rateEffectiveFrom')}:{' '}
-                          {new Date(r.effective_from).toLocaleDateString('en-IN')}
+                          {formatDate(r.effective_from)}
                         </div>
                         {r.note ? <div className="text-caption text-ink-500">{r.note}</div> : null}
                       </div>
                       <div className="flex items-center gap-2 shrink-0">
-                        <Badge tone="neutral">{r.wage_type}</Badge>
+                        <Badge tone="neutral">{enumLabel(t, 'wageType', r.wage_type)}</Badge>
                         <span className="font-bold tabular-nums text-brand-800">
                           {formatINR(activeRate)}
                         </span>

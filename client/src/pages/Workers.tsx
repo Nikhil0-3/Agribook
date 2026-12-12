@@ -27,6 +27,7 @@ import {
   notify
 } from '../components/ui';
 import { useCapability } from '../hooks/useCapability';
+import { formatDate } from '../lib/format';
 import { formatINR } from '../lib/money';
 import { useSeasonFilter } from '../lib/season';
 
@@ -188,7 +189,7 @@ export default function Workers() {
                     <div>{t('workersPage.lastPaid')}</div>
                     <div className="font-medium text-ink-700 tabular-nums">
                       {worker.last_paid_date
-                        ? new Date(worker.last_paid_date).toLocaleDateString('en-IN')
+                        ? formatDate(worker.last_paid_date)
                         : t('workersPage.neverPaid')}
                     </div>
                   </div>

@@ -291,7 +291,7 @@ function pickField(raw: Record<string, unknown>, keys: readonly string[]): unkno
 type MasterLookupDoc = {
   canonical_key: string;
   canonical_name: string;
-  local_name?: string;
+  names?: { en?: string; mr?: string; hi?: string } | null;
   category: CommodityCategory;
   aliases?: string[];
 };
@@ -438,7 +438,7 @@ export async function syncStateFromApmc(filters: {
   assertMarketConfigured();
   await ensureCommoditiesSeeded();
   const runtimeMasters = await CommodityMaster.find({ is_active: true })
-    .select('canonical_key canonical_name local_name category aliases')
+    .select('canonical_key canonical_name names category aliases')
     .lean();
 
   const apiKey = getApmcApiKey();
@@ -859,14 +859,20 @@ export async function syncFarmMandiPrices(
 async function resolveCommodityMasterAndKey(rawInput: string) {
   await ensureCommoditiesSeeded();
   const masters = await CommodityMaster.find({ is_active: true })
-    .select('canonical_key canonical_name local_name category aliases')
+    .select('canonical_key canonical_name names category aliases')
     .lean();
   const resolved = resolveCanonicalCommodity(rawInput, masters);
   const master = masters.find((m) => m.canonical_key === resolved.canonical_key) ?? null;
   return {
     canonical_key: resolved.canonical_key,
     canonical_name: master?.canonical_name ?? resolved.canonical_name,
-    local_name: master?.local_name ?? resolved.local_name,
+    names: master?.names
+      ? {
+          en: master.names.en || master.canonical_name,
+          mr: master.names.mr || '',
+          hi: master.names.hi || ''
+        }
+      : resolved.names,
     category: master?.category ?? resolved.category,
     aliases: master?.aliases ?? []
   };
@@ -1022,7 +1028,9 @@ export async function searchMarketCommodities(params: {
     masterFilter.$or = [
       { canonical_name: pattern },
       { canonical_key: normPattern },
-      { local_name: pattern },
+      { 'names.en': pattern },
+      { 'names.mr': pattern },
+      { 'names.hi': pattern },
       { aliases: pattern },
       { aliases: normPattern }
     ];
@@ -1125,7 +1133,7 @@ export async function searchMarketCommodities(params: {
       return {
         commodity_key: key,
         canonical_name: m?.canonical_name ?? quote?.sample_raw ?? key,
-        local_name: m?.local_name ?? '',
+        names: m?.names ?? { en: m?.canonical_name ?? quote?.sample_raw ?? key, mr: '', hi: '' },
         category: m?.category ?? 'other',
         aliases: m?.aliases ?? [],
         best_modal_paise: quote?.best_modal_paise ?? null,
@@ -1357,7 +1365,7 @@ export async function getRecentMarketPrices(params: {
     commodity: {
       commodity_key: resolved.canonical_key,
       canonical_name: resolved.canonical_name,
-      local_name: resolved.local_name
+      names: resolved.names
     },
     market: marketFilter || primaryMarket,
     days,
@@ -1604,7 +1612,7 @@ export async function getMarketCommodityDetail(params: {
     commodity: {
       commodity_key: resolved.canonical_key,
       canonical_name: resolved.canonical_name,
-      local_name: resolved.local_name,
+      names: resolved.names,
       category: resolved.category,
       aliases: resolved.aliases
     },
@@ -1712,14 +1720,26 @@ export async function listCommoditiesMaster(filters: { category?: string; q?: st
   }
   if (filters.q?.trim()) {
     const regex = new RegExp(escapeRegex(filters.q.trim()), 'i');
-    query.$or = [{ canonical_name: regex }, { local_name: regex }, { aliases: regex }];
+    query.$or = [
+      { canonical_name: regex },
+      { 'names.en': regex },
+      { 'names.mr': regex },
+      { 'names.hi': regex },
+      { aliases: regex }
+    ];
   }
   return CommodityMaster.find(query).sort({ canonical_name: 1 }).lean();
 }
 
 const updateCommodityMasterSchema = z.object({
   canonical_name: z.string().trim().min(1).optional(),
-  local_name: z.string().trim().optional(),
+  names: z
+    .object({
+      en: z.string().trim().optional().default(''),
+      mr: z.string().trim().optional().default(''),
+      hi: z.string().trim().optional().default('')
+    })
+    .optional(),
   category: z.enum(COMMODITY_CATEGORIES).optional(),
   aliases: z.array(z.string().trim().min(1)).optional(),
   is_active: z.boolean().optional()
@@ -1880,7 +1900,7 @@ export async function getMarketCommodities() {
       return {
         commodity_key: c._id,
         commodity: m?.canonical_name ?? c.commodity,
-        local_name: m?.local_name ?? '',
+        names: m?.names ?? { en: m?.canonical_name ?? c.commodity, mr: '', hi: '' },
         category: m?.category ?? 'other',
         count: c.count
       };

@@ -32,7 +32,7 @@ const createWorkerSchema = z.object({
   name: z.string().trim().min(1, 'Worker name is required'),
   phone: z.string().trim().min(4, 'Phone is required'),
   pin: z.string().trim().regex(/^\d{4}$/).optional().default('1234'),
-  language: z.enum(['mr', 'hi', 'en']).optional().default('mr'),
+  language: z.enum(['mr', 'hi', 'en']).optional().default('en'),
   village: z.string().trim().optional().default(''),
   wage_type: z.enum(['daily', 'hourly', 'piece']).optional().default('daily'),
   daily_rate_paise: z.coerce.number().int().nonnegative().optional().default(0),

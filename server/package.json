@@ -20,6 +20,7 @@
     "migrate:money": "tsx src/db/migrate-money.ts",
     "migrate:uploads": "tsx src/db/migrate-uploads.ts",
     "migrate:orchard": "tsx src/db/migrate-orchard-years.ts",
+    "migrate:names": "tsx src/db/migrate-multilingual-names.ts",
     "storage:check": "tsx src/scripts/storageCheck.ts"
   },
   "dependencies": {

@@ -2,6 +2,7 @@ import React, { useEffect, useId, useRef, useState } from 'react';
 import { Calendar, ChevronLeft, ChevronRight } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { cn } from '../../lib/cn';
+import { formatDate } from '../../lib/format';
 
 export interface DateFieldProps {
   label?: string;
@@ -61,7 +62,7 @@ export function DateField({
   const month = cursor.getMonth();
   const firstDay = new Date(year, month, 1).getDay();
   const daysInMonth = new Date(year, month + 1, 0).getDate();
-  const monthLabel = cursor.toLocaleDateString('en-IN', { month: 'long', year: 'numeric' });
+  const monthLabel = formatDate(cursor, { month: 'long', year: 'numeric' });
 
   const cells: Array<number | null> = [];
   for (let i = 0; i < firstDay; i++) cells.push(null);

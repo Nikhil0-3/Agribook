@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
+import type { LocalizedNamesMap } from '../lib/localizedNames';
 import { apiClient } from './client';
 import type { ApiEnvelope } from './plotsAndCycles';
 
@@ -17,7 +18,7 @@ export interface DashboardSummary {
 export interface DashboardCategorySpend {
   category_id: string | null;
   category_name: string;
-  local_name: string;
+  names: LocalizedNamesMap | null;
   total_paise: number;
 }
 
@@ -49,6 +50,7 @@ export interface DashboardObligations {
 export interface DashboardFeaturedCycle {
   id: string;
   crop_name: string;
+  crop_names?: LocalizedNamesMap | null;
   plot_name: string | null;
   season_label: string;
   status: string;
@@ -62,6 +64,7 @@ export interface DashboardFeaturedCycle {
 export interface DashboardPhiBlockItem {
   cycle_id: string;
   crop_name: string;
+  crop_names?: LocalizedNamesMap | null;
   chemical_name: string;
   safe_harvest_date: string;
   days_remaining: number;
@@ -138,7 +141,10 @@ function validateDashboardPayload(raw: unknown): DashboardData {
     return {
       category_id: r.category_id === null ? null : String(r.category_id ?? ''),
       category_name: typeof r.category_name === 'string' ? r.category_name : 'Other',
-      local_name: typeof r.local_name === 'string' ? r.local_name : '',
+      names:
+        r.names && typeof r.names === 'object'
+          ? (r.names as LocalizedNamesMap)
+          : { en: typeof r.category_name === 'string' ? r.category_name : 'Other', mr: '', hi: '' },
       total_paise: assertFiniteNumber(r.total_paise, `expense_by_category[${idx}].total_paise`)
     };
   });
@@ -202,6 +208,10 @@ function validateDashboardPayload(raw: unknown): DashboardData {
     ? {
         id: String(rawFeatured.id ?? ''),
         crop_name: String(rawFeatured.crop_name ?? ''),
+        crop_names:
+          rawFeatured.crop_names && typeof rawFeatured.crop_names === 'object'
+            ? (rawFeatured.crop_names as LocalizedNamesMap)
+            : null,
         plot_name: typeof rawFeatured.plot_name === 'string' ? rawFeatured.plot_name : null,
         season_label: String(rawFeatured.season_label ?? ''),
         status: String(rawFeatured.status ?? 'active'),
@@ -230,6 +240,10 @@ function validateDashboardPayload(raw: unknown): DashboardData {
         return {
           cycle_id: String(r.cycle_id ?? ''),
           crop_name: String(r.crop_name ?? ''),
+          crop_names:
+            r.crop_names && typeof r.crop_names === 'object'
+              ? (r.crop_names as LocalizedNamesMap)
+              : null,
           chemical_name: String(r.chemical_name ?? ''),
           safe_harvest_date: String(r.safe_harvest_date ?? ''),
           days_remaining: Number(r.days_remaining ?? 0)

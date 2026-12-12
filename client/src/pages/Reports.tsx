@@ -16,6 +16,8 @@ import {
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
+import { formatNumber, getActiveLanguage, toLocaleDigits } from '../lib/format';
+import { pickLocalizedName } from '../lib/localizedNames';
 import { useCycles } from '../api/plotsAndCycles';
 import { usePartnerMineOverview } from '../api/requests';
 import {
@@ -131,7 +133,7 @@ export default function Reports() {
     activeInlinePanel === 'comparison'
   );
 
-  const isMr = i18n.language === 'mr';
+  const activeLang = getActiveLanguage(i18n.language);
   const cycleOptions = cycles.map((c) => ({
     value: c.id,
     label: c.plot_name ? `${c.crop_name} (${c.plot_name})` : c.crop_name
@@ -820,7 +822,7 @@ export default function Reports() {
                   {categorySpendData.categories.map((c) => (
                     <tr key={c.category_id}>
                       <td className="py-2.5 px-3">
-                        {isMr && c.local_name ? c.local_name : c.category_name}
+                        {pickLocalizedName(c.names, i18n.language, c.category_name)}
                       </td>
                       <td className="py-2.5 px-3 text-right tabular-nums">{c.share_pct.toFixed(1)}%</td>
                       <td className="py-2.5 px-3 text-right tabular-nums font-semibold">
@@ -883,7 +885,14 @@ export default function Reports() {
           ) : (
             <div className="space-y-4">
               <div className="rounded-card border border-brand-200 bg-brand-50/70 p-3.5 text-sm font-semibold text-brand-900">
-                {isMr ? comparisonData.summary_sentence_mr : comparisonData.summary_sentence}
+                {toLocaleDigits(
+                  activeLang === 'mr'
+                    ? comparisonData.summary_sentence_mr
+                    : activeLang === 'hi'
+                      ? (comparisonData.summary_sentence_hi ?? comparisonData.summary_sentence)
+                      : comparisonData.summary_sentence,
+                  activeLang
+                )}
               </div>
               <div className="overflow-x-auto border border-sand-200 rounded-card">
                 <table className="w-full text-sm border-collapse">
@@ -891,10 +900,10 @@ export default function Reports() {
                     <tr className="bg-sand-100 border-b border-sand-200 text-left text-caption font-semibold text-ink-700">
                       <th className="py-2.5 px-3">{t('reportsPage.cards.seasonComparison.metricCol')}</th>
                       <th className="py-2.5 px-3 text-right">
-                        {t('reportsPage.cards.seasonComparison.yearALabel')} ({comparisonData.year_a})
+                        {t('reportsPage.cards.seasonComparison.yearALabel')} ({formatNumber(comparisonData.year_a, { useGrouping: false })})
                       </th>
                       <th className="py-2.5 px-3 text-right">
-                        {t('reportsPage.cards.seasonComparison.yearBLabel')} ({comparisonData.year_b})
+                        {t('reportsPage.cards.seasonComparison.yearBLabel')} ({formatNumber(comparisonData.year_b, { useGrouping: false })})
                       </th>
                       <th className="py-2.5 px-3 text-right">{t('reportsPage.cards.seasonComparison.deltaCol')}</th>
                     </tr>

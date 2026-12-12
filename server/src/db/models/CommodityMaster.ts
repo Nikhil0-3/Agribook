@@ -11,11 +11,20 @@ export const COMMODITY_CATEGORIES = [
 
 export type CommodityCategory = (typeof COMMODITY_CATEGORIES)[number];
 
+const localizedNamesSchema = new Schema(
+  {
+    en: { type: String, default: '', trim: true },
+    mr: { type: String, default: '', trim: true },
+    hi: { type: String, default: '', trim: true }
+  },
+  { _id: false }
+);
+
 const commodityMasterSchema = new Schema(
   {
     canonical_name: { type: String, required: true, trim: true },
     canonical_key: { type: String, required: true, trim: true, lowercase: true },
-    local_name: { type: String, default: '', trim: true },
+    names: { type: localizedNamesSchema, default: () => ({ en: '', mr: '', hi: '' }) },
     category: {
       type: String,
       enum: COMMODITY_CATEGORIES,

@@ -7,6 +7,7 @@ import { attachRequestTracker } from './networkStatusStore';
 
 const REFRESH_STORAGE_KEY = 'krishios_refresh_token';
 const LANG_STORAGE_KEY = 'krishios_lang';
+const NUMERALS_STORAGE_KEY = 'agribook_use_english_numerals';
 const IMPERSONATION_STORAGE_KEY = 'krishios_impersonation';
 const STAY_SIGNED_IN_KEY = 'agribook_stay_signed_in';
 
@@ -35,6 +36,7 @@ export interface AuthUser {
   role: UserRole;
   name: string;
   language: string;
+  use_english_numerals?: boolean;
   farm_id: string | null;
   must_change_pin?: boolean;
   last_reset?: LastResetSummary | null;
@@ -243,14 +245,15 @@ export interface AuthState {
 
 function syncUserLanguage(user: AuthUser): void {
   const preferred =
-    user.language === 'mr' || user.language === 'en'
+    user.language === 'mr' || user.language === 'hi' || user.language === 'en'
       ? user.language
-      : user.role === 'worker'
-        ? 'mr'
-        : null;
-  if (!preferred) return;
+      : 'en';
   if (typeof window !== 'undefined') {
     window.localStorage.setItem(LANG_STORAGE_KEY, preferred);
+    window.localStorage.setItem(
+      NUMERALS_STORAGE_KEY,
+      user.use_english_numerals ? 'true' : 'false'
+    );
   }
   if (i18n.language !== preferred) {
     void i18n.changeLanguage(preferred);
@@ -522,6 +525,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
           market_enabled?: boolean;
         };
       }>('/auth/me', { headers: { Authorization: `Bearer ${token}` } });
+      syncUserLanguage(res.data.data.user);
       set({
         user: res.data.data.user,
         farm: res.data.data.farm ?? null,

@@ -2,6 +2,7 @@ import React from 'react';
 import { RefreshCw } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { cn } from '../../lib/cn';
+import { toLocaleDigits } from '../../lib/format';
 import { Badge } from './Badge';
 
 export interface UpdatingBadgeProps {
@@ -21,7 +22,7 @@ export function UpdatingBadge({
   dataUpdatedAt = 0,
   className
 }: UpdatingBadgeProps) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
 
   const isStaleOrUpdating = isFetching || isPaused || isError || !isFetchedAfterMount;
   if (!isStaleOrUpdating) {
@@ -30,10 +31,13 @@ export function UpdatingBadge({
 
   const timeStr =
     dataUpdatedAt > 0
-      ? new Date(dataUpdatedAt).toLocaleTimeString('en-IN', {
-          hour: '2-digit',
-          minute: '2-digit'
-        })
+      ? toLocaleDigits(
+          new Date(dataUpdatedAt).toLocaleTimeString('en-IN', {
+            hour: '2-digit',
+            minute: '2-digit'
+          }),
+          i18n.language
+        )
       : '';
 
   return (

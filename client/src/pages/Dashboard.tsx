@@ -31,6 +31,7 @@ import {
 } from 'recharts';
 import { Link, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
+import { pickLocalizedName } from '../lib/localizedNames';
 import { useAuthMeSummary, useDashboard } from '../api/dashboard';
 import { useCycleSeasons, useCycles } from '../api/plotsAndCycles';
 import { ExpenseEntrySheet } from '../components/domain/ExpenseEntrySheet';
@@ -49,6 +50,7 @@ import {
 } from '../components/ui';
 import { LazyChart } from '../components/ui/LazyChart';
 import { useCapability } from '../hooks/useCapability';
+import { formatNumber, getDateLocale, toLocaleDigits } from '../lib/format';
 import { formatINR } from '../lib/money';
 import { useSeasonFilter } from '../lib/season';
 import { useAuthStore } from '../stores/authStore';
@@ -69,17 +71,20 @@ function formatMonthLabel(ym: string): string {
   if (!Number.isFinite(year) || !Number.isFinite(month) || month < 1 || month > 12) {
     return ym;
   }
-  return new Date(Date.UTC(year, month - 1, 1)).toLocaleDateString('en-IN', {
-    month: 'short',
-    year: '2-digit',
-    timeZone: 'UTC'
-  });
+  const raw = new Date(Date.UTC(year, month - 1, 1)).toLocaleDateString(
+    getDateLocale(),
+    {
+      month: 'short',
+      year: '2-digit',
+      timeZone: 'UTC'
+    }
+  );
+  return toLocaleDigits(raw);
 }
 
 export default function Dashboard() {
   const { t, i18n } = useTranslation();
   const navigate = useNavigate();
-  const isMarathi = i18n.language === 'mr';
   const currentUser = useAuthStore((s) => s.user);
   const canWriteCycle = useCapability('cycle.write');
   const canWriteExpense = useCapability('expense.write');
@@ -142,9 +147,9 @@ export default function Dashboard() {
     () =>
       (dashboard?.expense_by_category ?? []).map((item) => ({
         ...item,
-        label: isMarathi && item.local_name ? item.local_name : item.category_name
+        label: pickLocalizedName(item.names, i18n.language, item.category_name)
       })),
-    [dashboard?.expense_by_category, isMarathi]
+    [dashboard?.expense_by_category, i18n.language]
   );
 
   if (dashLoading || meLoading) {
@@ -328,12 +333,12 @@ export default function Dashboard() {
       key: `phi-${phi.cycle_id}`,
       tone: 'danger',
       label: t('dashboardPage.phiBlockedItemTitle', {
-        crop: phi.crop_name,
+        crop: pickLocalizedName(phi.crop_names, i18n.language, phi.crop_name),
         date: phi.safe_harvest_date
       }),
       detail: t('dashboardPage.phiBlockedItemHint', {
         chemical: phi.chemical_name,
-        days: phi.days_remaining
+        days: formatNumber(phi.days_remaining)
       }),
       to: withSeason(`/cycles/${phi.cycle_id}`)
     });
@@ -530,7 +535,11 @@ export default function Dashboard() {
               <>
                 <div className="flex items-center justify-between gap-2">
                   <div className="font-bold text-base text-ink-900 break-words">
-                    {featuredCycle.crop_name}
+                    {pickLocalizedName(
+                      featuredCycle.crop_names,
+                      i18n.language,
+                      featuredCycle.crop_name
+                    )}
                     {featuredCycle.plot_name ? (
                       <span className="font-normal text-sm text-ink-500">
                         {' '}
@@ -566,7 +575,7 @@ export default function Dashboard() {
                     {featuredCycle.cost_per_kg_paise !== null
                       ? t('dashboardPage.costPerKgSummary', {
                           rate: formatINR(featuredCycle.cost_per_kg_paise),
-                          kg: featuredCycle.harvest_kg.toLocaleString('en-IN')
+                          kg: formatNumber(featuredCycle.harvest_kg)
                         })
                       : t('dashboardPage.spentWithoutHarvest', {
                           spent: formatINR(featuredCycle.expense_paise)
@@ -721,7 +730,7 @@ export default function Dashboard() {
           delta={
             summary.total_harvest_kg > 0
               ? t('dashboardPage.harvestVolume', {
-                  kg: summary.total_harvest_kg.toLocaleString('en-IN')
+                  kg: formatNumber(summary.total_harvest_kg)
                 })
               : t('dashboardPage.noHarvestYet')
           }
@@ -733,25 +742,25 @@ export default function Dashboard() {
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         <StatCard
           label={t('dashboardPage.kpiPlots')}
-          value={String(summary.total_plots)}
+          value={formatNumber(summary.total_plots)}
           icon={<MapPin className="w-5 h-5" aria-hidden="true" />}
           tone="neutral"
         />
         <StatCard
           label={t('dashboardPage.kpiActiveCycles')}
-          value={String(summary.active_crops)}
+          value={formatNumber(summary.active_crops)}
           icon={<Sprout className="w-5 h-5" aria-hidden="true" />}
           tone="success"
         />
         <StatCard
           label={t('dashboardPage.kpiWorkers')}
-          value={String(summary.total_workers)}
+          value={formatNumber(summary.total_workers)}
           icon={<Users className="w-5 h-5" aria-hidden="true" />}
           tone="info"
         />
         <StatCard
           label={t('dashboardPage.kpiPendingApprovals')}
-          value={String(pendingCount)}
+          value={formatNumber(pendingCount)}
           icon={<Clock className="w-5 h-5" aria-hidden="true" />}
           tone={pendingCount > 0 ? 'warning' : 'neutral'}
         />
@@ -926,7 +935,7 @@ export default function Dashboard() {
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
                       <h3 className="text-base font-semibold text-ink-900 break-words line-clamp-2">
-                        {cycle.crop_name}
+                        {pickLocalizedName(cycle.crop_names, i18n.language, cycle.crop_name)}
                       </h3>
                       <p className="text-caption text-ink-500 break-words">
                         {[cycle.plot_name, cycle.season_label].filter(Boolean).join(' • ')}

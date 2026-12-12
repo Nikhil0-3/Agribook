@@ -9,6 +9,8 @@ import {
   type SaleItem
 } from '../../api/salesAndReceivables';
 import { useCapability } from '../../hooks/useCapability';
+import { enumLabel } from '../../lib/enums';
+import { formatDate } from '../../lib/format';
 import { formatINR } from '../../lib/money';
 import {
   Badge,
@@ -196,7 +198,7 @@ export function CycleSalesSection({
           {groupedByDate.map((group) => (
             <SectionCard
               key={group.dateKey}
-              title={new Date(`${group.dateKey}T00:00:00Z`).toLocaleDateString('en-IN', {
+              title={formatDate(`${group.dateKey}T00:00:00Z`, {
                 day: '2-digit',
                 month: 'short',
                 year: 'numeric'
@@ -237,7 +239,11 @@ export function CycleSalesSection({
                               `salesPage.status${sale.payment_status.charAt(0).toUpperCase()}${sale.payment_status.slice(1)}`
                             )}
                           </Badge>
-                          <Badge tone="neutral">Grade {sale.grade}</Badge>
+                          <Badge tone="neutral">
+                            {t('enums.grade.label', {
+                              grade: enumLabel(t, 'grade', sale.grade)
+                            })}
+                          </Badge>
                           <SyncStatusBadge recordId={sale.id} compact />
                           {sale.status === 'reversed' ? (
                             <Badge tone="warning">{t('salesPage.reversedBadge')}</Badge>

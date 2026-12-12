@@ -20,7 +20,7 @@ const RETRY_BACKOFF_MS = 2000;
 interface LgdVillageRow {
   lgd_code: number;
   name: string;
-  name_local: string;
+  names: { en: string; mr: string; hi: string };
   subdistrict: string;
   district: string;
   district_census_code: string;
@@ -297,10 +297,11 @@ async function seedVillages(): Promise<void> {
     const lgdCode = Number(r.villageCode);
     const name = String(r.villageNameEnglish ?? '').trim();
     if (!Number.isFinite(lgdCode) || lgdCode <= 0 || !name) continue;
+    const localMr = String(r.villageNameLocal ?? '').trim();
     villagesByCode.set(lgdCode, {
       lgd_code: lgdCode,
       name,
-      name_local: String(r.villageNameLocal ?? '').trim(),
+      names: { en: name, mr: localMr, hi: '' },
       subdistrict: String(r.subdistrictNameEnglish ?? '').trim(),
       district: String(r.districtNameEnglish ?? '').trim(),
       district_census_code: String(r.districtCensus2011Code ?? '').replace(/^0+/, '').trim(),
@@ -341,7 +342,7 @@ async function seedVillages(): Promise<void> {
       withCoordsCount += 1;
       for (const alt of [geoMatch.name, geoMatch.ascii, ...geoMatch.alternates]) {
         const cleanAlt = alt.trim();
-        if (cleanAlt && cleanAlt.toLowerCase() !== v.name.toLowerCase() && cleanAlt !== v.name_local) {
+        if (cleanAlt && cleanAlt.toLowerCase() !== v.name.toLowerCase() && cleanAlt !== v.names.mr) {
           aliasesSet.add(cleanAlt);
         }
       }
@@ -356,7 +357,7 @@ async function seedVillages(): Promise<void> {
           $set: {
             lgd_code: v.lgd_code,
             name: v.name,
-            name_local: v.name_local,
+            names: v.names,
             aliases: Array.from(aliasesSet).slice(0, 15),
             district: v.district,
             subdistrict: v.subdistrict,

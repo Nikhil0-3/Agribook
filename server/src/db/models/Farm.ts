@@ -25,7 +25,7 @@ const farmSchema = new Schema(
     district: { type: String, default: '', trim: true },
     state: { type: String, default: '', trim: true },
     area_unit: { type: String, enum: ['guntha', 'acre', 'hectare'], default: 'guntha' },
-    language: { type: String, enum: ['mr', 'hi', 'en'], default: 'mr' },
+    language: { type: String, enum: ['mr', 'hi', 'en'], default: 'en' },
     plan: { type: String, default: 'free', trim: true },
     is_active: { type: Boolean, default: true },
     settings: { type: farmSettingsSchema, default: () => ({}) }

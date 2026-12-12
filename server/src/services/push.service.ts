@@ -386,14 +386,14 @@ export async function sendTestPushNotification(
     );
   }
 
-  const copy = getTestPushCopy(user.language ?? 'mr');
+  const copy = getTestPushCopy(user.language ?? 'en');
   const delivery = await deliverToSubscriptions(subscriptions, copy, activeSender);
 
   await recordPushInteraction(userId);
 
   return {
     ...delivery,
-    language: user.language ?? 'mr',
+    language: user.language ?? 'en',
     push_configured: isPushConfigured()
   };
 }

@@ -1,25 +1,75 @@
 import i18n from './i18n';
 
-/**
- * Single source of truth for AgriBook numeric, currency, and date formatting.
- *
- * Numeral policy:
- * Always use Indian lakh/crore grouping with Western/Latin digits (`0-9`) via `en-IN`
- * for numbers/money and `mr-IN-u-nu-latn` / `en-IN` for dates so tabular financial
- * columns stay aligned and consistent across Marathi and English devices.
- */
-export function getActiveLanguage(): 'mr' | 'en' {
-  return (i18n.resolvedLanguage ?? i18n.language ?? 'en').startsWith('mr') ? 'mr' : 'en';
+export type AppLocale = 'en' | 'mr' | 'hi';
+
+export const NUMERALS_STORAGE_KEY = 'agribook_use_english_numerals';
+
+const DEVANAGARI_DIGITS = ['०', '१', '२', '३', '४', '५', '६', '७', '८', '९'] as const;
+
+export function getActiveLanguage(lang?: string): AppLocale {
+  const code = (lang ?? i18n.resolvedLanguage ?? i18n.language ?? 'en').toLowerCase();
+  if (code.startsWith('mr')) return 'mr';
+  if (code.startsWith('hi')) return 'hi';
+  return 'en';
 }
 
-export function getDateLocale(lang?: string): string {
-  const isMr = (lang ?? i18n.resolvedLanguage ?? i18n.language ?? 'en').startsWith('mr');
-  return isMr ? 'mr-IN-u-nu-latn' : 'en-IN';
+export function isEnglishNumeralsPreferred(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    const raw = window.localStorage.getItem(NUMERALS_STORAGE_KEY);
+    return raw === '1' || raw === 'true';
+  } catch {
+    return false;
+  }
+}
+
+export function setEnglishNumeralsPreference(enabled: boolean): void {
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.setItem(NUMERALS_STORAGE_KEY, enabled ? '1' : '0');
+    } catch {
+      // Ignore storage quota errors
+    }
+  }
+  if (i18n.isInitialized) {
+    i18n.emit('languageChanged', i18n.language);
+  }
+}
+
+export function toLatinDigits(value: string | number): string {
+  return String(value).replace(/[०-९]/g, (ch) => String(ch.charCodeAt(0) - 0x0966));
+}
+
+export function toLocaleDigits(
+  value: string | number,
+  lang?: string,
+  englishNumerals = isEnglishNumeralsPreferred()
+): string {
+  const str = String(value);
+  const activeLang = getActiveLanguage(lang);
+  if ((activeLang === 'mr' || activeLang === 'hi') && !englishNumerals) {
+    return str.replace(/\d/g, (d) => DEVANAGARI_DIGITS[Number(d)] ?? d);
+  }
+  return toLatinDigits(str);
+}
+
+export function getDateLocale(
+  lang?: string,
+  englishNumerals = isEnglishNumeralsPreferred()
+): string {
+  const activeLang = getActiveLanguage(lang);
+  if (activeLang === 'mr') {
+    return englishNumerals ? 'mr-IN-u-nu-latn' : 'mr-IN-u-nu-deva';
+  }
+  if (activeLang === 'hi') {
+    return englishNumerals ? 'hi-IN-u-nu-latn' : 'hi-IN-u-nu-deva';
+  }
+  return 'en-IN';
 }
 
 export function getCurrencyPrefix(lang?: string): string {
-  const isMr = (lang ?? i18n.resolvedLanguage ?? i18n.language ?? 'en').startsWith('mr');
-  return isMr ? 'रु.' : 'Rs';
+  const activeLang = getActiveLanguage(lang);
+  return activeLang === 'mr' || activeLang === 'hi' ? 'रु.' : 'Rs';
 }
 
 const inrNumberFormatter = new Intl.NumberFormat('en-IN', {
@@ -29,22 +79,29 @@ const inrNumberFormatter = new Intl.NumberFormat('en-IN', {
 
 export function formatNumber(
   value: number,
-  options?: Intl.NumberFormatOptions
+  options?: Intl.NumberFormatOptions,
+  lang?: string
 ): string {
   const safe = Number.isFinite(value) ? value : 0;
-  if (!options) return inrNumberFormatter.format(safe);
-  return new Intl.NumberFormat('en-IN', options).format(safe);
+  const formatted = options
+    ? new Intl.NumberFormat('en-IN', options).format(safe)
+    : inrNumberFormatter.format(safe);
+  return toLocaleDigits(formatted, lang);
 }
 
-export function formatQuantity(value: number, unit = 'kg'): string {
-  return `${formatNumber(value)} ${unit}`.trim();
+export function formatQuantity(value: number, unit = 'kg', lang?: string): string {
+  return `${formatNumber(value, undefined, lang)} ${unit}`.trim();
 }
 
-export function formatPercent(value: number, fractionDigits = 1): string {
-  return `${formatNumber(value, {
-    minimumFractionDigits: fractionDigits,
-    maximumFractionDigits: fractionDigits
-  })}%`;
+export function formatPercent(value: number, fractionDigits = 1, lang?: string): string {
+  return `${formatNumber(
+    value,
+    {
+      minimumFractionDigits: fractionDigits,
+      maximumFractionDigits: fractionDigits
+    },
+    lang
+  )}%`;
 }
 
 export function formatDate(
@@ -54,7 +111,8 @@ export function formatDate(
 ): string {
   const d = input instanceof Date ? input : new Date(input);
   if (Number.isNaN(d.getTime())) return '—';
-  return d.toLocaleDateString(getDateLocale(lang), options);
+  const raw = d.toLocaleDateString(getDateLocale(lang), options);
+  return toLocaleDigits(raw, lang);
 }
 
 export function formatDateTime(
@@ -64,7 +122,8 @@ export function formatDateTime(
 ): string {
   const d = input instanceof Date ? input : new Date(input);
   if (Number.isNaN(d.getTime())) return '—';
-  return d.toLocaleString(getDateLocale(lang), options);
+  const raw = d.toLocaleString(getDateLocale(lang), options);
+  return toLocaleDigits(raw, lang);
 }
 
 export function toPaise(rupees: number | string): number {
@@ -72,7 +131,7 @@ export function toPaise(rupees: number | string): number {
     if (!Number.isFinite(rupees)) return 0;
     return Math.round(rupees * 100);
   }
-  const cleaned = rupees.replace(/,/g, '').trim();
+  const cleaned = toLatinDigits(rupees).replace(/,/g, '').trim();
   if (!cleaned || !/^-?\d+(\.\d+)?$/.test(cleaned)) {
     return 0;
   }
@@ -87,12 +146,16 @@ export function fromPaise(paise: number): number {
 
 export function formatINR(
   paise: number,
-  options?: { showPlus?: boolean; lang?: string }
+  options?: { showPlus?: boolean; lang?: string; englishNumerals?: boolean }
 ): string {
   const safe = Number.isFinite(paise) ? Math.round(paise) : 0;
   const isNegative = safe < 0;
   const absRupees = Math.abs(safe) / 100;
-  const grouped = inrNumberFormatter.format(absRupees);
+  const grouped = toLocaleDigits(
+    inrNumberFormatter.format(absRupees),
+    options?.lang,
+    options?.englishNumerals
+  );
   const prefix = getCurrencyPrefix(options?.lang);
 
   if (isNegative) {

@@ -25,9 +25,16 @@ export const updateAdminFarmSchema = z.object({
   reason: z.string().trim().optional().default('')
 });
 
+const localizedNamesInputSchema = z.object({
+  en: z.string().trim().optional().default(''),
+  mr: z.string().trim().optional().default(''),
+  hi: z.string().trim().optional().default('')
+});
+
 export const cropMasterInputSchema = z.object({
   name: z.string().trim().min(1, 'Crop name is required'),
-  local_name: z.string().trim().optional().default(''),
+  names: localizedNamesInputSchema.optional(),
+  local_name: z.string().trim().optional(),
   default_mode: z.enum(['batch', 'orchard']).optional().default('batch'),
   sale_unit: z.enum(['kg', 'quintal', 'dozen', 'tonne']).optional().default('kg'),
   is_perennial: z.boolean().optional().default(false),
@@ -37,7 +44,8 @@ export const cropMasterInputSchema = z.object({
 export const categoryMasterInputSchema = z
   .object({
     name: z.string().trim().min(1, 'Category name is required'),
-    local_name: z.string().trim().optional().default(''),
+    names: localizedNamesInputSchema.optional(),
+    local_name: z.string().trim().optional(),
     group: z.enum([
       'seeds',
       'nutrition',
@@ -599,7 +607,14 @@ export async function updateMasterCrop(
 
   const before = crop.toObject();
   if (input.name !== undefined) crop.name = input.name;
-  if (input.local_name !== undefined) crop.local_name = input.local_name;
+  if (input.names !== undefined || input.local_name !== undefined) {
+    const currentNames = crop.names ?? { en: crop.name, mr: '', hi: '' };
+    crop.names = {
+      en: input.names?.en || input.name || currentNames.en || crop.name,
+      mr: input.names?.mr ?? input.local_name ?? currentNames.mr ?? '',
+      hi: input.names?.hi ?? currentNames.hi ?? ''
+    };
+  }
   if (input.default_mode !== undefined) crop.default_mode = input.default_mode;
   if (input.sale_unit !== undefined) crop.sale_unit = input.sale_unit;
   if (input.is_perennial !== undefined) crop.is_perennial = input.is_perennial;
@@ -627,7 +642,18 @@ export async function createMasterCrop(
   actor: { userId: string; ip?: string; userAgent?: string }
 ) {
   const input = cropMasterInputSchema.parse(rawInput);
-  const crop = await Crop.create(input);
+  const crop = await Crop.create({
+    name: input.name,
+    names: {
+      en: input.names?.en || input.name,
+      mr: input.names?.mr ?? input.local_name ?? '',
+      hi: input.names?.hi ?? ''
+    },
+    default_mode: input.default_mode,
+    sale_unit: input.sale_unit,
+    is_perennial: input.is_perennial,
+    typical_days: input.typical_days
+  });
 
   await recordAudit({
     farmId: null,
@@ -655,6 +681,7 @@ export async function updateMasterCategory(
   const input = z
     .object({
       name: z.string().trim().min(1).optional(),
+      names: localizedNamesInputSchema.optional(),
       local_name: z.string().trim().optional(),
       group: z
         .enum([
@@ -693,7 +720,14 @@ export async function updateMasterCategory(
 
   const before = cat.toObject();
   if (input.name !== undefined) cat.name = input.name;
-  if (input.local_name !== undefined) cat.local_name = input.local_name;
+  if (input.names !== undefined || input.local_name !== undefined) {
+    const currentNames = cat.names ?? { en: cat.name, mr: '', hi: '' };
+    cat.names = {
+      en: input.names?.en || input.name || currentNames.en || cat.name,
+      mr: input.names?.mr ?? input.local_name ?? currentNames.mr ?? '',
+      hi: input.names?.hi ?? currentNames.hi ?? ''
+    };
+  }
   if (input.group !== undefined) cat.group = input.group;
   if (input.default_bearer !== undefined) cat.default_bearer = input.default_bearer;
   if (input.default_farmer_pct !== undefined) cat.default_farmer_pct = input.default_farmer_pct;

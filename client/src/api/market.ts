@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import type { LocalizedNamesMap } from '../lib/localizedNames';
 import { apiClient } from './client';
 import type { ApiEnvelope } from './plotsAndCycles';
 
@@ -23,7 +24,7 @@ export interface MarketRecentResponse {
   commodity: {
     commodity_key: string;
     canonical_name: string;
-    local_name: string;
+    names: LocalizedNamesMap;
   };
   market: string | null;
   days: number;
@@ -77,7 +78,7 @@ export interface YourCropMarketRow {
 export interface MarketSearchCommodityItem {
   commodity_key: string;
   canonical_name: string;
-  local_name: string;
+  names: LocalizedNamesMap;
   category: 'vegetable' | 'fruit' | 'grain' | 'pulse' | 'spice' | 'other';
   aliases: string[];
   best_modal_paise: number | null;
@@ -109,7 +110,7 @@ export interface MarketCommodityDetailResponse {
   commodity: {
     commodity_key: string;
     canonical_name: string;
-    local_name: string;
+    names: LocalizedNamesMap;
     category: string;
     aliases: string[];
   };

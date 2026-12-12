@@ -49,10 +49,22 @@ export function formatMarathiBalanceSentence(partnerName: string, balancePaise: 
   return `${partnerName} यांच्यासोबत हिशोब पूर्ण (रु. 0)`;
 }
 
+export function formatHindiBalanceSentence(partnerName: string, balancePaise: number): string {
+  const safe = Number.isFinite(balancePaise) ? Math.round(balancePaise) : 0;
+  const formatted = formatRupeesFromPaise(safe).replace(/^Rs\s+/, 'रु. ');
+  if (safe > 0) {
+    return `किसान को ${partnerName} को ${formatted} देना है`;
+  }
+  if (safe < 0) {
+    return `${partnerName} को किसान को ${formatted} देना है`;
+  }
+  return `${partnerName} के साथ हिसाब बराबर (रु. 0)`;
+}
+
 export interface CyclePnlCategoryRow {
   category_id: string;
   category_name: string;
-  local_name: string;
+  names: { en?: string; mr?: string; hi?: string } | null;
   group: string;
   total_paise: number;
   share_pct: number;
@@ -84,7 +96,7 @@ export interface CyclePnlReport {
   cycle: {
     id: string;
     crop_name: string;
-    crop_local_name: string | null;
+    crop_names: { en?: string; mr?: string; hi?: string } | null;
     variety: string;
     season_label: string;
     mode: string;
@@ -132,7 +144,7 @@ export function computeCyclePnlMetrics(params: {
   rawCategories: Array<{
     category_id: string;
     category_name: string;
-    local_name: string;
+    names: { en?: string; mr?: string; hi?: string } | null;
     group: string;
     total_paise: number;
     count: number;
@@ -232,7 +244,7 @@ interface CyclePnlAggDoc {
   has_partnership: boolean;
   farm: Array<{ _id: mongoose.Types.ObjectId; name: string; village: string; district: string }>;
   plot: Array<{ name: string; area_unit: string }>;
-  crop: Array<{ local_name: string }>;
+  crop: Array<{ names?: { en?: string; mr?: string; hi?: string } }>;
   sales: Array<{
     quantity: number;
     unit: string;
@@ -244,7 +256,12 @@ interface CyclePnlAggDoc {
     _id: mongoose.Types.ObjectId;
     category_id: mongoose.Types.ObjectId;
     amount_paise: number;
-    cat: Array<{ _id: mongoose.Types.ObjectId; name: string; local_name: string; group: string }>;
+    cat: Array<{
+      _id: mongoose.Types.ObjectId;
+      name: string;
+      names?: { en?: string; mr?: string; hi?: string };
+      group: string;
+    }>;
     allocations: Array<{ party_type: 'farmer' | 'partner'; amount_paise: number }>;
   }>;
   partnerships: Array<{
@@ -338,7 +355,7 @@ export async function cyclePnl(req: Request, cycleId: string): Promise<CyclePnlR
             $project: {
               category_id: 1,
               amount_paise: 1,
-              cat: { _id: 1, name: 1, local_name: 1, group: 1 },
+              cat: { _id: 1, name: 1, names: 1, group: 1 },
               allocations: { party_type: 1, amount_paise: 1 }
             }
           }
@@ -399,7 +416,14 @@ export async function cyclePnl(req: Request, cycleId: string): Promise<CyclePnlR
   const groupMap = new Map<string, { group: string; total_paise: number; count: number }>();
   const catMap = new Map<
     string,
-    { category_id: string; category_name: string; local_name: string; group: string; total_paise: number; count: number }
+    {
+      category_id: string;
+      category_name: string;
+      names: { en?: string; mr?: string; hi?: string } | null;
+      group: string;
+      total_paise: number;
+      count: number;
+    }
   >();
 
   for (const exp of doc.expenses) {
@@ -415,7 +439,7 @@ export async function cyclePnl(req: Request, cycleId: string): Promise<CyclePnlR
     const existingCat = catMap.get(catId) ?? {
       category_id: catId,
       category_name: catDoc?.name ?? 'Other',
-      local_name: catDoc?.local_name ?? catDoc?.name ?? 'इतर',
+      names: catDoc?.names ?? { en: catDoc?.name ?? 'Other', mr: '', hi: '' },
       group: groupKey,
       total_paise: 0,
       count: 0
@@ -464,7 +488,7 @@ export async function cyclePnl(req: Request, cycleId: string): Promise<CyclePnlR
     cycle: {
       id: doc._id.toString(),
       crop_name: doc.crop_name,
-      crop_local_name: cropDoc?.local_name ?? null,
+      crop_names: cropDoc?.names ?? { en: doc.crop_name, mr: '', hi: '' },
       variety: doc.variety ?? '',
       season_label: doc.season_label ?? '',
       mode: doc.mode ?? 'batch',
@@ -544,6 +568,7 @@ export interface PartnerStatementReport {
   balance_paise: number;
   summary_sentence: string;
   summary_sentence_mr: string;
+  summary_sentence_hi: string;
 }
 
 interface PartnerStmtAggDoc {
@@ -771,7 +796,8 @@ export async function partnerStatement(
     total_credit_paise: totalCreditPaise,
     balance_paise: running,
     summary_sentence: formatBalanceSentence(doc.partner_name, running),
-    summary_sentence_mr: formatMarathiBalanceSentence(doc.partner_name, running)
+    summary_sentence_mr: formatMarathiBalanceSentence(doc.partner_name, running),
+    summary_sentence_hi: formatHindiBalanceSentence(doc.partner_name, running)
   };
 }
 
@@ -806,6 +832,7 @@ export interface SettlementReceiptReport {
   direction: 'farmer_pays_partner' | 'partner_pays_farmer';
   summary_sentence: string;
   summary_sentence_mr: string;
+  summary_sentence_hi: string;
 }
 
 export async function settlementReceipt(
@@ -911,7 +938,8 @@ export async function settlementReceipt(
       chosenSettlement?.partner_attested_method || partnership.partner_attested_method || '',
     direction,
     summary_sentence: formatBalanceSentence(partnerName, signedSentenceInput),
-    summary_sentence_mr: formatMarathiBalanceSentence(partnerName, signedSentenceInput)
+    summary_sentence_mr: formatMarathiBalanceSentence(partnerName, signedSentenceInput),
+    summary_sentence_hi: formatHindiBalanceSentence(partnerName, signedSentenceInput)
   };
 }
 
@@ -1697,7 +1725,7 @@ export interface CategorySpendReport {
   categories: Array<{
     category_id: string;
     category_name: string;
-    local_name: string;
+    names: { en?: string; mr?: string; hi?: string } | null;
     group: string;
     total_paise: number;
     share_pct: number;
@@ -1757,14 +1785,7 @@ export async function categorySpend(
       $group: {
         _id: '$category_id',
         category_name: { $first: { $ifNull: [{ $arrayElemAt: ['$cat.name', 0] }, 'Other'] } },
-        local_name: {
-          $first: {
-            $ifNull: [
-              { $arrayElemAt: ['$cat.local_name', 0] },
-              { $ifNull: [{ $arrayElemAt: ['$cat.name', 0] }, 'इतर'] }
-            ]
-          }
-        },
+        names: { $first: { $ifNull: [{ $arrayElemAt: ['$cat.names', 0] }, null] } },
         group: { $first: { $ifNull: [{ $arrayElemAt: ['$cat.group', 0] }, 'other'] } },
         total_paise: { $sum: '$amount_paise' },
         count: { $sum: 1 }
@@ -1776,7 +1797,7 @@ export async function categorySpend(
   const rows = await Expense.aggregate<{
     _id: mongoose.Types.ObjectId;
     category_name: string;
-    local_name: string;
+    names: { en?: string; mr?: string; hi?: string } | null;
     group: string;
     total_paise: number;
     count: number;
@@ -1786,7 +1807,7 @@ export async function categorySpend(
   const categories = rows.map((r) => ({
     category_id: r._id.toString(),
     category_name: r.category_name,
-    local_name: r.local_name,
+    names: r.names ?? { en: r.category_name, mr: '', hi: '' },
     group: r.group,
     total_paise: r.total_paise,
     share_pct: totalSpend > 0 ? Math.round((r.total_paise / totalSpend) * 1000) / 10 : 0,
@@ -1902,7 +1923,7 @@ export async function labourByEmployer(
 
 export interface OrchardYearCategoryBreakdown {
   category_name: string;
-  local_name: string;
+  names: { en?: string; mr?: string; hi?: string } | null;
   is_establishment: boolean;
   total_paise: number;
   count: number;
@@ -1931,7 +1952,7 @@ export interface OrchardPdfReport {
   cycle: {
     id: string;
     crop_name: string;
-    crop_local_name: string;
+    crop_names: { en?: string; mr?: string; hi?: string } | null;
     variety: string;
     plot_name: string;
     planting_date: string | null;
@@ -1955,7 +1976,7 @@ async function buildOrchardPdfReportForCycle(
     mode: 'batch' | 'orchard';
     area?: number;
     plot_name?: string;
-    crop_local_name?: string;
+    crop_names?: { en?: string; mr?: string; hi?: string } | null;
   },
   farmInfo: OrchardPdfReport['farm']
 ): Promise<OrchardPdfReport> {
@@ -1967,7 +1988,7 @@ async function buildOrchardPdfReportForCycle(
     Expense.aggregate<{
       _id: { crop_year: number; category_id: mongoose.Types.ObjectId };
       category_name: string;
-      local_name: string;
+      names: { en?: string; mr?: string; hi?: string } | null;
       is_establishment: boolean;
       total_paise: number;
       count: number;
@@ -2007,7 +2028,7 @@ async function buildOrchardPdfReportForCycle(
         $group: {
           _id: { crop_year: '$_cy', category_id: '$category_id' },
           category_name: { $first: { $ifNull: [{ $arrayElemAt: ['$_cat.name', 0] }, 'Other'] } },
-          local_name: { $first: { $ifNull: [{ $arrayElemAt: ['$_cat.local_name', 0] }, ''] } },
+          names: { $first: { $ifNull: [{ $arrayElemAt: ['$_cat.names', 0] }, null] } },
           is_establishment: {
             $first: { $ifNull: [{ $arrayElemAt: ['$_cat.is_establishment', 0] }, false] }
           },
@@ -2037,7 +2058,7 @@ async function buildOrchardPdfReportForCycle(
     if (!yearDetails[cy]) yearDetails[cy] = { categories: [], sales: [] };
     yearDetails[cy].categories.push({
       category_name: row.category_name,
-      local_name: row.local_name,
+      names: row.names ?? { en: row.category_name, mr: '', hi: '' },
       is_establishment: row.is_establishment,
       total_paise: row.total_paise,
       count: row.count
@@ -2061,7 +2082,7 @@ async function buildOrchardPdfReportForCycle(
     cycle: {
       id: cycleId,
       crop_name: cycleDoc.crop_name,
-      crop_local_name: cycleDoc.crop_local_name ?? '',
+      crop_names: cycleDoc.crop_names ?? { en: cycleDoc.crop_name, mr: '', hi: '' },
       variety: cycleDoc.variety ?? '',
       plot_name: cycleDoc.plot_name ?? '',
       planting_date: cycleDoc.planting_date
@@ -2094,7 +2115,7 @@ export async function orchardReport(req: Request, cycleId: string): Promise<Orch
     mode: 'batch' | 'orchard';
     area?: number;
     plot_name?: string;
-    crop_local_name?: string;
+    crop_names?: { en?: string; mr?: string; hi?: string } | null;
   }>([
     { $match: { ...farmMatch, _id: new mongoose.Types.ObjectId(cycleId) } },
     { $lookup: { from: 'plots', localField: 'plot_id', foreignField: '_id', as: '_plot' } },
@@ -2109,7 +2130,7 @@ export async function orchardReport(req: Request, cycleId: string): Promise<Orch
         mode: 1,
         area: 1,
         plot_name: { $ifNull: [{ $arrayElemAt: ['$_plot.name', 0] }, ''] },
-        crop_local_name: { $ifNull: [{ $arrayElemAt: ['$_crop.local_name', 0] }, ''] }
+        crop_names: { $ifNull: [{ $arrayElemAt: ['$_crop.names', 0] }, null] }
       }
     }
   ]);
@@ -2168,7 +2189,7 @@ export async function allOrchardsReport(req: Request): Promise<{
       mode: 'batch' | 'orchard';
       area?: number;
       plot_name?: string;
-      crop_local_name?: string;
+      crop_names?: { en?: string; mr?: string; hi?: string } | null;
     }>([
       { $match: cycleFilter },
       { $lookup: { from: 'plots', localField: 'plot_id', foreignField: '_id', as: '_plot' } },
@@ -2183,7 +2204,7 @@ export async function allOrchardsReport(req: Request): Promise<{
           mode: 1,
           area: 1,
           plot_name: { $ifNull: [{ $arrayElemAt: ['$_plot.name', 0] }, ''] },
-          crop_local_name: { $ifNull: [{ $arrayElemAt: ['$_crop.local_name', 0] }, ''] }
+          crop_names: { $ifNull: [{ $arrayElemAt: ['$_crop.names', 0] }, null] }
         }
       },
       { $sort: { planting_date: 1, crop_name: 1 } }
@@ -2295,7 +2316,7 @@ export async function verifyStatementByHash(rawHash: string): Promise<StatementV
 export interface BankIncomeCycleRow {
   id: string;
   crop_name: string;
-  crop_local_name: string;
+  crop_names: { en?: string; mr?: string; hi?: string } | null;
   plot_name: string;
   area: number;
   area_unit: string;
@@ -2310,7 +2331,7 @@ export interface BankIncomeCycleRow {
 export interface BankIncomeCategoryRow {
   category_id: string;
   category_name: string;
-  local_name: string;
+  names: { en?: string; mr?: string; hi?: string } | null;
   group: string;
   total_paise: number;
   share_pct: number;
@@ -2428,7 +2449,7 @@ export async function bankIncomeStatement(
         catTotals.set(cat.category_id, {
           category_id: cat.category_id,
           category_name: cat.category_name,
-          local_name: cat.local_name,
+          names: cat.names,
           group: cat.group,
           total_paise: cat.total_paise,
           share_pct: 0
@@ -2459,7 +2480,7 @@ export async function bankIncomeStatement(
     return {
       id: pnl.cycle.id,
       crop_name: pnl.cycle.crop_name,
-      crop_local_name: pnl.cycle.crop_local_name ?? '',
+      crop_names: pnl.cycle.crop_names ?? { en: pnl.cycle.crop_name, mr: '', hi: '' },
       plot_name: pnl.cycle.plot_name ?? plotObj?.name ?? '-',
       area: pnl.cycle.area ?? plotObj?.area ?? 0,
       area_unit: pnl.cycle.area_unit ?? plotObj?.area_unit ?? 'acre',
@@ -2606,7 +2627,7 @@ export interface SeasonComparisonReport {
   plot_id: string | null;
   plot_name: string;
   crop_name: string;
-  crop_local_name: string;
+  crop_names: { en?: string; mr?: string; hi?: string } | null;
   year_a: number;
   year_b: number;
   available_plots: Array<{ id: string; name: string }>;
@@ -2615,6 +2636,7 @@ export interface SeasonComparisonReport {
   metrics: SeasonComparisonMetricRow[];
   summary_sentence: string;
   summary_sentence_mr: string;
+  summary_sentence_hi: string;
 }
 
 export async function seasonComparisonReport(
@@ -2746,13 +2768,15 @@ export async function seasonComparisonReport(
   const netRow = metrics[3]!;
   const netVerbEn = netRow.delta_val >= 0 ? 'increased' : 'decreased';
   const netVerbMr = netRow.delta_val >= 0 ? 'वाढला' : 'कमी झाला';
+  const netVerbHi = netRow.delta_val >= 0 ? 'बढ़ा' : 'कम हुआ';
   const pctSuffix = netRow.delta_pct !== null ? ` (${netRow.delta_pct >= 0 ? '+' : ''}${netRow.delta_pct}%)` : '';
   const absDeltaFormatted = formatRupeesFromPaise(Math.abs(netRow.delta_val));
-  const absDeltaMr = absDeltaFormatted.replace(/^Rs\s+/, 'रु. ');
+  const absDeltaLocal = absDeltaFormatted.replace(/^Rs\s+/, 'रु. ');
   const plotLabel = plotMap.get(chosenPlotId) ?? 'Plot';
 
   const summarySentence = `${chosenCrop || 'Crop'} (${plotLabel}): Net profit ${netVerbEn} by ${absDeltaFormatted}${pctSuffix} from ${yearA} to ${yearB}.`;
-  const summarySentenceMr = `${chosenCrop || 'पीक'} (${plotLabel}): ${yearA} च्या तुलनेत ${yearB} मध्ये निव्वळ नफा ${absDeltaMr}${pctSuffix} ने ${netVerbMr}.`;
+  const summarySentenceMr = `${chosenCrop || 'पीक'} (${plotLabel}): ${yearA} च्या तुलनेत ${yearB} मध्ये निव्वळ नफा ${absDeltaLocal}${pctSuffix} ने ${netVerbMr}.`;
+  const summarySentenceHi = `${chosenCrop || 'फसल'} (${plotLabel}): ${yearA} की तुलना में ${yearB} में शुद्ध लाभ ${absDeltaLocal}${pctSuffix} ${netVerbHi}.`;
 
   return {
     farm: farmDoc
@@ -2761,7 +2785,7 @@ export async function seasonComparisonReport(
     plot_id: chosenPlotId || null,
     plot_name: plotLabel,
     crop_name: chosenCrop,
-    crop_local_name: '',
+    crop_names: null,
     year_a: yearA,
     year_b: yearB,
     available_plots: availablePlots,
@@ -2769,7 +2793,8 @@ export async function seasonComparisonReport(
     available_years: availableYears,
     metrics,
     summary_sentence: summarySentence,
-    summary_sentence_mr: summarySentenceMr
+    summary_sentence_mr: summarySentenceMr,
+    summary_sentence_hi: summarySentenceHi
   };
 }
 

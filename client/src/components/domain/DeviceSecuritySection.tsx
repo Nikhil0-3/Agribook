@@ -18,6 +18,8 @@ import {
   useUserSessions
 } from '../../api/authUsers';
 import { extractNormalizedError, useAuthStore } from '../../stores/authStore';
+import { enumLabel } from '../../lib/enums';
+import { formatDateTime } from '../../lib/format';
 import {
   clearStoredBiometricDevice,
   forgetCurrentBiometricDevice,
@@ -436,7 +438,7 @@ export function DeviceSecuritySection({ showPush = true }: { showPush?: boolean 
                       </div>
                       <div className="text-xs text-ink-500 tabular-nums">
                         {sess.ip || '—'} ·{' '}
-                        {new Date(sess.last_active_at || sess.created_at).toLocaleString('en-IN')}
+                        {formatDateTime(sess.last_active_at || sess.created_at)}
                       </div>
                     </div>
                   </div>
@@ -486,9 +488,9 @@ export function DeviceSecuritySection({ showPush = true }: { showPush?: boolean 
                   </div>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
-                  <Badge tone="neutral">{evt.method.toUpperCase()}</Badge>
+                  <Badge tone="neutral">{enumLabel(t, 'loginMethod', evt.method)}</Badge>
                   <span className="text-ink-600 tabular-nums">
-                    {new Date(evt.at).toLocaleString('en-IN')}
+                    {formatDateTime(evt.at)}
                   </span>
                 </div>
               </div>

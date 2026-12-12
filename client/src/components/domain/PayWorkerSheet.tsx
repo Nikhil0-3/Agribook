@@ -3,6 +3,7 @@ import { CheckCircle2, Share2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useRecordWorkerPayment, type WorkerItem } from '../../api/workersAndAttendance';
 import { APP_NAME } from '../../lib/brand';
+import { enumLabel } from '../../lib/enums';
 import { formatINR } from '../../lib/money';
 import {
   Button,
@@ -83,9 +84,9 @@ export function PayWorkerSheet({ open, onClose, worker }: PayWorkerSheetProps) {
   const whatsAppUrl =
     receiptPaidPaise !== null
       ? `https://wa.me/?text=${encodeURIComponent(
-          `${APP_NAME} पावती: ${worker.name} यांना ${paymentDate} रोजी ${formatINR(
+          `${APP_NAME} — ${worker.name} • ${paymentDate} • ${formatINR(
             receiptPaidPaise
-          )} (${mode.toUpperCase()}) अदा केले.`
+          )} (${enumLabel(t, 'paymentMode', mode)})`
         )}`
       : '#';
 
@@ -135,7 +136,8 @@ export function PayWorkerSheet({ open, onClose, worker }: PayWorkerSheetProps) {
             {formatINR(receiptPaidPaise)}
           </div>
           <div className="text-ink-700">
-            {paymentDate} • {mode.toUpperCase()} • {type}
+            {paymentDate} • {enumLabel(t, 'paymentMode', mode)} •{' '}
+            {enumLabel(t, 'paymentType', type)}
           </div>
         </div>
       ) : (

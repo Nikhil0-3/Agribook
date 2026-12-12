@@ -865,7 +865,7 @@ async function enrichRequests(rows: Array<Record<string, unknown>>) {
       : [],
     categoryIds.size > 0
       ? ExpenseCategory.find({ _id: { $in: Array.from(categoryIds) } })
-          .select('name local_name')
+          .select('name names')
           .lean()
       : []
   ]);
@@ -891,7 +891,7 @@ async function enrichRequests(rows: Array<Record<string, unknown>>) {
       season_label: cycle?.season_label ?? null,
       cycle_status: cycle?.status ?? null,
       category_name: cat?.name ?? null,
-      category_local_name: cat?.local_name ?? null,
+      category_names: cat?.names ?? null,
       requester_name: reqUser?.name ?? null,
       requester_phone: reqUser?.phone ?? null,
       decider_name: decUser?.name ?? null

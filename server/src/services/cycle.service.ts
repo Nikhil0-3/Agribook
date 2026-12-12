@@ -78,7 +78,7 @@ export interface CycleSummaryBlock {
 export interface CycleCostBreakdownItem {
   category_id: string;
   category_name: string;
-  local_name: string;
+  names: { en?: string; mr?: string; hi?: string } | null;
   group: string;
   total_paise: number;
   count: number;
@@ -122,7 +122,7 @@ interface AggregatedCycleDetailDoc {
   plot_name: string | null;
   plot_area_unit: string | null;
   plot_village: string | null;
-  crop_local_name: string | null;
+  crop_names: { en?: string; mr?: string; hi?: string } | null;
   crop_sale_unit: string | null;
   summary: CycleSummaryBlock;
   cost_breakdown: CycleCostBreakdownItem[];
@@ -196,77 +196,91 @@ export async function listCycles(req: Request) {
   ]);
 
   const financeMap = new Map<string, CycleFinanceRow>();
+  const cropNamesMap = new Map<string, { en?: string; mr?: string; hi?: string } | null>();
   if (cycles.length > 0) {
     const farmMatch = getAggregateFarmMatch(req);
     const cycleObjectIds = cycles.map((c) => c._id);
-    const rows = await CropCycle.aggregate<CycleFinanceRow>([
-      { $match: { ...farmMatch, _id: { $in: cycleObjectIds } } },
-      {
-        $lookup: {
-          from: 'expenses',
-          let: { cid: '$_id', fid: '$farm_id' },
-          pipeline: [
-            {
-              $match: {
-                $expr: {
-                  $and: [
-                    { $eq: ['$farm_id', '$$fid'] },
-                    { $eq: ['$cycle_id', '$$cid'] },
-                    { $in: ['$status', ['posted', 'reversed']] }
-                  ]
+    const cropObjectIds = Array.from(
+      new Set(cycles.map((c) => c.crop_id?.toString()).filter((x): x is string => Boolean(x)))
+    );
+    const [rows, cropDocs] = await Promise.all([
+      CropCycle.aggregate<CycleFinanceRow>([
+        { $match: { ...farmMatch, _id: { $in: cycleObjectIds } } },
+        {
+          $lookup: {
+            from: 'expenses',
+            let: { cid: '$_id', fid: '$farm_id' },
+            pipeline: [
+              {
+                $match: {
+                  $expr: {
+                    $and: [
+                      { $eq: ['$farm_id', '$$fid'] },
+                      { $eq: ['$cycle_id', '$$cid'] },
+                      { $in: ['$status', ['posted', 'reversed']] }
+                    ]
+                  }
                 }
-              }
-            },
-            { $group: { _id: null, total: { $sum: '$amount_paise' } } }
-          ],
-          as: '_exp'
-        }
-      },
-      {
-        $lookup: {
-          from: 'sales',
-          let: { cid: '$_id', fid: '$farm_id' },
-          pipeline: [
-            {
-              $match: {
-                $expr: {
-                  $and: [
-                    { $eq: ['$farm_id', '$$fid'] },
-                    { $eq: ['$cycle_id', '$$cid'] },
-                    { $in: ['$status', ['posted', 'reversed']] }
-                  ]
+              },
+              { $group: { _id: null, total: { $sum: '$amount_paise' } } }
+            ],
+            as: '_exp'
+          }
+        },
+        {
+          $lookup: {
+            from: 'sales',
+            let: { cid: '$_id', fid: '$farm_id' },
+            pipeline: [
+              {
+                $match: {
+                  $expr: {
+                    $and: [
+                      { $eq: ['$farm_id', '$$fid'] },
+                      { $eq: ['$cycle_id', '$$cid'] },
+                      { $in: ['$status', ['posted', 'reversed']] }
+                    ]
+                  }
                 }
-              }
-            },
-            { $group: { _id: null, total: { $sum: '$net_paise' } } }
-          ],
-          as: '_sal'
-        }
-      },
-      {
-        $project: {
-          _id: 1,
-          total_expense_paise: { $ifNull: [{ $arrayElemAt: ['$_exp.total', 0] }, 0] },
-          total_revenue_paise: { $ifNull: [{ $arrayElemAt: ['$_sal.total', 0] }, 0] },
-          net_paise: {
-            $subtract: [
-              { $ifNull: [{ $arrayElemAt: ['$_sal.total', 0] }, 0] },
-              { $ifNull: [{ $arrayElemAt: ['$_exp.total', 0] }, 0] }
-            ]
+              },
+              { $group: { _id: null, total: { $sum: '$net_paise' } } }
+            ],
+            as: '_sal'
+          }
+        },
+        {
+          $project: {
+            _id: 1,
+            total_expense_paise: { $ifNull: [{ $arrayElemAt: ['$_exp.total', 0] }, 0] },
+            total_revenue_paise: { $ifNull: [{ $arrayElemAt: ['$_sal.total', 0] }, 0] },
+            net_paise: {
+              $subtract: [
+                { $ifNull: [{ $arrayElemAt: ['$_sal.total', 0] }, 0] },
+                { $ifNull: [{ $arrayElemAt: ['$_exp.total', 0] }, 0] }
+              ]
+            }
           }
         }
-      }
+      ]),
+      cropObjectIds.length > 0
+        ? Crop.find({ _id: { $in: cropObjectIds } }).select('names').lean()
+        : Promise.resolve([])
     ]);
     for (const row of rows) {
       financeMap.set(row._id.toString(), row);
+    }
+    for (const cd of cropDocs) {
+      cropNamesMap.set(cd._id.toString(), cd.names ?? null);
     }
   }
 
   return {
     items: cycles.map((c) => {
       const fin = financeMap.get(c._id.toString());
+      const cropIdStr = c.crop_id ? c.crop_id.toString() : null;
       return {
         ...serializeCycleBase(c as unknown as Record<string, unknown>),
+        crop_names: cropIdStr ? (cropNamesMap.get(cropIdStr) ?? null) : null,
         total_expense_paise: fin?.total_expense_paise ?? 0,
         total_revenue_paise: fin?.total_revenue_paise ?? 0,
         net_paise: fin?.net_paise ?? 0
@@ -376,7 +390,7 @@ export async function getCycleDetail(req: Request, cycleId: string) {
                     _id: 0,
                     category_id: { $toString: '$_id' },
                     category_name: { $ifNull: ['$cat.name', 'Other'] },
-                    local_name: { $ifNull: ['$cat.local_name', ''] },
+                    names: { $ifNull: ['$cat.names', null] },
                     group: { $ifNull: ['$cat.group', 'other'] },
                     total_paise: 1,
                     count: 1
@@ -566,7 +580,7 @@ export async function getCycleDetail(req: Request, cycleId: string) {
         plot_name: { $ifNull: [{ $arrayElemAt: ['$_plot.name', 0] }, null] },
         plot_area_unit: { $ifNull: [{ $arrayElemAt: ['$_plot.area_unit', 0] }, null] },
         plot_village: { $ifNull: [{ $arrayElemAt: ['$_plot.village', 0] }, null] },
-        crop_local_name: { $ifNull: [{ $arrayElemAt: ['$_crop.local_name', 0] }, null] },
+        crop_names: { $ifNull: [{ $arrayElemAt: ['$_crop.names', 0] }, null] },
         crop_sale_unit: { $ifNull: [{ $arrayElemAt: ['$_crop.sale_unit', 0] }, null] },
         summary: {
           total_expense_paise: {
@@ -659,7 +673,7 @@ export async function getCycleDetail(req: Request, cycleId: string) {
     plot_name: doc.plot_name,
     plot_area_unit: doc.plot_area_unit,
     plot_village: doc.plot_village,
-    crop_local_name: doc.crop_local_name,
+    crop_names: doc.crop_names,
     crop_sale_unit: doc.crop_sale_unit,
     summary: {
       total_expense_paise: doc.summary.total_expense_paise,

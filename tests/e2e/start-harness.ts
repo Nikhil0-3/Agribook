@@ -117,7 +117,7 @@ async function main() {
     ExpenseCategory.create({
       farm_id: farm._id,
       name: 'Seeds',
-      name_mr: 'बियाणे',
+      names: { en: 'Seeds', mr: 'बियाणे', hi: 'बीज' },
       group: 'seeds',
       default_bearer: 'both',
       default_farmer_pct: 50,
@@ -128,7 +128,7 @@ async function main() {
     ExpenseCategory.create({
       farm_id: farm._id,
       name: 'Labour',
-      name_mr: 'मजुरी',
+      names: { en: 'Labour', mr: 'मजुरी', hi: 'मज़दूरी' },
       group: 'labour',
       default_bearer: 'partner',
       default_farmer_pct: 0,
@@ -140,7 +140,7 @@ async function main() {
 
   const tomatoCrop = await Crop.create({
     name: 'Tomato',
-    name_mr: 'टोमॅटो',
+    names: { en: 'Tomato', mr: 'टोमॅटो', hi: 'टमाटर' },
     mode: 'batch',
     category: 'vegetable',
     typical_duration_days: 90

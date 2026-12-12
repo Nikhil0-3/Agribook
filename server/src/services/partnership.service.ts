@@ -48,7 +48,7 @@ export interface UpdateRulesInput {
 export interface FairnessActualCategoryRow {
   category_id: string;
   category_name: string;
-  local_name: string;
+  names: { en?: string; mr?: string; hi?: string } | null;
   group: string;
   is_labour: boolean;
   total_paise: number;
@@ -396,7 +396,7 @@ export async function createPartnership(
       invite_code_hash: inviteCodeHash,
       invite_expires_at: inviteExpiresAt,
       birth_year: input.new_partner.birth_year ?? null,
-      language: 'mr',
+      language: 'en',
       is_active: true,
       created_by: scope.userId
     });
@@ -626,7 +626,7 @@ export async function getPartnershipRules(req: Request, partnershipId: string) {
       partnership_id: r.partnership_id.toString(),
       category_id: r.category_id.toString(),
       category_name: cat?.name ?? 'Category',
-      local_name: cat?.local_name ?? '',
+      names: cat?.names ?? { en: cat?.name ?? 'Category', mr: '', hi: '' },
       group: cat?.group ?? 'other',
       is_labour: cat?.is_labour ?? false,
       sort_order: cat?.sort_order ?? 999,
@@ -884,7 +884,7 @@ export async function getPartnershipFairness(
               _id: 0,
               category_id: { $toString: '$_id' },
               category_name: { $ifNull: [{ $arrayElemAt: ['$_cat.name', 0] }, 'Other'] },
-              local_name: { $ifNull: [{ $arrayElemAt: ['$_cat.local_name', 0] }, ''] },
+              names: { $ifNull: [{ $arrayElemAt: ['$_cat.names', 0] }, null] },
               group: { $ifNull: [{ $arrayElemAt: ['$_cat.group', 0] }, 'other'] },
               is_labour: { $ifNull: [{ $arrayElemAt: ['$_cat.is_labour', 0] }, false] },
               total_paise: 1,

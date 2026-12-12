@@ -186,14 +186,14 @@ describe('report aggregations, scoping, settled immutability, and Devanagari PDF
     workerId = worker._id.toString();
 
     const [seedsCat, fertCat, pestCat, labCat, transCat] = await Promise.all([
-      ExpenseCategory.create({ farm_id: farm._id, name: 'Seeds', local_name: 'बियाणे', group: 'seeds', default_bearer: 'both', default_farmer_pct: 50, default_partner_pct: 50 }),
-      ExpenseCategory.create({ farm_id: farm._id, name: 'Fertiliser', local_name: 'खते', group: 'nutrition', default_bearer: 'both', default_farmer_pct: 50, default_partner_pct: 50 }),
-      ExpenseCategory.create({ farm_id: farm._id, name: 'Pesticide', local_name: 'कीटकनाशक', group: 'protection', default_bearer: 'both', default_farmer_pct: 50, default_partner_pct: 50 }),
-      ExpenseCategory.create({ farm_id: farm._id, name: 'Labour', local_name: 'मजुरी', group: 'labour', default_bearer: 'partner', default_farmer_pct: 0, default_partner_pct: 100, is_labour: true }),
-      ExpenseCategory.create({ farm_id: farm._id, name: 'Transport', local_name: 'वाहतूक', group: 'transport', default_bearer: 'both', default_farmer_pct: 50, default_partner_pct: 50 })
+      ExpenseCategory.create({ farm_id: farm._id, name: 'Seeds', names: { en: 'Seeds', mr: 'बियाणे', hi: 'बीज' }, group: 'seeds', default_bearer: 'both', default_farmer_pct: 50, default_partner_pct: 50 }),
+      ExpenseCategory.create({ farm_id: farm._id, name: 'Fertiliser', names: { en: 'Fertiliser', mr: 'खते', hi: 'खाद' }, group: 'nutrition', default_bearer: 'both', default_farmer_pct: 50, default_partner_pct: 50 }),
+      ExpenseCategory.create({ farm_id: farm._id, name: 'Pesticide', names: { en: 'Pesticide', mr: 'कीटकनाशक', hi: 'कीटनाशक' }, group: 'protection', default_bearer: 'both', default_farmer_pct: 50, default_partner_pct: 50 }),
+      ExpenseCategory.create({ farm_id: farm._id, name: 'Labour', names: { en: 'Labour', mr: 'मजुरी', hi: 'मजदूरी' }, group: 'labour', default_bearer: 'partner', default_farmer_pct: 0, default_partner_pct: 100, is_labour: true }),
+      ExpenseCategory.create({ farm_id: farm._id, name: 'Transport', names: { en: 'Transport', mr: 'वाहतूक', hi: 'परिवहन / भाड़ा' }, group: 'transport', default_bearer: 'both', default_farmer_pct: 50, default_partner_pct: 50 })
     ]);
 
-    const crop = await Crop.create({ name: `Tomato-${tag}`, local_name: 'टोमॅटो', default_mode: 'batch', sale_unit: 'kg' });
+    const crop = await Crop.create({ name: `Tomato-${tag}`, names: { en: 'Tomato', mr: 'टोमॅटो', hi: 'टमाटर' }, default_mode: 'batch', sale_unit: 'kg' });
     const plot = await Plot.create({ farm_id: farm._id, name: 'Plot A', area: 40, area_unit: 'guntha' });
     plotId = plot._id.toString();
 

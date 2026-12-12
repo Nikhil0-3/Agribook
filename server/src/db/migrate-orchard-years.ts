@@ -45,7 +45,7 @@ export async function backfillOrchardCropYears(options: { force?: boolean } = {}
       const insertDoc = {
         farm_id: farm._id,
         name: cat.name,
-        local_name: cat.local_name,
+        names: cat.names,
         group: cat.group,
         default_bearer: cat.default_bearer,
         default_farmer_pct: cat.default_farmer_pct,

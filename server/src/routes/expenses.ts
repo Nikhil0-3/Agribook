@@ -94,7 +94,7 @@ const sharedAreaCreateSchema = z.object({
 interface PopulatedRef {
   _id: { toString(): string };
   name?: string;
-  local_name?: string;
+  names?: { en?: string; mr?: string; hi?: string };
   crop_name?: string;
   group?: string;
 }
@@ -118,7 +118,7 @@ function serializeExpense(e: Record<string, unknown>) {
     crop_name: hasCycle ? cycleObj?.crop_name ?? null : null,
     cycle_id: hasCycle ? cycleObj?._id.toString() : e.cycle_id,
     category_name: hasCat ? catObj?.name ?? null : null,
-    category_local_name: hasCat ? catObj?.local_name ?? null : null,
+    category_names: hasCat ? catObj?.names ?? null : null,
     category_group: hasCat ? catObj?.group ?? null : null,
     category_id: hasCat ? catObj?._id.toString() : e.category_id,
     payer_name: hasPayer ? payerObj?.name ?? null : null,
@@ -196,7 +196,7 @@ router.get(
         .clone()
         .populate('plot_id', 'name')
         .populate('cycle_id', 'crop_name')
-        .populate('category_id', 'name local_name group is_establishment')
+        .populate('category_id', 'name names group is_establishment')
         .populate('paid_by_user_id', 'name phone')
         .sort({ expense_date: -1, created_at: -1 })
         .skip(skip)
@@ -345,7 +345,7 @@ router.get(
     const expense = await ownOnly(req, scopedOne(Expense, req, { _id: req.params.id }), 'cycle')
       .populate('plot_id', 'name')
       .populate('cycle_id', 'crop_name')
-      .populate('category_id', 'name local_name group')
+      .populate('category_id', 'name names group')
       .populate('paid_by_user_id', 'name phone')
       .lean();
 

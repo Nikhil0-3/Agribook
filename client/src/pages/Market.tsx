@@ -20,6 +20,7 @@ import {
   YAxis
 } from 'recharts';
 import { useTranslation } from 'react-i18next';
+import { pickLocalizedName } from '../lib/localizedNames';
 import {
   useMarketCommodityDetail,
   useMarketDistricts,
@@ -52,7 +53,14 @@ import {
   type TableColumn
 } from '../components/ui';
 import { LazyChart } from '../components/ui/LazyChart';
-import { formatDate, formatINR, formatNumber, getCurrencyPrefix, getDateLocale } from '../lib/format';
+import {
+  formatDate,
+  formatINR,
+  formatNumber,
+  getCurrencyPrefix,
+  getDateLocale,
+  toLocaleDigits
+} from '../lib/format';
 import { useSeasonFilter } from '../lib/season';
 import { useAuthStore } from '../stores/authStore';
 
@@ -467,15 +475,15 @@ export default function Market() {
   const chartSeries = useMemo(() => {
     if (!commodityDetail?.trend) return [];
     return commodityDetail.trend.map((pt) => ({
-      date: new Date(pt.arrival_date).toLocaleDateString('en-IN', {
+      date: formatDate(pt.arrival_date, {
         day: '2-digit',
         month: 'short'
-      }),
+      }, i18n.language),
       modalRs: Math.round(pt.modal_paise / 100),
       minRs: Math.round(pt.min_paise / 100),
       maxRs: Math.round(pt.max_paise / 100)
     }));
-  }, [commodityDetail?.trend]);
+  }, [commodityDetail?.trend, i18n.language]);
 
   const farmRealisedRs =
     commodityDetail?.farm_realised_paise_per_quintal != null
@@ -499,9 +507,16 @@ export default function Market() {
     : commodityDetail?.is_fallback_date ?? searchData?.is_fallback_date;
 
   const displayCommodityName = commodityDetail
-    ? i18n.language === 'mr' && commodityDetail.commodity.local_name
-      ? `${commodityDetail.commodity.local_name} (${commodityDetail.commodity.canonical_name})`
-      : commodityDetail.commodity.canonical_name
+    ? (() => {
+        const localized = pickLocalizedName(
+          commodityDetail.commodity.names,
+          i18n.language,
+          commodityDetail.commodity.canonical_name
+        );
+        return localized !== commodityDetail.commodity.canonical_name
+          ? `${localized} (${commodityDetail.commodity.canonical_name})`
+          : localized;
+      })()
     : selectedCommodityKey;
 
   const resolvedLastSyncAt =
@@ -517,23 +532,29 @@ export default function Market() {
     const validSync = syncDate && !Number.isNaN(syncDate.getTime()) ? syncDate : null;
     const locale = getDateLocale(i18n.language);
     const timeStr = validSync
-      ? validSync.toLocaleTimeString(locale, {
-          hour: '2-digit',
-          minute: '2-digit',
-          hour12: false,
-          timeZone: 'Asia/Kolkata'
-        })
+      ? toLocaleDigits(
+          validSync.toLocaleTimeString(locale, {
+            hour: '2-digit',
+            minute: '2-digit',
+            hour12: false,
+            timeZone: 'Asia/Kolkata'
+          }),
+          i18n.language
+        )
       : '';
     const isTodayIst = validSync
       ? new Date(validSync.getTime() + 330 * 60 * 1000).toISOString().slice(0, 10) ===
         new Date(Date.now() + 330 * 60 * 1000).toISOString().slice(0, 10)
       : false;
     const dateTimeStr = validSync
-      ? `${validSync.toLocaleDateString(locale, {
-          day: 'numeric',
-          month: 'short',
-          timeZone: 'Asia/Kolkata'
-        })} ${timeStr}`
+      ? `${toLocaleDigits(
+          validSync.toLocaleDateString(locale, {
+            day: 'numeric',
+            month: 'short',
+            timeZone: 'Asia/Kolkata'
+          }),
+          i18n.language
+        )} ${timeStr}`
       : '';
 
     if (statusMode === 'no_data') {
@@ -771,14 +792,15 @@ export default function Market() {
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 max-h-72 overflow-y-auto">
                   {searchItems.slice(0, 60).map((item) => {
                     const isSelected = item.commodity_key === selectedCommodityKey;
-                    const label =
-                      i18n.language === 'mr' && item.local_name
-                        ? item.local_name
-                        : item.canonical_name;
+                    const label = pickLocalizedName(
+                      item.names,
+                      i18n.language,
+                      item.canonical_name
+                    );
                     const secondaryLabel =
-                      i18n.language === 'mr' && item.local_name
+                      label !== item.canonical_name
                         ? item.canonical_name
-                        : item.local_name;
+                        : pickLocalizedName(item.names, 'mr', '');
                     return (
                       <button
                         key={item.commodity_key}

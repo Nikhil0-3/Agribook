@@ -24,6 +24,7 @@ import {
 } from '../components/domain/ResetCredentialsModal';
 import { PageHeader } from '../components/layout/PageHeader';
 import { Badge, Button, Card, EmptyState, Modal, notify } from '../components/ui';
+import { getActiveLanguage } from '../lib/format';
 import { formatINR } from '../lib/money';
 import { useSeasonFilter } from '../lib/season';
 import { extractNormalizedError } from '../stores/authStore';
@@ -42,17 +43,18 @@ export default function Partners() {
 
   const formatBalanceText = (partner: PartnerDirectoryItem) => {
     const absAmt = formatINR(Math.abs(partner.total_balance_paise));
+    const isLocalLang = getActiveLanguage(i18n.language) !== 'en';
     if (partner.total_balance_paise > 0) {
-      return i18n.language === 'mr'
+      return isLocalLang
         ? t('partnersPage.farmerPaysPartnerMr', { name: partner.name, amount: absAmt })
         : partner.summary_sentence;
     }
     if (partner.total_balance_paise < 0) {
-      return i18n.language === 'mr'
+      return isLocalLang
         ? t('partnersPage.partnerPaysFarmerMr', { name: partner.name, amount: absAmt })
         : partner.summary_sentence;
     }
-    return i18n.language === 'mr'
+    return isLocalLang
       ? t('partnersPage.settledZeroMr', { name: partner.name })
       : partner.summary_sentence;
   };

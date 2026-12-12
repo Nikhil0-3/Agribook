@@ -102,7 +102,7 @@ describe('attendance, labour expense chain, and worker ledger (real test DB)', (
 
     const crop = await Crop.create({
       name: `Tomato-${tag}`,
-      local_name: 'टोमॅटो',
+      names: { en: 'Tomato', mr: 'टोमॅटो', hi: 'टमाटर' },
       default_mode: 'batch',
       sale_unit: 'kg'
     });

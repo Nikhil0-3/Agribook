@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import type { LocalizedNamesMap } from '../lib/localizedNames';
 import { apiClient } from './client';
 import type { ApiEnvelope } from './plotsAndCycles';
 
@@ -7,7 +8,7 @@ export type SplitBearer = 'both' | 'farmer' | 'partner';
 export interface SplitRuleTemplateItem {
   category_id: string;
   category_name: string;
-  local_name: string;
+  names: LocalizedNamesMap | null;
   group: string;
   is_labour: boolean;
   bearer: SplitBearer;
@@ -74,7 +75,7 @@ export interface PartnershipDetail extends PartnershipListItem {
 export interface FairnessActualCategory {
   category_id: string;
   category_name: string;
-  local_name: string;
+  names: LocalizedNamesMap | null;
   group: string;
   is_labour: boolean;
   total_paise: number;

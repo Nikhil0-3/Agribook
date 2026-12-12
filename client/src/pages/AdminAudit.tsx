@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { FileSearch } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useAdminAudit, useAdminFarms, type AdminAuditRow } from '../api/admin';
+import { formatDateTime } from '../lib/format';
 import {
   Badge,
   Button,
@@ -43,7 +44,7 @@ export default function AdminAudit() {
         header: t('adminApp.auditCols.time'),
         render: (r) => (
           <span className="text-xs tabular-nums whitespace-nowrap">
-            {new Date(r.created_at).toLocaleString('en-IN')}
+            {formatDateTime(r.created_at)}
           </span>
         )
       },

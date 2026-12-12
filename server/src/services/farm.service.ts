@@ -34,7 +34,7 @@ export const createFarmSchema = z.object({
   taluka: z.string().trim().optional().default(''),
   state: z.string().trim().optional().default(''),
   area_unit: z.enum(['guntha', 'acre', 'hectare']).optional().default('guntha'),
-  language: z.enum(['mr', 'hi', 'en']).optional().default('mr'),
+  language: z.enum(['mr', 'hi', 'en']).optional().default('en'),
   plan: z.string().trim().min(1).optional().default('free'),
   pin: z.string().trim().regex(/^\d{4}$/, 'PIN must be 4 digits').optional()
 });
@@ -101,7 +101,11 @@ export async function createFarm(
       globalTemplates.length > 0
         ? globalTemplates.map((cat) => ({
             name: cat.name,
-            local_name: cat.local_name,
+            names: {
+              en: cat.names?.en || cat.name,
+              mr: cat.names?.mr || '',
+              hi: cat.names?.hi || ''
+            },
             group: cat.group,
             default_bearer: cat.default_bearer,
             default_farmer_pct: cat.default_farmer_pct,
@@ -115,7 +119,7 @@ export async function createFarm(
     const categoryDocs = templates.map((tpl) => ({
       farm_id: farm._id,
       name: tpl.name,
-      local_name: tpl.local_name,
+      names: tpl.names,
       group: tpl.group,
       default_bearer: tpl.default_bearer,
       default_farmer_pct: tpl.default_farmer_pct,
@@ -694,7 +698,7 @@ export async function exportAnonymisedResearchDataset(req: Request) {
     exported_at: new Date().toISOString(),
     farm_hash: hashResearchId(salt, scope.farmId),
     area_unit: farmDoc?.area_unit ?? 'guntha',
-    language: farmDoc?.language ?? 'mr',
+    language: farmDoc?.language ?? 'en',
     cycles: cycles.map((c) => ({
       cycle_hash: hashResearchId(salt, c._id),
       mode: c.mode,

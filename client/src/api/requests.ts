@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import type { LocalizedNamesMap } from '../lib/localizedNames';
 import { apiClient } from './client';
 import type { ApiEnvelope } from './plotsAndCycles';
 import { useAuthStore } from '../stores/authStore';
@@ -26,7 +27,7 @@ export interface ChangeRequestItem {
   season_label: string | null;
   cycle_status: string | null;
   category_name: string | null;
-  category_local_name: string | null;
+  category_names: LocalizedNamesMap | null;
   requester_name: string | null;
   requester_phone: string | null;
   decider_name: string | null;

@@ -135,7 +135,7 @@ router.get(
       .map((cat) => ({
         category_id: cat._id.toString(),
         category_name: cat.name,
-        local_name: cat.local_name,
+        names: cat.names ?? { en: cat.name, mr: '', hi: '' },
         group: cat.group,
         is_labour: cat.is_labour,
         bearer: cat.default_bearer,

@@ -20,7 +20,7 @@ export interface VillageSearchHit {
   lgd_code: number | null;
   name: string;
   exact_name: string;
-  name_local: string;
+  names: { en: string; mr: string; hi: string };
   district: string;
   subdistrict: string;
   state: string;
@@ -104,12 +104,14 @@ export async function searchLocalVillages(
     return hydrateVillageHits(byPin);
   }
 
-  // Tier 1: Exact match on name, name_local, aliases
+  // Tier 1: Exact match on name, names.*, aliases
   const exactRows = await Village.find({
     $or: [
       { name: exactRegex },
       { name: exactNormRegex },
-      { name_local: exactRegex },
+      { 'names.en': exactRegex },
+      { 'names.mr': exactRegex },
+      { 'names.hi': exactRegex },
       { aliases: exactRegex },
       { aliases: exactNormRegex }
     ]
@@ -140,13 +142,15 @@ export async function searchLocalVillages(
 
   pushUnique(exactRows);
 
-  // Tier 2: Prefix match on name, name_local, aliases
+  // Tier 2: Prefix match on name, names.*, aliases
   if (ordered.length < limit) {
     const prefixRows = await Village.find({
       $or: [
         { name: prefixRegex },
         { name: prefixNormRegex },
-        { name_local: prefixRegex },
+        { 'names.en': prefixRegex },
+        { 'names.mr': prefixRegex },
+        { 'names.hi': prefixRegex },
         { aliases: prefixRegex },
         { aliases: prefixNormRegex }
       ]
@@ -156,13 +160,15 @@ export async function searchLocalVillages(
     pushUnique(prefixRows);
   }
 
-  // Tier 3: Substring / fuzzy + text index search on name, name_local, aliases
+  // Tier 3: Substring / fuzzy + text index search on name, names.*, aliases
   if (ordered.length < limit) {
     const fuzzyRows = await Village.find({
       $or: [
         { name: fuzzyRegex },
         { name: fuzzyNormRegex },
-        { name_local: fuzzyRegex },
+        { 'names.en': fuzzyRegex },
+        { 'names.mr': fuzzyRegex },
+        { 'names.hi': fuzzyRegex },
         { aliases: fuzzyRegex },
         { aliases: fuzzyNormRegex }
       ]
@@ -196,7 +202,11 @@ async function hydrateVillageHits(rows: RankedVillage[]): Promise<VillageSearchH
         lgd_code: v.lgd_code ?? null,
         name: v.name,
         exact_name: v.name,
-        name_local: v.name_local,
+        names: {
+          en: v.names?.en || v.name,
+          mr: v.names?.mr || '',
+          hi: v.names?.hi || ''
+        },
         district: v.district,
         subdistrict: v.subdistrict,
         state: v.state,
@@ -226,7 +236,11 @@ async function hydrateVillageHits(rows: RankedVillage[]): Promise<VillageSearchH
       lgd_code: v.lgd_code ?? null,
       name: `${v.name} (approx, taluka centre)`,
       exact_name: v.name,
-      name_local: v.name_local,
+      names: {
+        en: v.names?.en || v.name,
+        mr: v.names?.mr || '',
+        hi: v.names?.hi || ''
+      },
       district: v.district,
       subdistrict: v.subdistrict,
       state: v.state,

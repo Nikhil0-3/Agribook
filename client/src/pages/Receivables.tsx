@@ -5,6 +5,7 @@ import { buildPdfLabelsDict, fetchReportPrintHtml } from '../api/reports';
 import { ReceivablesSection } from '../components/domain/ReceivablesSection';
 import { PageHeader } from '../components/layout/PageHeader';
 import { Button } from '../components/ui';
+import { getActiveLanguage } from '../lib/format';
 import { openAndPrintAsyncHtml } from '../lib/printHtml';
 
 export default function Receivables() {
@@ -21,11 +22,12 @@ export default function Receivables() {
             className="print:hidden"
             leftIcon={<Printer className="w-4 h-4" aria-hidden="true" />}
             onClick={() => {
-              if (i18n.language === 'mr') {
+              const activeLang = getActiveLanguage(i18n.language);
+              if (activeLang === 'mr' || activeLang === 'hi') {
                 void openAndPrintAsyncHtml(
                   () =>
                     fetchReportPrintHtml('/reports/receivables/print', {
-                      lang: 'mr',
+                      lang: activeLang,
                       labels: buildPdfLabelsDict(t)
                     }),
                   { loadingMessage: t('reportsPage.generatingPreview') }

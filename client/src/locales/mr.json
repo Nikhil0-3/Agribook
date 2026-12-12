@@ -1215,6 +1215,9 @@
     "darkModeHint": "रात्री किंवा कमी प्रकाशात डोळ्यांना सुखकर गडद रंग वापरा",
     "largeTextLabel": "मोठे अक्षर (१२०%)",
     "largeTextHint": "उन्हात सहज वाचण्यासाठी सर्व ठिकाणचा मजकूर १२०% मोठा करा",
+    "englishNumeralsLabel": "इंग्रजी अंक वापरा (0-9)",
+    "englishNumeralsHint": "मराठी किंवा हिंदी भाषेतही देवनागरी ऐवजी इंग्रजी अंक (0-9) दाखवा",
+    "englishNumeralsSavedToast": "अंक पद्धत अद्ययावत झाली",
     "notifPrefsTitle": "सूचना प्राधान्ये (Notification Preferences)",
     "notifPrefsSubtitle": "तुमच्या खात्यासाठी सूचना माध्यमे आणि प्रकार निवडा",
     "notifChannelsHeading": "सूचना माध्यमे",
@@ -2009,6 +2012,143 @@
       "q8": "मला हे अ‍ॅप वापरताना कंटाळवाणे वाटले.",
       "q9": "हे अ‍ॅप वापरताना मला खूप आत्मविश्वास वाटला.",
       "q10": "हे अ‍ॅप वापरण्यापूर्वी मला बरेच काही शिकावे लागले."
+    }
+  },
+  "enums": {
+    "role": {
+      "owner": "मालक",
+      "partner": "भागीदार",
+      "worker": "मजूर",
+      "manager": "व्यवस्थापक",
+      "superadmin": "सुपर अ‍ॅडमिन"
+    },
+    "cycleStatus": {
+      "planned": "नियोजित",
+      "active": "सक्रिय",
+      "harvested": "काढणी पूर्ण",
+      "settled": "निपटारा पूर्ण"
+    },
+    "cycleMode": {
+      "batch": "हंगामी",
+      "orchard": "फळबाग"
+    },
+    "partnershipStatus": {
+      "draft": "मसुदा",
+      "active": "सक्रिय",
+      "closed": "बंद"
+    },
+    "settlementStatus": {
+      "pending": "मंजुरी प्रलंबित",
+      "attested": "सत्यापित",
+      "disputed": "वादग्रस्त"
+    },
+    "requestStatus": {
+      "pending": "प्रलंबित",
+      "approved": "मंजूर",
+      "rejected": "नाकारले",
+      "withdrawn": "मागे घेतले",
+      "expired": "मुदत संपली"
+    },
+    "paymentStatus": {
+      "paid": "पूर्ण",
+      "partial": "अंशतः",
+      "unpaid": "बाकी"
+    },
+    "paymentMode": {
+      "cash": "रोख",
+      "bank": "बँक",
+      "upi": "UPI",
+      "credit": "उधारी"
+    },
+    "paymentType": {
+      "settlement": "निपटारा",
+      "advance": "उचल",
+      "bonus": "बोनस",
+      "deduction": "कपात",
+      "payment": "रक्कम",
+      "wage": "मजुरी"
+    },
+    "advanceKind": {
+      "advance": "उचल",
+      "repayment": "परतफेड"
+    },
+    "jobStatus": {
+      "queued": "रांगेत",
+      "running": "सुरू आहे",
+      "succeeded": "यशस्वी",
+      "failed": "अयशस्वी",
+      "never_run": "कधीही चालवले नाही"
+    },
+    "scopeType": {
+      "month": "महिना",
+      "season": "हंगाम",
+      "year": "वर्ष",
+      "custom": "कस्टम"
+    },
+    "wageType": {
+      "daily": "रोजंदारी",
+      "hourly": "तासावर",
+      "piece": "उच्चा"
+    },
+    "saleUnit": {
+      "kg": "किलो",
+      "quintal": "क्विंटल",
+      "dozen": "डझन",
+      "tonne": "टन",
+      "box": "बॉक्स",
+      "crate": "क्रेट"
+    },
+    "grade": {
+      "label": "दर्जा {{grade}}",
+      "A": "अ",
+      "B": "ब",
+      "C": "क",
+      "mix": "मिश्र",
+      "Mixed": "मिश्र"
+    },
+    "requestEntity": {
+      "expense": "खर्च",
+      "sale": "विक्री",
+      "receipt": "पावती",
+      "attendance": "हजेरी",
+      "advance": "उचल"
+    },
+    "requestAction": {
+      "create": "नोंद",
+      "update": "बदल",
+      "void": "रद्द",
+      "reverse": "उलट नोंद",
+      "mark": "नोंदवा"
+    },
+    "areaUnit": {
+      "guntha": "गुंठा",
+      "acre": "एकर",
+      "hectare": "हेक्टर"
+    },
+    "loginMethod": {
+      "pin": "पिन",
+      "password": "पासवर्ड",
+      "webauthn": "फिंगरप्रिंट",
+      "otp": "OTP",
+      "invite": "निमंत्रण"
+    },
+    "errorSource": {
+      "job": "काम",
+      "market": "बाजार",
+      "server": "सर्व्हर",
+      "log": "लॉग",
+      "api": "API"
+    },
+    "verifyStatus": {
+      "VERIFIED": "सत्यापित",
+      "BROKEN": "साखळी तुटलेली",
+      "NOT_FOUND": "सापडले नाही",
+      "UNVERIFIED": "असत्यापित",
+      "mismatch": "तफावत"
+    },
+    "accountState": {
+      "active": "सक्रिय",
+      "inactive": "निष्क्रिय"
     }
   }
 }

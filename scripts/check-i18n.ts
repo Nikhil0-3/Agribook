@@ -62,30 +62,42 @@ function main(): void {
   const srcDir = path.resolve(root, 'client/src');
   const enPath = path.resolve(root, 'client/src/locales/en.json');
   const mrPath = path.resolve(root, 'client/src/locales/mr.json');
+  const hiPath = path.resolve(root, 'client/src/locales/hi.json');
 
   const enJson = JSON.parse(fs.readFileSync(enPath, 'utf8')) as JsonRecord;
   const mrJson = JSON.parse(fs.readFileSync(mrPath, 'utf8')) as JsonRecord;
+  const hiJson = JSON.parse(fs.readFileSync(hiPath, 'utf8')) as JsonRecord;
 
   const enKeys = flattenKeys(enJson);
   const mrKeys = flattenKeys(mrJson);
+  const hiKeys = flattenKeys(hiJson);
   const usedKeys = extractTranslationKeys(srcDir, root);
 
   const missingInEn: Array<{ key: string; locations: string[] }> = [];
   const missingInMr: Array<{ key: string; locations: string[] }> = [];
+  const missingInHi: Array<{ key: string; locations: string[] }> = [];
 
   for (const [key, locations] of usedKeys.entries()) {
     if (!enKeys.has(key)) missingInEn.push({ key, locations });
     if (!mrKeys.has(key)) missingInMr.push({ key, locations });
+    if (!hiKeys.has(key)) missingInHi.push({ key, locations });
   }
 
-  const onlyInEn = Array.from(enKeys.keys()).filter((k) => !mrKeys.has(k));
-  const onlyInMr = Array.from(mrKeys.keys()).filter((k) => !enKeys.has(k));
+  const allLocaleKeys = new Set<string>([
+    ...enKeys.keys(),
+    ...mrKeys.keys(),
+    ...hiKeys.keys()
+  ]);
+
+  const missingFromEn = Array.from(allLocaleKeys).filter((k) => !enKeys.has(k));
+  const missingFromMr = Array.from(allLocaleKeys).filter((k) => !mrKeys.has(k));
+  const missingFromHi = Array.from(allLocaleKeys).filter((k) => !hiKeys.has(k));
 
   let hasError = false;
 
   if (missingInEn.length > 0) {
     hasError = true;
-    console.error(`Missing keys in en.json (${missingInEn.length}):`);
+    console.error(`Missing used keys in en.json (${missingInEn.length}):`);
     for (const item of missingInEn) {
       console.error(`  - ${item.key} (used at ${item.locations.join(', ')})`);
     }
@@ -93,24 +105,40 @@ function main(): void {
 
   if (missingInMr.length > 0) {
     hasError = true;
-    console.error(`Missing keys in mr.json (${missingInMr.length}):`);
+    console.error(`Missing used keys in mr.json (${missingInMr.length}):`);
     for (const item of missingInMr) {
       console.error(`  - ${item.key} (used at ${item.locations.join(', ')})`);
     }
   }
 
-  if (onlyInEn.length > 0) {
+  if (missingInHi.length > 0) {
     hasError = true;
-    console.error(`Keys in en.json missing from mr.json (${onlyInEn.length}):`);
-    for (const k of onlyInEn) {
+    console.error(`Missing used keys in hi.json (${missingInHi.length}):`);
+    for (const item of missingInHi) {
+      console.error(`  - ${item.key} (used at ${item.locations.join(', ')})`);
+    }
+  }
+
+  if (missingFromEn.length > 0) {
+    hasError = true;
+    console.error(`Keys in mr.json/hi.json missing from en.json (${missingFromEn.length}):`);
+    for (const k of missingFromEn) {
       console.error(`  - ${k}`);
     }
   }
 
-  if (onlyInMr.length > 0) {
+  if (missingFromMr.length > 0) {
     hasError = true;
-    console.error(`Keys in mr.json missing from en.json (${onlyInMr.length}):`);
-    for (const k of onlyInMr) {
+    console.error(`Keys in en.json/hi.json missing from mr.json (${missingFromMr.length}):`);
+    for (const k of missingFromMr) {
+      console.error(`  - ${k}`);
+    }
+  }
+
+  if (missingFromHi.length > 0) {
+    hasError = true;
+    console.error(`Keys in en.json/mr.json missing from hi.json (${missingFromHi.length}):`);
+    for (const k of missingFromHi) {
       console.error(`  - ${k}`);
     }
   }
@@ -120,7 +148,7 @@ function main(): void {
   }
 
   console.log(
-    `i18n check passed: ${usedKeys.size} keys used in client/src, ${enKeys.size} keys matched between en.json and mr.json.`
+    `i18n check passed: ${usedKeys.size} keys used in client/src, ${enKeys.size} keys matched across en.json, mr.json, and hi.json.`
   );
 }
 

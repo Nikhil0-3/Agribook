@@ -81,7 +81,7 @@ describe('change requests, approvals & partner direct writes (real test DB)', ()
     const [crop, plot, category] = await Promise.all([
       Crop.create({
         name: `Onion-${tag}`,
-        local_name: 'कांदा',
+        names: { en: 'Onion', mr: 'कांदा', hi: 'प्याज' },
         default_mode: 'batch',
         sale_unit: 'kg'
       }),
@@ -89,7 +89,7 @@ describe('change requests, approvals & partner direct writes (real test DB)', ()
       ExpenseCategory.create({
         farm_id: farm._id,
         name: `Fertiliser ${tag}`,
-        local_name: 'खते',
+        names: { en: 'Fertiliser', mr: 'खते', hi: 'खाद' },
         group: 'nutrition',
         default_bearer: 'both',
         default_farmer_pct: 50,

@@ -27,6 +27,8 @@ import {
 import { useSplitRuleTemplate } from '../../api/partnerships';
 import { useCycles } from '../../api/plotsAndCycles';
 import { useCapability } from '../../hooks/useCapability';
+import { formatDate } from '../../lib/format';
+import { pickLocalizedName } from '../../lib/localizedNames';
 import { formatINR } from '../../lib/money';
 import { useSeasonFilter } from '../../lib/season';
 import { useAuthStore } from '../../stores/authStore';
@@ -64,7 +66,6 @@ export function CycleExpensesSection({
   isSettled = false
 }: CycleExpensesSectionProps) {
   const { t, i18n } = useTranslation();
-  const isMarathi = i18n.language === 'mr';
   const currentUser = useAuthStore((s) => s.user);
   const { season } = useSeasonFilter();
   const canWrite = useCapability('expense.write');
@@ -430,7 +431,7 @@ export function CycleExpensesSection({
           {groupedByDate.map((group) => (
             <SectionCard
               key={group.dateKey}
-              title={new Date(`${group.dateKey}T00:00:00Z`).toLocaleDateString('en-IN', {
+              title={formatDate(`${group.dateKey}T00:00:00Z`, {
                 day: '2-digit',
                 month: 'short',
                 year: 'numeric'
@@ -447,10 +448,11 @@ export function CycleExpensesSection({
                   const isReversed = exp.status === 'reversed';
                   const isPendingConfirm = exp.status === 'pending';
                   const isPosted = exp.status === 'posted';
-                  const catLabel =
-                    isMarathi && exp.category_local_name
-                      ? exp.category_local_name
-                      : (exp.category_name ?? 'Expense');
+                  const catLabel = pickLocalizedName(
+                    exp.category_names,
+                    i18n.language,
+                    exp.category_name ?? 'Expense'
+                  );
 
                   const canEditDraft = canWrite && exp.status === 'draft' && !isSettled;
                   const canDeleteDraft = canVoid && exp.status === 'draft' && !isSettled;
@@ -671,7 +673,7 @@ export function CycleExpensesSection({
               { value: '', label: t('expensesPage.filterAllCategories') },
               ...(categories ?? []).map((c) => ({
                 value: c.category_id,
-                label: isMarathi && c.local_name ? c.local_name : c.category_name
+                label: pickLocalizedName(c.names, i18n.language, c.category_name)
               }))
             ]}
           />

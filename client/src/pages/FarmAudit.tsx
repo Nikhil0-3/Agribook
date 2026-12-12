@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Download, FileSearch } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { downloadFarmAuditCsv, useFarmAudit, type FarmAuditRow } from '../api/farms';
+import { formatDateTime } from '../lib/format';
 import { PageHeader } from '../components/layout/PageHeader';
 import {
   Badge,
@@ -60,7 +61,7 @@ export default function FarmAudit() {
         header: t('adminApp.auditCols.time'),
         render: (r) => (
           <span className="text-xs tabular-nums whitespace-nowrap">
-            {new Date(r.created_at).toLocaleString('en-IN')}
+            {formatDateTime(r.created_at)}
           </span>
         )
       },

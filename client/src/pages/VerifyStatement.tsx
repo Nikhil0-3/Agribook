@@ -4,6 +4,8 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useVerifyStatementHash } from '../api/reports';
 import { Badge, Button, Card, Input } from '../components/ui';
+import { enumLabel } from '../lib/enums';
+import { formatDateTime, formatNumber } from '../lib/format';
 import { LanguageToggle } from '../components/ui/LanguageToggle';
 
 export default function VerifyStatement() {
@@ -82,16 +84,20 @@ export default function VerifyStatement() {
                     <ShieldAlert className="w-5 h-5 shrink-0" aria-hidden="true" />
                   )}
                   <span>
-                    {result.verified ? result.status : t('verifyPage.failedHeadline')}
+                    {result.verified ? t('enums.verifyStatus.VERIFIED') : t('verifyPage.failedHeadline')}
                   </span>
                 </div>
                 <Badge tone={result.verified ? 'success' : 'danger'}>
-                  {result.verified ? t('verifyPage.verifiedHeadline') : result.status}
+                  {result.verified
+                    ? t('verifyPage.verifiedHeadline')
+                    : enumLabel(t, 'verifyStatus', result.status)}
                 </Badge>
               </div>
 
               {!result.verified ? (
-                <p className="text-xs text-red-700 font-medium">{result.status}</p>
+                <p className="text-xs text-red-700 font-medium">
+                  {enumLabel(t, 'verifyStatus', result.status)}
+                </p>
               ) : null}
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs pt-2 border-t border-sand-200/80">
@@ -110,17 +116,21 @@ export default function VerifyStatement() {
                 <div>
                   <div className="text-ink-500">{t('verifyPage.entriesVerifiedLabel')}</div>
                   <div className="font-semibold text-ink-900 tabular-nums">
-                    {result.verified_count} / {result.entry_count}
+                    {formatNumber(result.verified_count)} / {formatNumber(result.entry_count)}
                   </div>
                 </div>
                 <div>
                   <div className="text-ink-500">{t('verifyPage.statusLabel')}</div>
-                  <div className="font-semibold text-ink-900">{result.settlement_status ?? '—'}</div>
+                  <div className="font-semibold text-ink-900">
+                    {result.settlement_status
+                      ? enumLabel(t, 'settlementStatus', result.settlement_status)
+                      : '—'}
+                  </div>
                 </div>
                 <div>
                   <div className="text-ink-500">{t('verifyPage.checkedAtLabel')}</div>
                   <div className="font-semibold text-ink-900 tabular-nums">
-                    {new Date(result.verified_at).toLocaleString('en-IN')}
+                    {formatDateTime(result.verified_at)}
                   </div>
                 </div>
                 <div className="sm:col-span-2">

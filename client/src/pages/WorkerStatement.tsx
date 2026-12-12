@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { useWorkerLedger } from '../api/workersAndAttendance';
 import { buildPdfLabelsDict, fetchReportPrintHtml } from '../api/reports';
 import { Badge, Button, Card, DateField, UpdatingBadge } from '../components/ui';
+import { formatDate, formatNumber, getActiveLanguage } from '../lib/format';
 import { formatINR } from '../lib/money';
 import { openAndPrintAsyncHtml } from '../lib/printHtml';
 import { useSeasonFilter } from '../lib/season';
@@ -73,11 +74,12 @@ export default function WorkerStatement() {
             variant="primary"
             leftIcon={<Printer className="w-4 h-4" aria-hidden="true" />}
             onClick={() => {
-              if (i18n.language === 'mr') {
+              const activeLang = getActiveLanguage(i18n.language);
+              if (activeLang === 'mr' || activeLang === 'hi') {
                 void openAndPrintAsyncHtml(
                   () =>
                     fetchReportPrintHtml(`/reports/worker/${worker.id}/print`, {
-                      lang: 'mr',
+                      lang: activeLang,
                       from: from || undefined,
                       to: to || undefined,
                       labels: buildPdfLabelsDict(t)
@@ -152,7 +154,7 @@ export default function WorkerStatement() {
               <div className="flex items-start justify-between gap-2 pb-1.5 border-b border-sand-200">
                 <span className="font-semibold text-ink-900 break-words">{row.description}</span>
                 <span className="text-xs text-ink-500 tabular-nums shrink-0">
-                  {new Date(row.date).toLocaleDateString('en-IN')}
+                  {formatDate(row.date)}
                 </span>
               </div>
               <div className="flex justify-between gap-2">
@@ -188,16 +190,16 @@ export default function WorkerStatement() {
               {entries.map((row) => (
                 <tr key={`${row.kind}-${row.id}`}>
                   <td className="py-2.5 px-3 tabular-nums whitespace-nowrap text-ink-700">
-                    {new Date(row.date).toLocaleDateString('en-IN')}
+                    {formatDate(row.date)}
                   </td>
                   <td className="py-2.5 px-3 text-ink-900">{row.description}</td>
                   <td className="py-2.5 px-3 text-right tabular-nums text-ink-700">
                     {row.kind === 'wage'
                       ? row.wage_type === 'hourly'
-                        ? `${row.hours_worked ?? 0}h`
+                        ? `${formatNumber(row.hours_worked ?? 0)}h`
                         : row.wage_type === 'piece'
-                          ? `${row.pieces ?? 0}`
-                          : `${row.day_fraction ?? 1}`
+                          ? formatNumber(row.pieces ?? 0)
+                          : formatNumber(row.day_fraction ?? 1)
                       : '—'}
                   </td>
                   <td className="py-2.5 px-3 text-right tabular-nums text-ink-700">

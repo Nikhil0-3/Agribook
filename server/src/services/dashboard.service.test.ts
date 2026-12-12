@@ -74,7 +74,7 @@ describe('Dashboard and Season Aggregation', () => {
     const cat = await ExpenseCategory.create({
       farm_id: farm._id,
       name: 'Seeds',
-      local_name: 'बियाणे',
+      names: { en: 'Seeds', mr: 'बियाणे', hi: 'बीज' },
       group: 'seeds'
     });
     const plot = await Plot.create({ farm_id: farm._id, name: 'Test Plot', area: 1, area_unit: 'acre' });

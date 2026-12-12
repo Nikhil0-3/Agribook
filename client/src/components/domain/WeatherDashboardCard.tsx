@@ -7,6 +7,7 @@ import {
   useWeatherCurrent,
   useWeatherForecast
 } from '../../api/weather';
+import { formatNumber } from '../../lib/format';
 import { Card } from '../ui';
 
 export interface WeatherDashboardCardProps {
@@ -81,7 +82,7 @@ export function WeatherDashboardCard({ compact = false }: WeatherDashboardCardPr
           {rainChance !== null ? (
             <span className="inline-flex items-center gap-1 rounded-chip bg-blue-50 px-2 py-0.5 text-xs font-semibold text-blue-600 tabular-nums shrink-0">
               <CloudRain className="w-3.5 h-3.5" aria-hidden="true" />
-              {t('weatherPage.rainChanceShort', { pct: rainChance })}
+              {t('weatherPage.rainChanceShort', { pct: formatNumber(rainChance) })}
             </span>
           ) : null}
         </div>
@@ -122,7 +123,7 @@ export function WeatherDashboardCard({ compact = false }: WeatherDashboardCardPr
             {rainChance !== null ? (
               <span className="inline-flex items-center gap-1 text-xs font-medium text-blue-600 tabular-nums">
                 <CloudRain className="w-3.5 h-3.5" aria-hidden="true" />
-                {t('weatherPage.rainChanceShort', { pct: rainChance })}
+                {t('weatherPage.rainChanceShort', { pct: formatNumber(rainChance) })}
               </span>
             ) : null}
           </div>

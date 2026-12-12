@@ -1,10 +1,19 @@
 import mongoose, { Schema, type InferSchemaType, type Model } from 'mongoose';
 
+const localizedNamesSchema = new Schema(
+  {
+    en: { type: String, default: '', trim: true },
+    mr: { type: String, default: '', trim: true },
+    hi: { type: String, default: '', trim: true }
+  },
+  { _id: false }
+);
+
 const expenseCategorySchema = new Schema(
   {
     farm_id: { type: Schema.Types.ObjectId, ref: 'Farm', default: null, index: true },
     name: { type: String, required: true, trim: true },
-    local_name: { type: String, default: '', trim: true },
+    names: { type: localizedNamesSchema, default: () => ({ en: '', mr: '', hi: '' }) },
     group: {
       type: String,
       enum: [

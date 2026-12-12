@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { ArrowLeft, BookOpen, Plus, ReceiptIndianRupee, TrendingUp } from 'lucide-react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
+import { pickLocalizedName } from '../lib/localizedNames';
 import { useCycleLedgers, useExpenses } from '../api/expensesAndLedger';
 import { useCycleDetail } from '../api/plotsAndCycles';
 import { useSales } from '../api/salesAndReceivables';
@@ -20,13 +21,14 @@ import {
   type TabItem,
   type TableColumn
 } from '../components/ui';
+import { formatDate, formatNumber } from '../lib/format';
 import { formatINR } from '../lib/money';
+import { enumLabel } from '../lib/enums';
 import { useAuthStore } from '../stores/authStore';
 
 export default function PartnerCycleView() {
   const { id } = useParams<{ id: string }>();
   const { t, i18n } = useTranslation();
-  const isMarathi = i18n.language === 'mr';
   const navigate = useNavigate();
   const user = useAuthStore((s) => s.user);
 
@@ -76,7 +78,7 @@ export default function PartnerCycleView() {
       {
         key: 'entry_date',
         header: t('ledger.colDate'),
-        render: (row) => new Date(row.entry_date).toLocaleDateString('en-IN')
+        render: (row) => formatDate(row.entry_date)
       },
       {
         key: 'narration',
@@ -147,8 +149,7 @@ export default function PartnerCycleView() {
     );
   }
 
-  const displayCrop =
-    isMarathi && cycle.crop_local_name ? cycle.crop_local_name : cycle.crop_name;
+  const displayCrop = pickLocalizedName(cycle.crop_names, i18n.language, cycle.crop_name);
 
   return (
     <div className="space-y-6">
@@ -166,7 +167,7 @@ export default function PartnerCycleView() {
         title={`${displayCrop}${cycle.variety ? ` (${cycle.variety})` : ''}`}
         subtitle={[
           cycle.plot_name,
-          `${cycle.area} ${cycle.plot_area_unit ?? 'guntha'}`,
+          `${cycle.area} ${enumLabel(t, 'areaUnit', cycle.plot_area_unit ?? 'guntha')}`,
           cycle.season_label
         ]
           .filter(Boolean)
@@ -182,7 +183,7 @@ export default function PartnerCycleView() {
             />
             <Badge tone="info">{t('partnerApp.shareBadge', { pct: sharePct })}</Badge>
             <Badge tone={cycle.status === 'settled' ? 'neutral' : 'success'}>
-              {cycle.status}
+              {enumLabel(t, 'cycleStatus', cycle.status)}
             </Badge>
             {!isSettled ? (
               <Button
@@ -269,10 +270,11 @@ export default function PartnerCycleView() {
               {expenses.map((exp) => {
                 const partnerAlloc = exp.allocations.find((a) => a.party_type === 'partner');
                 const paidByPartner = exp.paid_by_user_id === user?.id;
-                const catLabel =
-                  isMarathi && exp.category_local_name
-                    ? exp.category_local_name
-                    : exp.category_name || t('expensesPage.categoryLabel');
+                const catLabel = pickLocalizedName(
+                  exp.category_names,
+                  i18n.language,
+                  exp.category_name || t('expensesPage.categoryLabel')
+                );
 
                 return (
                   <Card key={exp.id} className="p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
@@ -299,7 +301,7 @@ export default function PartnerCycleView() {
                         <div className="text-sm text-ink-700">{exp.description}</div>
                       ) : null}
                       <div className="text-caption text-ink-500">
-                        {new Date(exp.expense_date).toLocaleDateString('en-IN')}
+                        {formatDate(exp.expense_date)}
                         {exp.bill_no ? ` • ${exp.bill_no}` : ''}
                       </div>
                     </div>
@@ -307,7 +309,9 @@ export default function PartnerCycleView() {
                       <div className="text-base font-bold text-ink-900 tabular-nums">
                         {formatINR(exp.amount_paise)}
                       </div>
-                      <div className="text-caption text-ink-500">{exp.paid_from}</div>
+                      <div className="text-caption text-ink-500">
+                        {enumLabel(t, 'paymentMode', exp.paid_from)}
+                      </div>
                     </div>
                   </Card>
                 );
@@ -339,7 +343,7 @@ export default function PartnerCycleView() {
                           {sale.buyer_name || sale.buyer_type}
                         </span>
                         <Badge tone={sale.payment_status === 'paid' ? 'success' : 'warning'}>
-                          {sale.payment_status}
+                          {enumLabel(t, 'paymentStatus', sale.payment_status)}
                         </Badge>
                         <Badge tone="info">
                           {t('partnerApp.yourShareBadge', {
@@ -349,7 +353,7 @@ export default function PartnerCycleView() {
                         </Badge>
                       </div>
                       <div className="text-caption text-ink-500">
-                        {new Date(sale.sale_date).toLocaleDateString('en-IN')} • {sale.quantity}{' '}
+                        {formatDate(sale.sale_date)} • {formatNumber(sale.quantity)}{' '}
                         {sale.unit} @ {formatINR(sale.rate_paise)}
                       </div>
                     </div>

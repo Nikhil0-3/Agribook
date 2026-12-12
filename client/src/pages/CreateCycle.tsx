@@ -24,6 +24,7 @@ import {
   notify
 } from '../components/ui';
 import { cn } from '../lib/cn';
+import { pickLocalizedName } from '../lib/localizedNames';
 import { useSeasonFilter } from '../lib/season';
 
 function addDaysYmd(ymd: string, days: number): string {
@@ -39,7 +40,7 @@ function todayYmd(): string {
 
 export default function CreateCycle() {
   const { id: routePlotId } = useParams<{ id: string }>();
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const navigate = useNavigate();
   const { season, withSeason } = useSeasonFilter();
 
@@ -85,7 +86,9 @@ export default function CreateCycle() {
     return crops.filter(
       (c) =>
         c.name.toLowerCase().includes(q) ||
-        c.local_name.toLowerCase().includes(q)
+        (c.names?.en ?? '').toLowerCase().includes(q) ||
+        (c.names?.mr ?? '').toLowerCase().includes(q) ||
+        (c.names?.hi ?? '').toLowerCase().includes(q)
     );
   }, [crops, cropSearch]);
 
@@ -224,8 +227,12 @@ export default function CreateCycle() {
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div>
-                        <div className="text-base font-semibold text-ink-900">{crop.local_name}</div>
-                        <div className="text-caption text-ink-500">{crop.name}</div>
+                        <div className="text-base font-semibold text-ink-900">
+                          {pickLocalizedName(crop.names, i18n.language, crop.name)}
+                        </div>
+                        {pickLocalizedName(crop.names, i18n.language, crop.name) !== crop.name ? (
+                          <div className="text-caption text-ink-500">{crop.name}</div>
+                        ) : null}
                       </div>
                       {isSelected ? (
                         <span className="w-5 h-5 rounded-full bg-brand-700 text-surface flex items-center justify-center shrink-0">
@@ -263,7 +270,7 @@ export default function CreateCycle() {
               <h2 className="text-lg font-semibold text-ink-900">{t('createCycle.step2Title')}</h2>
               {selectedCrop ? (
                 <p className="text-caption text-ink-500">
-                  {t('createCycle.selectedCrop')}: {selectedCrop.local_name} ({selectedCrop.name})
+                  {t('createCycle.selectedCrop')}: {pickLocalizedName(selectedCrop.names, i18n.language, selectedCrop.name)}
                 </p>
               ) : null}
             </div>
@@ -408,7 +415,7 @@ export default function CreateCycle() {
             <div className="grid grid-cols-2 gap-2 text-sm">
               <div className="text-ink-500">{t('createCycle.selectedCrop')}</div>
               <div className="font-medium text-ink-900">
-                {selectedCrop?.local_name} ({selectedCrop?.name})
+                {pickLocalizedName(selectedCrop?.names, i18n.language, selectedCrop?.name ?? '')}
               </div>
               <div className="text-ink-500">{t('createCycle.plotLabel')}</div>
               <div className="font-medium text-ink-900">{selectedPlotObj?.name}</div>

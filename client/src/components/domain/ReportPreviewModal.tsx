@@ -9,6 +9,7 @@ import {
   requestReportShareLink,
   toPrintHtmlPath
 } from '../../api/reports';
+import { getActiveLanguage, type AppLocale } from '../../lib/format';
 import { openAndPrintAsyncHtml, openAsyncUrl, printHtmlInIframe } from '../../lib/printHtml';
 import { Button, Modal, notify } from '../ui';
 
@@ -40,8 +41,8 @@ export interface ReportPreviewModalProps {
 
 export function ReportPreviewModal({ open, target, onClose }: ReportPreviewModalProps) {
   const { t, i18n } = useTranslation();
-  const lang: 'en' | 'mr' = i18n.language === 'mr' ? 'mr' : 'en';
-  const isMarathi = lang === 'mr';
+  const lang: AppLocale = getActiveLanguage(i18n.language);
+  const isPrintOnly = lang === 'mr' || lang === 'hi';
 
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const [blobUrl, setBlobUrl] = useState<string | null>(null);
@@ -74,9 +75,9 @@ export function ReportPreviewModal({ open, target, onClose }: ReportPreviewModal
       setPdfBlob(null);
       setPrintHtml('');
       try {
-        if (isMarathi) {
+        if (isPrintOnly) {
           const html = await fetchReportPrintHtml(toPrintHtmlPath(target.pdfPath), {
-            lang: 'mr',
+            lang,
             from: target.from,
             to: target.to,
             extraParams: target.extraParams,
@@ -134,7 +135,7 @@ export function ReportPreviewModal({ open, target, onClose }: ReportPreviewModal
       cancelled = true;
       if (createdUrl) URL.revokeObjectURL(createdUrl);
     };
-  }, [open, target, lang, isMarathi, t]);
+  }, [open, target, lang, isPrintOnly, t]);
 
   const handleDownload = () => {
     if (!pdfBlob || !target) return;
@@ -237,7 +238,7 @@ export function ReportPreviewModal({ open, target, onClose }: ReportPreviewModal
       size="lg"
     >
       <div className="space-y-4">
-        {isMarathi && !loading && !errorMsg && printHtml ? (
+        {isPrintOnly && !loading && !errorMsg && printHtml ? (
           <div className="rounded-card border border-brand-600/20 bg-brand-50/70 px-3 py-2 text-caption text-ink-700">
             {t('reportsPage.marathiPrintBanner')}
           </div>
@@ -251,10 +252,10 @@ export function ReportPreviewModal({ open, target, onClose }: ReportPreviewModal
             </div>
           ) : errorMsg ? (
             <div className="p-8 text-center space-y-2 text-red-600 text-sm">{errorMsg}</div>
-          ) : isMarathi && printHtml ? (
+          ) : isPrintOnly && printHtml ? (
             <iframe
               ref={iframeRef}
-              title={target?.title ?? 'Marathi Print View'}
+              title={target?.title ?? 'Print View'}
               srcDoc={printHtml}
               className="w-full h-[460px] bg-surface"
             />
@@ -269,7 +270,7 @@ export function ReportPreviewModal({ open, target, onClose }: ReportPreviewModal
 
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2 border-t border-sand-200">
           <div className="flex items-center gap-2 flex-wrap">
-            {isMarathi ? (
+            {isPrintOnly ? (
               <Button
                 variant="primary"
                 onClick={handlePrintHtml}

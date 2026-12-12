@@ -3,7 +3,8 @@ import { ChevronLeft, ChevronRight, Clock, IndianRupee, Share2 } from 'lucide-re
 import { useTranslation } from 'react-i18next';
 import { currentMonthKey, useWorkerMonthData } from '../api/workerApp';
 import { Badge, Button, Card, EmptyState, notify } from '../components/ui';
-import { formatDate, formatDateTime, formatINR, getDateLocale } from '../lib/format';
+import { formatDate, formatDateTime, formatINR } from '../lib/format';
+import { enumLabel } from '../lib/enums';
 import { useAuthStore } from '../stores/authStore';
 
 function shiftMonth(monthKey: string, delta: number): string {
@@ -64,10 +65,9 @@ export default function WorkerMoney() {
   };
 
   const formatPeriod = (from: string | null, to: string | null) => {
-    const loc = getDateLocale(i18n.language);
     if (!from && !to) return '—';
-    const f = from ? new Date(from).toLocaleDateString(loc, { day: 'numeric', month: 'short' }) : '';
-    const tStr = to ? new Date(to).toLocaleDateString(loc, { day: 'numeric', month: 'short' }) : '';
+    const f = from ? formatDate(from, { day: 'numeric', month: 'short' }, i18n.language) : '';
+    const tStr = to ? formatDate(to, { day: 'numeric', month: 'short' }, i18n.language) : '';
     if (f && tStr) return `${f} – ${tStr}`;
     return f || tStr;
   };
@@ -88,7 +88,7 @@ export default function WorkerMoney() {
       '',
       ...paymentEntries.map(
         (p) =>
-          `${new Date(p.date).toLocaleDateString('en-IN')} | ${paymentTypeLabel(p.payment_type)} | ${formatINR(p.paid_paise)} (${(p.mode ?? 'cash').toUpperCase()}) | ${t('workerApp.runningBalance')}: ${formatINR(p.running_balance_paise)}`
+          `${formatDate(p.date, undefined, i18n.language)} | ${paymentTypeLabel(p.payment_type)} | ${formatINR(p.paid_paise)} (${enumLabel(t, 'paymentMode', p.mode ?? 'cash')}) | ${t('workerApp.runningBalance')}: ${formatINR(p.running_balance_paise)}`
       )
     ];
     const text = lines.join('\n');
@@ -206,7 +206,9 @@ export default function WorkerMoney() {
                         <Badge tone={entry.payment_type === 'advance' ? 'warning' : 'success'}>
                           {paymentTypeLabel(entry.payment_type)}
                         </Badge>
-                        <Badge tone="neutral">{(entry.mode ?? 'cash').toUpperCase()}</Badge>
+                        <Badge tone="neutral">
+                          {enumLabel(t, 'paymentMode', entry.mode ?? 'cash')}
+                        </Badge>
                       </div>
                       <div className="text-[14px] text-ink-500">
                         {formatDate(entry.date, { day: 'numeric', month: 'short', year: 'numeric' }, i18n.language)}

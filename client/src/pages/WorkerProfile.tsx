@@ -8,7 +8,7 @@ import {
 } from '../components/domain/ResetCredentialsModal';
 import { DeviceSecuritySection } from '../components/domain/DeviceSecuritySection';
 import { Avatar, Button, Card, Input, notify } from '../components/ui';
-import { setAppLanguage } from '../lib/i18n';
+import { normalizeAppLanguage, setAppLanguage, type AppLanguage } from '../lib/i18n';
 import { formatINR } from '../lib/money';
 import { useAuthStore } from '../stores/authStore';
 
@@ -19,8 +19,8 @@ export default function WorkerProfile() {
   const updateProfile = useUpdateOwnProfile();
 
   const [phone, setPhone] = useState(user?.phone ?? '');
-  const [language, setLanguage] = useState<'mr' | 'en'>(
-    i18n.language === 'en' ? 'en' : 'mr'
+  const [language, setLanguage] = useState<AppLanguage>(
+    normalizeAppLanguage(user?.language ?? i18n.language)
   );
   const [resetOpen, setResetOpen] = useState(false);
 
@@ -109,7 +109,15 @@ export default function WorkerProfile() {
             <div className="text-[14px] font-medium text-ink-700">
               {t('workerApp.languageLabel')}
             </div>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-3 gap-2">
+              <Button
+                type="button"
+                variant={language === 'en' ? 'primary' : 'secondary'}
+                onClick={() => setLanguage('en')}
+                className="min-h-[48px]"
+              >
+                English
+              </Button>
               <Button
                 type="button"
                 variant={language === 'mr' ? 'primary' : 'secondary'}
@@ -120,11 +128,11 @@ export default function WorkerProfile() {
               </Button>
               <Button
                 type="button"
-                variant={language === 'en' ? 'primary' : 'secondary'}
-                onClick={() => setLanguage('en')}
+                variant={language === 'hi' ? 'primary' : 'secondary'}
+                onClick={() => setLanguage('hi')}
                 className="min-h-[48px]"
               >
-                {t('common.languageEnglish')}
+                हिंदी
               </Button>
             </div>
           </div>

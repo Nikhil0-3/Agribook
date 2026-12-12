@@ -14,7 +14,7 @@ import {
 import { Link, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { APP_NAME, APP_WHATSAPP_URL } from '../lib/brand';
-import { setAppLanguage } from '../lib/i18n';
+import { normalizeAppLanguage, setAppLanguage } from '../lib/i18n';
 import { getFirstAccessibleRoute } from '../lib/permissions';
 import {
   clearPrefetchedBiometricLoginOptions,
@@ -48,7 +48,8 @@ export default function LandingPage() {
   );
   const [biometricBusy, setBiometricBusy] = useState(false);
 
-  const isMarathi = i18n.language === 'mr';
+  const currentLang = normalizeAppLanguage(i18n.language);
+  const isDevanagari = currentLang === 'mr' || currentLang === 'hi';
   const currentYear = new Date().getFullYear();
 
   useEffect(() => {
@@ -116,16 +117,13 @@ export default function LandingPage() {
     const title = `${APP_NAME} — ${t('landing.heroHeadline')}`;
     const desc = t('landing.seoDescription');
     document.title = title;
-    document.documentElement.lang = isMarathi ? 'mr-IN' : 'en';
+    document.documentElement.lang =
+      currentLang === 'mr' ? 'mr-IN' : currentLang === 'hi' ? 'hi-IN' : 'en';
     setMetaTag('meta[name="description"]', 'name', 'description', desc);
     setMetaTag('meta[property="og:title"]', 'property', 'og:title', title);
     setMetaTag('meta[property="og:description"]', 'property', 'og:description', desc);
     setMetaTag('meta[name="twitter:card"]', 'name', 'twitter:card', 'summary');
-  }, [isMarathi, t]);
-
-  const toggleLanguage = () => {
-    void setAppLanguage(isMarathi ? 'en' : 'mr');
-  };
+  }, [currentLang, t]);
 
   const proofMetrics = [
     {
@@ -230,29 +228,44 @@ export default function LandingPage() {
     <div className="min-h-screen bg-sand-50 text-ink-900 flex flex-col">
       {/* Top Bar */}
       <header className="w-full bg-sand-50">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 min-w-0">
+        <div className="max-w-6xl mx-auto px-3 sm:px-6 h-16 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
             <img
               src="/brand/logo-mark.png"
               alt={APP_NAME}
               width={32}
               height={32}
-              className="w-8 h-8 object-contain shrink-0"
+              className="w-7 h-7 sm:w-8 sm:h-8 object-contain shrink-0"
             />
-            <span className="font-bold text-lg tracking-tight text-ink-900 truncate">
+            <span className="font-bold text-base sm:text-lg tracking-tight text-ink-900 truncate">
               {APP_NAME}
             </span>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={toggleLanguage}
-              className="inline-flex items-center gap-1.5 rounded-chip bg-sand-100 hover:bg-sand-200/70 px-3.5 py-2 min-h-[44px] text-sm font-medium text-ink-700 transition-colors cursor-pointer"
-            >
-              <Globe className="w-4 h-4 text-brand-700" aria-hidden="true" />
-              <span>{isMarathi ? 'English' : 'मराठी'}</span>
-            </button>
+          <div
+            className="flex items-center gap-0.5 rounded-chip border border-sand-200 bg-sand-100 p-0.5 shrink-0"
+            role="group"
+            aria-label={t('ui.toggleLanguageLabel')}
+          >
+            {([
+              { code: 'en', label: 'English' },
+              { code: 'mr', label: 'मराठी' },
+              { code: 'hi', label: 'हिंदी' }
+            ] as const).map((opt) => (
+              <button
+                key={opt.code}
+                type="button"
+                aria-pressed={currentLang === opt.code}
+                onClick={() => void setAppLanguage(opt.code)}
+                className={`min-h-[44px] px-2 sm:px-3 rounded-chip text-xs sm:text-sm font-medium transition-colors cursor-pointer ${
+                  currentLang === opt.code
+                    ? 'bg-brand-700 text-white'
+                    : 'text-ink-700 hover:bg-sand-200/70'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
           </div>
         </div>
       </header>
@@ -266,7 +279,7 @@ export default function LandingPage() {
               <div className="lg:col-span-6 space-y-5 min-w-0 relative z-10">
                 <h1
                   className={`text-[44px] lg:text-[56px] font-bold text-ink-900 break-words ${
-                    isMarathi
+                    isDevanagari
                       ? 'leading-[1.25] tracking-normal'
                       : 'leading-[1.1] tracking-[-0.02em]'
                   }`}

@@ -67,7 +67,7 @@ describe('WebAuthn biometric unlock and Web Push daily reminder rules', () => {
       Plot.create({ farm_id: farm._id, name: 'Plot 1', area: 1, area_unit: 'acre' }),
       ExpenseCategory.create({
         name: 'Fertilizer',
-        local_name: 'खते',
+        names: { en: 'Fertilizer', mr: 'खते', hi: 'खाद' },
         group: 'nutrition',
         is_active: true
       })

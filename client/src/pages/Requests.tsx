@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { CheckCircle2, ClipboardCheck, Plus, Undo2, XCircle } from 'lucide-react';
 import { useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
+import { pickLocalizedName } from '../lib/localizedNames';
 import {
   useApproveRequest,
   useRejectRequest,
@@ -26,7 +27,9 @@ import {
   notify,
   type TabItem
 } from '../components/ui';
+import { formatDateTime } from '../lib/format';
 import { formatINR } from '../lib/money';
+import { enumLabel } from '../lib/enums';
 import { useAuthStore } from '../stores/authStore';
 
 function statusTone(status: RequestStatus) {
@@ -45,7 +48,6 @@ function statusTone(status: RequestStatus) {
 
 export default function Requests() {
   const { t, i18n } = useTranslation();
-  const isMarathi = i18n.language === 'mr';
   const [searchParams, setSearchParams] = useSearchParams();
   const user = useAuthStore((s) => s.user);
   const isOwner = user?.role === 'owner' || user?.role === 'superadmin';
@@ -132,10 +134,9 @@ export default function Requests() {
       typeof p.amount_paise === 'number' ? p.amount_paise : Number(p.amount_paise || 0);
     const desc = typeof p.description === 'string' ? p.description : '';
     const reason = typeof p.reason === 'string' ? p.reason : '';
-    const catLabel =
-      isMarathi && reqItem.category_local_name
-        ? reqItem.category_local_name
-        : reqItem.category_name;
+    const catLabel = reqItem.category_name
+      ? pickLocalizedName(reqItem.category_names, i18n.language, reqItem.category_name)
+      : null;
 
     return (
       <div className="space-y-1 text-sm text-ink-700">
@@ -227,9 +228,12 @@ export default function Requests() {
                   <div className="space-y-1 min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
                       <Badge tone="info">
-                        {item.entity_type} • {item.action}
+                        {enumLabel(t, 'requestEntity', item.entity_type)} •{' '}
+                        {enumLabel(t, 'requestAction', item.action)}
                       </Badge>
-                      <Badge tone={statusTone(item.status)}>{item.status}</Badge>
+                      <Badge tone={statusTone(item.status)}>
+                        {enumLabel(t, 'requestStatus', item.status)}
+                      </Badge>
                       {item.crop_name ? (
                         <span className="text-sm font-semibold text-ink-900">
                           {item.crop_name}
@@ -242,7 +246,7 @@ export default function Requests() {
                     <div className="text-caption text-ink-500">
                       {t('requests.requestedBy', {
                         name: item.requester_name ?? t('common.partnerRole'),
-                        date: new Date(item.requested_at).toLocaleString('en-IN')
+                        date: formatDateTime(item.requested_at)
                       })}
                     </div>
                   </div>

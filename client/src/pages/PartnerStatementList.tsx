@@ -15,6 +15,7 @@ import {
   UpdatingBadge,
   type TableColumn
 } from '../components/ui';
+import { formatDate } from '../lib/format';
 import { formatINR } from '../lib/money';
 
 export default function PartnerStatementList() {
@@ -53,7 +54,7 @@ export default function PartnerStatementList() {
       {
         key: 'entry_date',
         header: t('ledger.colDate'),
-        render: (row) => new Date(row.entry_date).toLocaleDateString('en-IN')
+        render: (row) => formatDate(row.entry_date)
       },
       {
         key: 'narration',

@@ -28,6 +28,7 @@ import { useTranslation } from 'react-i18next';
 import { useFocusTrap } from '../../hooks/useFocusTrap';
 import { useMediaQuery } from '../../hooks/useMediaQuery';
 import { cn } from '../../lib/cn';
+import { enumLabel } from '../../lib/enums';
 import { getVisibleNavItems, type NavIconKey } from '../../lib/nav';
 import type { Capability } from '../../lib/permissions';
 import { prefetchRouteData } from '../../lib/routePrefetch';
@@ -272,7 +273,9 @@ export function AppShell({
                   <Avatar name={user.name || user.phone} size="sm" />
                   <div className="min-w-0">
                     <div className="text-sm font-medium text-ink-900 truncate">{user.name}</div>
-                    <div className="text-caption text-ink-500 capitalize truncate">{user.role}</div>
+                    <div className="text-caption text-ink-500 truncate">
+                      {enumLabel(t, 'role', user.role)}
+                    </div>
                   </div>
                 </div>
                 <IconButton

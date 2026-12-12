@@ -2,6 +2,7 @@ import type { Request } from 'express';
 import mongoose from 'mongoose';
 import Attendance from '../db/models/Attendance.js';
 import ChangeRequest from '../db/models/ChangeRequest.js';
+import Crop from '../db/models/Crop.js';
 import CropCycle from '../db/models/CropCycle.js';
 import Expense from '../db/models/Expense.js';
 import MandiPrice from '../db/models/MandiPrice.js';
@@ -31,7 +32,7 @@ interface CategoryAggRow {
   _id: mongoose.Types.ObjectId | null;
   total: number;
   category_name: string;
-  local_name: string;
+  names: { en?: string; mr?: string; hi?: string } | null;
 }
 
 interface MonthlyAggRow {
@@ -45,6 +46,7 @@ interface PopulatedPlotRef {
 
 interface PopulatedCycleRef {
   _id?: mongoose.Types.ObjectId;
+  crop_id?: mongoose.Types.ObjectId;
   crop_name?: string;
   season_label?: string;
   status?: string;
@@ -193,7 +195,7 @@ export async function getDashboardSummary(req: Request) {
                 _id: 1,
                 total: 1,
                 category_name: { $ifNull: [{ $arrayElemAt: ['$_cat.name', 0] }, 'Other'] },
-                local_name: { $ifNull: [{ $arrayElemAt: ['$_cat.local_name', 0] }, ''] }
+                names: { $ifNull: [{ $arrayElemAt: ['$_cat.names', 0] }, null] }
               }
             },
             { $sort: { total: -1 } }
@@ -287,7 +289,7 @@ export async function getDashboardSummary(req: Request) {
       status: { $ne: 'void' },
       safe_harvest_date: { $gt: todayMidnight }
     })
-      .populate('cycle_id', 'crop_name status')
+      .populate('cycle_id', 'crop_name crop_id status')
       .sort({ safe_harvest_date: 1 })
       .lean(),
     MarketSyncRun.findOne().sort({ started_at: -1 }).lean(),
@@ -404,6 +406,24 @@ export async function getDashboardSummary(req: Request) {
     if (due > 0) workersDuePaise += due;
   }
 
+  const cropIdsSet = new Set<string>();
+  for (const c of scopedCyclesList) {
+    if (c.crop_id) cropIdsSet.add(c.crop_id.toString());
+  }
+  for (const spray of activeSprayDocs) {
+    const cycleRef = spray.cycle_id as PopulatedCycleRef | null | undefined;
+    if (cycleRef?.crop_id) cropIdsSet.add(cycleRef.crop_id.toString());
+  }
+  const cropDocsForNames =
+    cropIdsSet.size > 0
+      ? await Crop.find({ _id: { $in: Array.from(cropIdsSet) } })
+          .select('names')
+          .lean()
+      : [];
+  const cropNamesMap = new Map(
+    cropDocsForNames.map((cd) => [cd._id.toString(), cd.names ?? null])
+  );
+
   const cycleExpMap = new Map(cycleExpenseRows.map((r) => [r._id.toString(), r.total]));
   const cycleSaleMap = new Map(
     cycleSaleRows.map((r) => [r._id.toString(), { net: r.total_net, kg: r.total_kg }])
@@ -416,6 +436,7 @@ export async function getDashboardSummary(req: Request) {
     return {
       id: cid,
       crop_name: c.crop_name,
+      crop_names: c.crop_id ? cropNamesMap.get(c.crop_id.toString()) ?? null : null,
       plot_name: (c.plot_id as PopulatedPlotRef | null | undefined)?.name ?? null,
       season_label: c.season_label,
       status: c.status,
@@ -439,6 +460,7 @@ export async function getDashboardSummary(req: Request) {
     {
       cycle_id: string;
       crop_name: string;
+      crop_names: { en?: string; mr?: string; hi?: string } | null;
       chemical_name: string;
       safe_harvest_date: string;
       days_remaining: number;
@@ -454,6 +476,7 @@ export async function getDashboardSummary(req: Request) {
       phiMap.set(cid, {
         cycle_id: cid,
         crop_name: cycleRef?.crop_name ?? '',
+        crop_names: cycleRef?.crop_id ? cropNamesMap.get(cycleRef.crop_id.toString()) ?? null : null,
         chemical_name: spray.chemical_name,
         safe_harvest_date: safeYmd,
         days_remaining: computePhiCountdownDays(spray.safe_harvest_date, todayMidnight)
@@ -545,7 +568,7 @@ export async function getDashboardSummary(req: Request) {
     expense_by_category: categoryAgg.map((c) => ({
       category_id: c._id ? String(c._id) : null,
       category_name: c.category_name,
-      local_name: c.local_name,
+      names: c.names ?? { en: c.category_name, mr: '', hi: '' },
       total_paise: c.total
     })),
     monthly_spend: monthlyAgg.map((m) => ({

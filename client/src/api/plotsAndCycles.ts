@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import type { LocalizedNamesMap } from '../lib/localizedNames';
 import { apiClient } from './client';
 
 export interface ApiEnvelope<T> {
@@ -64,7 +65,7 @@ export interface PlotDetail extends Omit<PlotItem, 'active_cycle'> {
 export interface CropMasterItem {
   id: string;
   name: string;
-  local_name: string;
+  names: LocalizedNamesMap;
   default_mode: 'batch' | 'orchard';
   sale_unit: 'kg' | 'quintal' | 'dozen' | 'tonne';
   is_perennial: boolean;
@@ -78,6 +79,7 @@ export interface CycleListItem {
   plot_area_unit: string | null;
   crop_id: string | null;
   crop_name: string;
+  crop_names?: LocalizedNamesMap | null;
   variety: string;
   mode: 'batch' | 'orchard';
   season_label: string;
@@ -146,7 +148,7 @@ export interface OrchardSummaryData {
 export interface CostBreakdownItem {
   category_id: string;
   category_name: string;
-  local_name: string;
+  names: LocalizedNamesMap | null;
   group: string;
   total_paise: number;
   count: number;
@@ -164,7 +166,7 @@ export interface CycleActivityItem {
 
 export interface CycleDetail extends CycleListItem {
   plot_village: string | null;
-  crop_local_name: string | null;
+  crop_names: LocalizedNamesMap | null;
   crop_sale_unit: string | null;
   notes: string;
   summary: CycleSummary;

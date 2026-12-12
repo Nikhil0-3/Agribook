@@ -67,6 +67,7 @@ export interface SessionResponse {
     role: UserRole;
     name: string;
     language: string;
+    use_english_numerals: boolean;
     farm_id: string | null;
     must_change_pin: boolean;
     village?: string;
@@ -242,7 +243,8 @@ export async function issueSessionForUser(
       phone: user.phone,
       role,
       name: user.name,
-      language: user.language,
+      language: user.language || 'en',
+      use_english_numerals: Boolean(user.use_english_numerals),
       farm_id: farmId,
       must_change_pin: Boolean(user.must_change_pin),
       village: user.village,
@@ -855,6 +857,8 @@ export async function getAuthContext(userId: string) {
     user: {
       ...user,
       id,
+      language: user.language || 'en',
+      use_english_numerals: Boolean(user.use_english_numerals),
       farm_id: farmId,
       must_change_pin: Boolean(user.must_change_pin),
       last_reset: resetMap.get(id) ?? null

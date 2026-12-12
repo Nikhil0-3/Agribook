@@ -86,7 +86,7 @@ function buildSearchQuery(rawQuery: string, hintDistrict?: string): string {
 function hydrateCachedNominatimDoc(doc: {
   _id: unknown;
   name: string;
-  name_local?: string;
+  names?: { en?: string; mr?: string; hi?: string } | null;
   district?: string;
   subdistrict?: string;
   state?: string;
@@ -108,7 +108,11 @@ function hydrateCachedNominatimDoc(doc: {
     lgd_code: null,
     name: doc.name,
     exact_name: doc.name,
-    name_local: doc.name_local ?? '',
+    names: {
+      en: doc.names?.en ?? doc.name,
+      mr: doc.names?.mr ?? '',
+      hi: doc.names?.hi ?? ''
+    },
     district: doc.district ?? '',
     subdistrict: doc.subdistrict ?? '',
     state: doc.state ?? 'Maharashtra',
@@ -185,7 +189,7 @@ export async function lookupNominatimVillage(
         logger.info({ q: normQuery, search_query: searchQuery, hit: false }, 'Nominatim returned no match');
         await Village.create({
           name: query.trim(),
-          name_local: '',
+          names: { en: query.trim(), mr: '', hi: '' },
           aliases: Array.from(new Set([normQuery, searchQueryNorm].filter(Boolean))),
           district: hintDistrict ?? '',
           subdistrict: '',
@@ -221,7 +225,7 @@ export async function lookupNominatimVillage(
 
       const saved = await Village.create({
         name: resolvedName,
-        name_local: '',
+        names: { en: resolvedName, mr: '', hi: '' },
         aliases: aliasSet,
         district,
         subdistrict,

@@ -18,7 +18,6 @@
     "lint": "npm --prefix server run lint && npm --prefix client run lint && npm run check:i18n",
     "test": "npm --prefix server run test",
     "test:watch": "npm --prefix server run test:watch",
-    "prepare": "husky",
     "docs:api": "npx --prefix server tsx scripts/generate-api-docs.ts",
     "test:e2e": "playwright test tests/e2e/flows.spec.ts",
     "test:a11y": "playwright test tests/e2e/a11y.spec.ts",

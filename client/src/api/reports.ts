@@ -1,5 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import type { TFunction } from 'i18next';
+import { isEnglishNumeralsPreferred, type AppLocale } from '../lib/format';
+import type { LocalizedNamesMap } from '../lib/localizedNames';
 import { apiClient } from './client';
 import type { ApiEnvelope } from './plotsAndCycles';
 
@@ -7,7 +9,7 @@ export interface CyclePnlReport {
   cycle: {
     id: string;
     crop_name: string;
-    crop_local_name: string | null;
+    crop_names: LocalizedNamesMap | null;
     variety: string;
     season_label: string;
     mode: string;
@@ -47,7 +49,7 @@ export interface CyclePnlReport {
   expenses_by_category: Array<{
     category_id: string;
     category_name: string;
-    local_name: string;
+    names: LocalizedNamesMap | null;
     group: string;
     total_paise: number;
     share_pct: number;
@@ -114,7 +116,7 @@ export interface CategorySpendReport {
   categories: Array<{
     category_id: string;
     category_name: string;
-    local_name: string;
+    names: LocalizedNamesMap | null;
     group: string;
     total_paise: number;
     share_pct: number;
@@ -340,7 +342,7 @@ export interface BankIncomeReport {
   cycles: Array<{
     id: string;
     crop_name: string;
-    crop_local_name: string;
+    crop_names: LocalizedNamesMap | null;
     plot_name: string;
     area: number;
     area_unit: string;
@@ -354,7 +356,7 @@ export interface BankIncomeReport {
   costs_by_category: Array<{
     category_id: string;
     category_name: string;
-    local_name: string;
+    names: LocalizedNamesMap | null;
     group: string;
     total_paise: number;
     share_pct: number;
@@ -416,6 +418,7 @@ export interface SeasonComparisonReport {
   }>;
   summary_sentence: string;
   summary_sentence_mr: string;
+  summary_sentence_hi?: string;
 }
 
 export function useVerifyStatementHash(hash?: string) {
@@ -486,7 +489,7 @@ export function useSeasonComparisonReport(
 export async function fetchReportPrintHtml(
   printPath: string,
   options: {
-    lang: 'en' | 'mr';
+    lang: AppLocale;
     from?: string;
     to?: string;
     extraParams?: Record<string, string | undefined>;
@@ -497,6 +500,7 @@ export async function fetchReportPrintHtml(
     responseType: 'text',
     params: {
       lang: options.lang,
+      english_numerals: isEnglishNumeralsPreferred() ? '1' : '0',
       ...(options.from ? { from: options.from } : {}),
       ...(options.to ? { to: options.to } : {}),
       ...(options.extraParams ?? {}),
@@ -509,7 +513,7 @@ export async function fetchReportPrintHtml(
 export async function fetchReportPdfBlob(
   pdfPath: string,
   options: {
-    lang: 'en' | 'mr';
+    lang: AppLocale;
     from?: string;
     to?: string;
     extraParams?: Record<string, string | undefined>;
@@ -534,7 +538,7 @@ export async function fetchReportPdfBlob(
 export async function requestReportShareLink(payload: {
   type: 'cycle' | 'partner' | 'worker' | 'receivables';
   entity_id?: string;
-  lang: 'en' | 'mr';
+  lang: AppLocale;
   from?: string;
   to?: string;
 }): Promise<string> {
@@ -551,7 +555,7 @@ export function buildWhatsappShareHref(message: string): string {
 
 export async function fetchSettlementReceiptHtml(
   partnershipId: string,
-  options: { lang: 'en' | 'mr'; settlement_id?: string }
+  options: { lang: AppLocale; settlement_id?: string }
 ): Promise<string> {
   const res = await apiClient.get<string>(
     `/reports/settlement-receipt/${partnershipId}/print`,
@@ -559,6 +563,7 @@ export async function fetchSettlementReceiptHtml(
       responseType: 'text',
       params: {
         lang: options.lang,
+        english_numerals: isEnglishNumeralsPreferred() ? '1' : '0',
         ...(options.settlement_id ? { settlement_id: options.settlement_id } : {})
       }
     }
@@ -568,7 +573,7 @@ export async function fetchSettlementReceiptHtml(
 
 export async function fetchSettlementReceiptPdfBlob(
   partnershipId: string,
-  options: { lang: 'en' | 'mr'; settlement_id?: string; download?: boolean }
+  options: { lang: AppLocale; settlement_id?: string; download?: boolean }
 ): Promise<Blob> {
   const res = await apiClient.get<Blob>(
     `/reports/settlement-receipt/${partnershipId}/pdf`,

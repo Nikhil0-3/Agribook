@@ -82,7 +82,7 @@ const createUserSchema = z.object({
   pin: z.string().trim().regex(/^\d{4}$/, 'PIN must be 4 digits').optional(),
   birth_year: z.coerce.number().int().min(1920).max(2020).nullable().optional(),
   role: z.enum(['superadmin', 'owner', 'partner', 'worker', 'manager']),
-  language: z.enum(['mr', 'hi', 'en']).optional().default('mr'),
+  language: z.enum(['mr', 'hi', 'en']).optional().default('en'),
   farm_id: z.string().trim().nullable().optional()
 });
 
@@ -419,7 +419,8 @@ router.post(
 
 const patchSelfProfileSchema = z.object({
   phone: z.string().trim().min(4, 'Valid phone is required').optional(),
-  language: z.enum(['mr', 'hi', 'en']).optional()
+  language: z.enum(['mr', 'hi', 'en']).optional(),
+  use_english_numerals: z.boolean().optional()
 });
 
 router.get(
@@ -443,7 +444,11 @@ router.patch(
       throw new AppError(404, 'NOT_FOUND', 'User not found');
     }
 
-    const before = { phone: target.phone, language: target.language };
+    const before = {
+      phone: target.phone,
+      language: target.language,
+      use_english_numerals: Boolean(target.use_english_numerals)
+    };
     if (body.phone !== undefined && body.phone !== target.phone) {
       const conflict = await User.findOne({
         farm_id: target.farm_id,
@@ -462,6 +467,9 @@ router.patch(
     if (body.language !== undefined) {
       target.language = body.language;
     }
+    if (body.use_english_numerals !== undefined) {
+      target.use_english_numerals = body.use_english_numerals;
+    }
 
     await target.save();
     await recordAudit({
@@ -471,7 +479,11 @@ router.patch(
       entity: 'users',
       entityId: target._id.toString(),
       before,
-      after: { phone: target.phone, language: target.language },
+      after: {
+        phone: target.phone,
+        language: target.language,
+        use_english_numerals: Boolean(target.use_english_numerals)
+      },
       source: scope.role,
       ip: req.ip,
       userAgent: req.get('user-agent') ?? ''

@@ -7,6 +7,7 @@ import {
   useRecordSaleReceipt
 } from '../../api/salesAndReceivables';
 import { useCapability } from '../../hooks/useCapability';
+import { formatDate } from '../../lib/format';
 import { formatINR } from '../../lib/money';
 import {
   Badge,
@@ -203,7 +204,7 @@ export function ReceivablesSection() {
                     <div className="min-w-0">
                       <div className="font-medium text-ink-900 truncate">
                         {s.crop_name ?? 'Sale'} •{' '}
-                        {new Date(s.sale_date).toLocaleDateString('en-IN')}
+                        {formatDate(s.sale_date)}
                       </div>
                       <div className="text-caption text-ink-500 tabular-nums">
                         {formatINR(s.outstanding_paise)} / {formatINR(s.net_paise)}

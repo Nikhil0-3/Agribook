@@ -217,7 +217,11 @@ export function useWorkerDayQuery() {
 
 export function useUpdateOwnProfile() {
   return useMutation({
-    mutationFn: async (payload: { phone?: string; language?: 'mr' | 'en' }) => {
+    mutationFn: async (payload: {
+      phone?: string;
+      language?: 'en' | 'mr' | 'hi';
+      use_english_numerals?: boolean;
+    }) => {
       const res = await apiClient.patch<
         ApiEnvelope<{
           user: AuthUser;

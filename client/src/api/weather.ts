@@ -1,4 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { formatNumber } from '../lib/format';
+import type { LocalizedNamesMap } from '../lib/localizedNames';
 import { apiClient } from './client';
 import type { ApiEnvelope } from './plotsAndCycles';
 
@@ -24,7 +26,7 @@ export interface SavedPlaceItem {
 
 export interface PlaceSearchResult {
   name: string;
-  name_local?: string;
+  names?: LocalizedNamesMap;
   district: string;
   subdistrict?: string;
   state: string;
@@ -128,7 +130,7 @@ export function formatWeatherNumber(val: number | null | undefined, suffix = '')
   if (val === null || val === undefined || !Number.isFinite(val) || val <= -990) {
     return '-';
   }
-  return `${val}${suffix}`;
+  return `${formatNumber(val)}${suffix}`;
 }
 
 export function usePlaces(enabled = true) {

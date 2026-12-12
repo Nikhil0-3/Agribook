@@ -18,6 +18,8 @@ import {
   fetchSettlementReceiptPdfBlob
 } from '../../api/reports';
 import { useCapability } from '../../hooks/useCapability';
+import { enumLabel } from '../../lib/enums';
+import { formatDate, getActiveLanguage } from '../../lib/format';
 import { formatINR } from '../../lib/money';
 import { openAndPrintAsyncHtml } from '../../lib/printHtml';
 import { useSeasonFilter } from '../../lib/season';
@@ -186,7 +188,7 @@ function PartnershipLedgerView({ statement, cycleId, isSettled }: PartnershipLed
     void openAndPrintAsyncHtml(
       () =>
         fetchSettlementReceiptHtml(statement.partnership.id, {
-          lang: i18n.language === 'mr' ? 'mr' : 'en',
+          lang: getActiveLanguage(i18n.language),
           settlement_id: settlementId
         }),
       { loadingMessage: t('reportsPage.generatingPreview') }
@@ -224,7 +226,7 @@ function PartnershipLedgerView({ statement, cycleId, isSettled }: PartnershipLed
       header: t('ledger.colDate'),
       render: (row) => (
         <span className="tabular-nums whitespace-nowrap">
-          {new Date(row.entry_date).toLocaleDateString('en-IN')}
+          {formatDate(row.entry_date)}
         </span>
       )
     },
@@ -393,13 +395,13 @@ function PartnershipLedgerView({ statement, cycleId, isSettled }: PartnershipLed
                     <span className="font-semibold text-ink-900 tabular-nums">
                       {formatINR(s.amount_paise)}
                     </span>
-                    <Badge tone="neutral">{s.mode.toUpperCase()}</Badge>
+                    <Badge tone="neutral">{enumLabel(t, 'paymentMode', s.mode)}</Badge>
                     <Badge tone={s.settlement_status === 'attested' ? 'success' : 'warning'}>
-                      {s.settlement_status}
+                      {enumLabel(t, 'settlementStatus', s.settlement_status)}
                     </Badge>
                   </div>
                   <div className="text-caption text-ink-500">
-                    {new Date(s.settled_at).toLocaleDateString('en-IN')}
+                    {formatDate(s.settled_at)}
                     {s.note ? ` • ${s.note}` : ''}
                     {` • Rem: ${formatINR(Math.abs(s.balance_after_paise))}`}
                   </div>
@@ -446,9 +448,9 @@ function PartnershipLedgerView({ statement, cycleId, isSettled }: PartnershipLed
                 <div className="min-w-0 space-y-0.5">
                   <div className="flex items-center gap-2 flex-wrap">
                     <Badge tone={adv.kind === 'advance' ? 'warning' : 'success'}>
-                      {adv.kind}
+                      {enumLabel(t, 'advanceKind', adv.kind)}
                     </Badge>
-                    <Badge tone="neutral">{adv.mode.toUpperCase()}</Badge>
+                    <Badge tone="neutral">{enumLabel(t, 'paymentMode', adv.mode)}</Badge>
                     {adv.status === 'reversed' ? (
                       <Badge tone="warning">{t('expensesPage.reversedBadge')}</Badge>
                     ) : null}
@@ -458,7 +460,7 @@ function PartnershipLedgerView({ statement, cycleId, isSettled }: PartnershipLed
                     {adv.note ? <span className="text-ink-900">{adv.note}</span> : null}
                   </div>
                   <div className="text-caption text-ink-500">
-                    {new Date(adv.advance_date).toLocaleDateString('en-IN')}
+                    {formatDate(adv.advance_date)}
                     {adv.reversal_reason ? ` • ${adv.reversal_reason}` : ''}
                   </div>
                 </div>
@@ -514,7 +516,7 @@ function PartnershipLedgerView({ statement, cycleId, isSettled }: PartnershipLed
               <ListCard
                 key={row.id}
                 title={row.narration}
-                subtitle={new Date(row.entry_date).toLocaleDateString('en-IN')}
+                subtitle={formatDate(row.entry_date)}
                 value={formatINR(row.running_balance_paise)}
                 badge={
                   row.is_reversal ? (

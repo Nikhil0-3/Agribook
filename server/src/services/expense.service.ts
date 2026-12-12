@@ -1367,7 +1367,9 @@ export async function previewExpenseCsvImport(
 
   const catLookup = new Map<string, (typeof categories)[number]>();
   for (const cat of categories) {
-    const names = [cat.name, cat.local_name].filter(Boolean);
+    const names = [cat.name, cat.names?.en, cat.names?.mr, cat.names?.hi].filter(
+      (n): n is string => Boolean(n && n.trim())
+    );
     for (const n of names) {
       const key = n.trim().toLowerCase();
       if (!catLookup.has(key) || cat.farm_id !== null) {

@@ -9,6 +9,7 @@ import Notification from '../db/models/Notification.js';
 import Sale from '../db/models/Sale.js';
 import User from '../db/models/User.js';
 import { AppError } from '../utils/errors.js';
+import { formatLocaleMoney, toLocaleDigits } from '../utils/localeFormat.js';
 import { recordAudit } from './auditService.js';
 import { sendPushAlertToUser } from './push.service.js';
 
@@ -507,8 +508,9 @@ export async function sendMonthlyOwnerSummaries(monthYm?: string): Promise<{
   for (const farm of farms) {
     if (!farm.owner_user_id) continue;
     const ownerId = farm.owner_user_id.toString();
-    const ownerDoc = await User.findById(ownerId).select('language').lean();
-    const lang = ownerDoc?.language ?? farm.language ?? 'mr';
+    const ownerDoc = await User.findById(ownerId).select('language use_english_numerals').lean();
+    const lang = (ownerDoc?.language ?? farm.language ?? 'en') as 'en' | 'mr' | 'hi';
+    const englishNumerals = ownerDoc?.use_english_numerals ?? false;
 
     const [expAgg, saleAgg] = await Promise.all([
       Expense.aggregate<{ total: number }>([
@@ -536,20 +538,25 @@ export async function sendMonthlyOwnerSummaries(monthYm?: string): Promise<{
     const expPaise = expAgg[0]?.total ?? 0;
     const revPaise = saleAgg[0]?.total ?? 0;
     const netPaise = revPaise - expPaise;
-    const expRs = Math.round(expPaise / 100).toLocaleString('en-IN');
-    const revRs = Math.round(revPaise / 100).toLocaleString('en-IN');
-    const netRs = Math.round(netPaise / 100).toLocaleString('en-IN');
+    const expStr = formatLocaleMoney(expPaise, lang, englishNumerals);
+    const revStr = formatLocaleMoney(revPaise, lang, englishNumerals);
+    const netStr = formatLocaleMoney(netPaise, lang, englishNumerals);
+    const ymStr = toLocaleDigits(targetYm, lang, englishNumerals);
 
     const reportPath = `/reports?month=${encodeURIComponent(targetYm)}&year=${yStr}&mode=monthly`;
     const fullReportUrl = baseAppUrl ? `${baseAppUrl}${reportPath}` : reportPath;
     const title =
       lang === 'mr'
-        ? `${farm.name}: ${targetYm} मासिक सारांश`
-        : `${farm.name} monthly summary (${targetYm})`;
+        ? `${farm.name}: ${ymStr} मासिक सारांश`
+        : lang === 'hi'
+          ? `${farm.name}: ${ymStr} मासिक सारांश`
+          : `${farm.name} monthly summary (${targetYm})`;
     const body =
       lang === 'mr'
-        ? `${targetYm} खर्च: रु. ${expRs}, उत्पन्न: रु. ${revRs}, निव्वळ: रु. ${netRs}. अहवाल उघडा: ${fullReportUrl}`
-        : `${targetYm} Expenses: Rs ${expRs}, Revenue: Rs ${revRs}, Net: Rs ${netRs}. Open report: ${fullReportUrl}`;
+        ? `${ymStr} खर्च: ${expStr}, उत्पन्न: ${revStr}, निव्वळ: ${netStr}. अहवाल उघडा: ${fullReportUrl}`
+        : lang === 'hi'
+          ? `${ymStr} खर्च: ${expStr}, आय: ${revStr}, शुद्ध: ${netStr}. रिपोर्ट खोलें: ${fullReportUrl}`
+          : `${targetYm} Expenses: ${expStr}, Revenue: ${revStr}, Net: ${netStr}. Open report: ${fullReportUrl}`;
     const whatsappShareUrl = `https://wa.me/?text=${encodeURIComponent(`${title}\n${body}`)}`;
 
     await notify(ownerId, {

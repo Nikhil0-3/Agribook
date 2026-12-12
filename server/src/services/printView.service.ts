@@ -1,6 +1,8 @@
 import { APP_NAME } from '../config/brand.js';
 import { resolveReportLabels, type ReportLang, type ReportLabels } from '../config/reportLabels.js';
 import { getBrandLogoDataUri } from '../utils/brandAssets.js';
+import { formatLocaleNumber, toLocaleDigits } from '../utils/localeFormat.js';
+import { pickLocalizedName } from '../utils/localizedNames.js';
 import { buildStatementVerifyUrl, generateQrSvgString } from '../utils/qr.js';
 import { formatPdfDate, formatPdfMoney } from './pdf.service.js';
 import type {
@@ -107,16 +109,25 @@ function wrapPrintDocument(options: {
   labels: ReportLabels;
   bodyHtml: string;
   integrityLine?: string;
+  englishNumerals?: boolean;
 }): string {
+  const englishNumerals = Boolean(options.englishNumerals);
   const printBtnText =
-    options.lang === 'mr' ? 'प्रिंट करा / PDF म्हणून जतन करा' : 'Print / Save as PDF';
+    options.lang === 'mr'
+      ? 'प्रिंट करा / PDF म्हणून जतन करा'
+      : options.lang === 'hi'
+        ? 'प्रिंट करें / PDF के रूप में सहेजें'
+        : 'Print / Save as PDF';
   const printHint =
     options.lang === 'mr'
       ? 'मराठी अक्षरे अचूक दिसण्यासाठी ब्राउझरमधून Print → Save as PDF वापरा.'
-      : 'Use browser Print → Save as PDF for an exact archival copy.';
+      : options.lang === 'hi'
+        ? 'हिंदी अक्षर स्पष्ट दिखने के लिए ब्राउज़र से Print → Save as PDF का उपयोग करें।'
+        : 'Use browser Print → Save as PDF for an exact archival copy.';
+  const htmlLang = options.lang === 'mr' ? 'mr-IN' : options.lang === 'hi' ? 'hi-IN' : 'en';
 
   return `<!doctype html>
-<html lang="${options.lang}">
+<html lang="${htmlLang}">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -346,7 +357,9 @@ function wrapPrintDocument(options: {
   <main class="sheet">
     ${options.bodyHtml}
     <footer class="doc-footer">
-      <span>${escapeHtml(options.labels.generatedOn)}: ${escapeHtml(formatPdfDate(new Date()))}</span>
+      <span>${escapeHtml(options.labels.generatedOn)}: ${escapeHtml(
+        formatPdfDate(new Date(), options.lang, englishNumerals)
+      )}</span>
       <span>${escapeHtml(options.integrityLine ?? options.labels.farmHeaderSubtitle)}</span>
     </footer>
   </main>
@@ -357,7 +370,8 @@ function wrapPrintDocument(options: {
 export async function renderPartnerStatementPrintHtml(
   report: PartnerStatementReport,
   lang: ReportLang,
-  customLabels?: unknown
+  customLabels?: unknown,
+  englishNumerals = false
 ): Promise<string> {
   const labels = resolveReportLabels(lang, customLabels);
   const verifyUrl = buildStatementVerifyUrl(report.integrity.head_hash);
@@ -365,10 +379,18 @@ export async function renderPartnerStatementPrintHtml(
   const farmLoc = [report.farm?.village, report.farm?.district].filter(Boolean).join(', ');
   const periodStr =
     report.period.from || report.period.to
-      ? `${report.period.from ?? '...'} - ${report.period.to ?? '...'}`
+      ? `${report.period.from ? formatPdfDate(report.period.from, lang, englishNumerals) : '...'} - ${
+          report.period.to ? formatPdfDate(report.period.to, lang, englishNumerals) : '...'
+        }`
       : labels.allDatesLabel;
 
-  const closingText = lang === 'mr' ? report.summary_sentence_mr : report.summary_sentence;
+  const rawClosingText =
+    lang === 'mr'
+      ? report.summary_sentence_mr
+      : lang === 'hi'
+        ? report.summary_sentence_hi
+        : report.summary_sentence;
+  const closingText = toLocaleDigits(rawClosingText, lang, englishNumerals);
   const methodSummaryParts = [
     report.partnership.owner_attested_method
       ? `${labels.farmerShareLabel}: ${report.partnership.owner_attested_method}`
@@ -396,9 +418,13 @@ export async function renderPartnerStatementPrintHtml(
       subtitle: `${labels.partnerLabel}: ${report.partnership.partner_name}  •  ${labels.cropLabel}: ${report.cycle?.crop_name ?? '-'}  •  ${labels.periodLabel}: ${periodStr}`
     }),
     renderKpiStripHtml([
-      { label: labels.totalCreditLabel, value: formatPdfMoney(report.total_credit_paise, lang) },
-      { label: labels.totalDebitLabel, value: formatPdfMoney(report.total_debit_paise, lang) },
-      { label: labels.closingBalanceLabel, value: formatPdfMoney(report.balance_paise, lang), emphasis: true }
+      { label: labels.totalCreditLabel, value: formatPdfMoney(report.total_credit_paise, lang, englishNumerals) },
+      { label: labels.totalDebitLabel, value: formatPdfMoney(report.total_debit_paise, lang, englishNumerals) },
+      {
+        label: labels.closingBalanceLabel,
+        value: formatPdfMoney(report.balance_paise, lang, englishNumerals),
+        emphasis: true
+      }
     ]),
     renderTableHtml(
       [
@@ -409,18 +435,18 @@ export async function renderPartnerStatementPrintHtml(
         { label: labels.colBalance, align: 'right' }
       ],
       report.lines.map((line) => [
-        formatPdfDate(line.entry_date),
+        formatPdfDate(line.entry_date, lang, englishNumerals),
         line.narration,
-        line.credit_paise > 0 ? formatPdfMoney(line.credit_paise, lang) : '-',
-        line.debit_paise > 0 ? formatPdfMoney(line.debit_paise, lang) : '-',
-        formatPdfMoney(line.running_balance_paise, lang)
+        line.credit_paise > 0 ? formatPdfMoney(line.credit_paise, lang, englishNumerals) : '-',
+        line.debit_paise > 0 ? formatPdfMoney(line.debit_paise, lang, englishNumerals) : '-',
+        formatPdfMoney(line.running_balance_paise, lang, englishNumerals)
       ]),
       [
         labels.totalLabel,
         '',
-        formatPdfMoney(report.total_credit_paise, lang),
-        formatPdfMoney(report.total_debit_paise, lang),
-        formatPdfMoney(report.balance_paise, lang)
+        formatPdfMoney(report.total_credit_paise, lang, englishNumerals),
+        formatPdfMoney(report.total_debit_paise, lang, englishNumerals),
+        formatPdfMoney(report.balance_paise, lang, englishNumerals)
       ]
     ),
     `<div class="callout ${report.balance_paise < 0 ? 'negative' : ''}">
@@ -455,20 +481,24 @@ export async function renderPartnerStatementPrintHtml(
     title: `${labels.partnerStatementTitle} — ${report.partnership.partner_name}`,
     labels,
     bodyHtml,
-    integrityLine
+    integrityLine,
+    englishNumerals
   });
 }
 
 export function renderWorkerStatementPrintHtml(
   report: WorkerStatementReport,
   lang: ReportLang,
-  customLabels?: unknown
+  customLabels?: unknown,
+  englishNumerals = false
 ): string {
   const labels = resolveReportLabels(lang, customLabels);
   const farmLoc = [report.farm?.village, report.farm?.district].filter(Boolean).join(', ');
   const periodStr =
     report.period.from || report.period.to
-      ? `${report.period.from ?? '...'} - ${report.period.to ?? '...'}`
+      ? `${report.period.from ? formatPdfDate(report.period.from, lang, englishNumerals) : '...'} - ${
+          report.period.to ? formatPdfDate(report.period.to, lang, englishNumerals) : '...'
+        }`
       : labels.allDatesLabel;
 
   const attendanceTable = renderTableHtml(
@@ -482,19 +512,25 @@ export function renderWorkerStatementPrintHtml(
     report.attendance_rows.map((a) => {
       const unitStr =
         a.wage_type === 'hourly'
-          ? `${a.hours_worked}h`
+          ? `${formatLocaleNumber(a.hours_worked, lang, englishNumerals)}h`
           : a.wage_type === 'piece'
-            ? `${a.pieces} pc`
-            : `${a.day_fraction}d`;
+            ? `${formatLocaleNumber(a.pieces, lang, englishNumerals)} pc`
+            : `${formatLocaleNumber(a.day_fraction, lang, englishNumerals)}d`;
       return [
-        formatPdfDate(a.work_date),
+        formatPdfDate(a.work_date, lang, englishNumerals),
         a.crop_name ?? '-',
         a.employer_name,
         unitStr,
-        formatPdfMoney(a.amount_paise, lang)
+        formatPdfMoney(a.amount_paise, lang, englishNumerals)
       ];
     }),
-    [labels.totalLabel, '', '', String(report.total_days), formatPdfMoney(report.earned_paise, lang)]
+    [
+      labels.totalLabel,
+      '',
+      '',
+      formatLocaleNumber(report.total_days, lang, englishNumerals),
+      formatPdfMoney(report.earned_paise, lang, englishNumerals)
+    ]
   );
 
   const paymentsHtml =
@@ -509,13 +545,13 @@ export function renderWorkerStatementPrintHtml(
              { label: labels.colAmount, align: 'right' }
            ],
            report.payment_rows.map((p) => [
-             formatPdfDate(p.payment_date),
+             formatPdfDate(p.payment_date, lang, englishNumerals),
              p.type,
              p.mode,
              p.notes || p.payment_ref || '-',
-             formatPdfMoney(p.amount_paise, lang)
+             formatPdfMoney(p.amount_paise, lang, englishNumerals)
            ]),
-           [labels.totalLabel, '', '', '', formatPdfMoney(report.paid_paise, lang)]
+           [labels.totalLabel, '', '', '', formatPdfMoney(report.paid_paise, lang, englishNumerals)]
          )}`
       : '';
 
@@ -527,10 +563,14 @@ export function renderWorkerStatementPrintHtml(
       subtitle: `${labels.workerLabel}: ${report.worker.name} (${report.worker.phone})  •  ${labels.periodLabel}: ${periodStr}`
     }),
     renderKpiStripHtml([
-      { label: labels.daysWorkedLabel, value: String(report.total_days) },
-      { label: labels.earnedLabel, value: formatPdfMoney(report.earned_paise, lang) },
-      { label: labels.paidLabel, value: formatPdfMoney(report.paid_paise, lang) },
-      { label: labels.closingBalanceLabel, value: formatPdfMoney(report.balance_paise, lang), emphasis: true }
+      { label: labels.daysWorkedLabel, value: formatLocaleNumber(report.total_days, lang, englishNumerals) },
+      { label: labels.earnedLabel, value: formatPdfMoney(report.earned_paise, lang, englishNumerals) },
+      { label: labels.paidLabel, value: formatPdfMoney(report.paid_paise, lang, englishNumerals) },
+      {
+        label: labels.closingBalanceLabel,
+        value: formatPdfMoney(report.balance_paise, lang, englishNumerals),
+        emphasis: true
+      }
     ]),
     `<h2>${escapeHtml(labels.attendanceSectionTitle)}</h2>`,
     attendanceTable,
@@ -545,21 +585,20 @@ export function renderWorkerStatementPrintHtml(
     lang,
     title: `${labels.workerStatementTitle} — ${report.worker.name}`,
     labels,
-    bodyHtml
+    bodyHtml,
+    englishNumerals
   });
 }
 
 export function renderCyclePnlPrintHtml(
   report: CyclePnlReport,
   lang: ReportLang,
-  customLabels?: unknown
+  customLabels?: unknown,
+  englishNumerals = false
 ): string {
   const labels = resolveReportLabels(lang, customLabels);
   const farmLoc = [report.farm?.village, report.farm?.district].filter(Boolean).join(', ');
-  const cropDisplay =
-    lang === 'mr' && report.cycle.crop_local_name
-      ? report.cycle.crop_local_name
-      : report.cycle.crop_name;
+  const cropDisplay = pickLocalizedName(report.cycle.crop_names, lang, report.cycle.crop_name);
 
   const subParts = [
     `${labels.cropLabel}: ${cropDisplay}`,
@@ -569,10 +608,14 @@ export function renderCyclePnlPrintHtml(
   ].filter(Boolean);
 
   const kpis = renderKpiStripHtml([
-    { label: labels.netRevenueLabel, value: formatPdfMoney(report.net_revenue_paise, lang) },
-    { label: labels.totalCostLabel, value: formatPdfMoney(report.total_cost_paise, lang) },
-    { label: labels.grossProfitLabel, value: formatPdfMoney(report.gross_profit_paise, lang), emphasis: true },
-    { label: labels.costPerKgLabel, value: formatPdfMoney(report.cost_per_kg_paise, lang) }
+    { label: labels.netRevenueLabel, value: formatPdfMoney(report.net_revenue_paise, lang, englishNumerals) },
+    { label: labels.totalCostLabel, value: formatPdfMoney(report.total_cost_paise, lang, englishNumerals) },
+    {
+      label: labels.grossProfitLabel,
+      value: formatPdfMoney(report.gross_profit_paise, lang, englishNumerals),
+      emphasis: true
+    },
+    { label: labels.costPerKgLabel, value: formatPdfMoney(report.cost_per_kg_paise, lang, englishNumerals) }
   ]);
 
   let detailsHtml = '';
@@ -591,12 +634,17 @@ export function renderCyclePnlPrintHtml(
           { label: labels.colAmount, align: 'right' }
         ],
         report.expenses_by_category.map((c) => [
-          lang === 'mr' && c.local_name ? c.local_name : c.category_name,
+          pickLocalizedName(c.names, lang, c.category_name),
           c.group,
-          `${c.share_pct.toFixed(1)}%`,
-          formatPdfMoney(c.total_paise, lang)
+          `${toLocaleDigits(c.share_pct.toFixed(1), lang, englishNumerals)}%`,
+          formatPdfMoney(c.total_paise, lang, englishNumerals)
         ]),
-        [labels.totalLabel, '', '100.0%', formatPdfMoney(report.total_cost_paise, lang)]
+        [
+          labels.totalLabel,
+          '',
+          `${toLocaleDigits('100.0', lang, englishNumerals)}%`,
+          formatPdfMoney(report.total_cost_paise, lang, englishNumerals)
+        ]
       )}`;
 
     if (report.partner_split) {
@@ -611,16 +659,16 @@ export function renderCyclePnlPrintHtml(
           ],
           [
             [
-              `${labels.farmerShareLabel} (${ps.farmer_revenue_share_pct}%)`,
-              formatPdfMoney(ps.farmer_revenue_paise, lang),
-              formatPdfMoney(ps.farmer_expense_paise, lang),
-              formatPdfMoney(ps.farmer_net_paise, lang)
+              `${labels.farmerShareLabel} (${toLocaleDigits(ps.farmer_revenue_share_pct, lang, englishNumerals)}%)`,
+              formatPdfMoney(ps.farmer_revenue_paise, lang, englishNumerals),
+              formatPdfMoney(ps.farmer_expense_paise, lang, englishNumerals),
+              formatPdfMoney(ps.farmer_net_paise, lang, englishNumerals)
             ],
             [
-              `${ps.partner_name} (${ps.revenue_share_pct}%)`,
-              formatPdfMoney(ps.partner_revenue_paise, lang),
-              formatPdfMoney(ps.partner_expense_paise, lang),
-              formatPdfMoney(ps.partner_net_paise, lang)
+              `${ps.partner_name} (${toLocaleDigits(ps.revenue_share_pct, lang, englishNumerals)}%)`,
+              formatPdfMoney(ps.partner_revenue_paise, lang, englishNumerals),
+              formatPdfMoney(ps.partner_expense_paise, lang, englishNumerals),
+              formatPdfMoney(ps.partner_net_paise, lang, englishNumerals)
             ]
           ]
         )}`;
@@ -640,14 +688,16 @@ export function renderCyclePnlPrintHtml(
       }),
       kpis,
       detailsHtml
-    ].join('\n')
+    ].join('\n'),
+    englishNumerals
   });
 }
 
 export function renderReceivablesPrintHtml(
   report: ReceivablesReportResult,
   lang: ReportLang,
-  customLabels?: unknown
+  customLabels?: unknown,
+  englishNumerals = false
 ): string {
   const labels = resolveReportLabels(lang, customLabels);
   const farmLoc = [report.farm?.village, report.farm?.district].filter(Boolean).join(', ');
@@ -666,19 +716,19 @@ export function renderReceivablesPrintHtml(
           ],
           report.buyers.map((b) => [
             b.buyer_name,
-            formatPdfMoney(b.bucket_0_15_paise, lang),
-            formatPdfMoney(b.bucket_16_30_paise, lang),
-            formatPdfMoney(b.bucket_31_60_paise, lang),
-            formatPdfMoney(b.bucket_60_plus_paise, lang),
-            formatPdfMoney(b.outstanding_paise, lang)
+            formatPdfMoney(b.bucket_0_15_paise, lang, englishNumerals),
+            formatPdfMoney(b.bucket_16_30_paise, lang, englishNumerals),
+            formatPdfMoney(b.bucket_31_60_paise, lang, englishNumerals),
+            formatPdfMoney(b.bucket_60_plus_paise, lang, englishNumerals),
+            formatPdfMoney(b.outstanding_paise, lang, englishNumerals)
           ]),
           [
             labels.totalLabel,
-            formatPdfMoney(report.summary.bucket_0_15_paise, lang),
-            formatPdfMoney(report.summary.bucket_16_30_paise, lang),
-            formatPdfMoney(report.summary.bucket_31_60_paise, lang),
-            formatPdfMoney(report.summary.bucket_60_plus_paise, lang),
-            formatPdfMoney(report.summary.total_outstanding_paise, lang)
+            formatPdfMoney(report.summary.bucket_0_15_paise, lang, englishNumerals),
+            formatPdfMoney(report.summary.bucket_16_30_paise, lang, englishNumerals),
+            formatPdfMoney(report.summary.bucket_31_60_paise, lang, englishNumerals),
+            formatPdfMoney(report.summary.bucket_60_plus_paise, lang, englishNumerals),
+            formatPdfMoney(report.summary.total_outstanding_paise, lang, englishNumerals)
           ]
         );
 
@@ -691,10 +741,15 @@ export function renderReceivablesPrintHtml(
         farmName: report.farm?.name ?? APP_NAME,
         farmLocation: farmLoc,
         title: labels.receivablesTitle,
-        subtitle: `${labels.totalOutstandingLabel}: ${formatPdfMoney(report.summary.total_outstanding_paise, lang)}`
+        subtitle: `${labels.totalOutstandingLabel}: ${formatPdfMoney(
+          report.summary.total_outstanding_paise,
+          lang,
+          englishNumerals
+        )}`
       }),
       tableOrEmpty
-    ].join('\n')
+    ].join('\n'),
+    englishNumerals
   });
 }
 
@@ -702,20 +757,18 @@ function renderOrchardBodySection(
   report: OrchardPdfReport,
   labels: ReportLabels,
   lang: ReportLang,
-  addLeadingBreak: boolean
+  addLeadingBreak: boolean,
+  englishNumerals = false
 ): string {
   const farmLoc = [report.farm?.village, report.farm?.district].filter(Boolean).join(', ');
-  const cropDisplay =
-    lang === 'mr' && report.cycle.crop_local_name
-      ? report.cycle.crop_local_name
-      : report.cycle.crop_name;
+  const cropDisplay = pickLocalizedName(report.cycle.crop_names, lang, report.cycle.crop_name);
 
   const subtitleParts = [
     cropDisplay,
     report.cycle.variety ? report.cycle.variety : '',
     report.cycle.plot_name ? report.cycle.plot_name : '',
     report.cycle.planting_date
-      ? `${labels.plantingDateLabel}: ${formatPdfDate(report.cycle.planting_date)}`
+      ? `${labels.plantingDateLabel}: ${formatPdfDate(report.cycle.planting_date, lang, englishNumerals)}`
       : ''
   ].filter(Boolean);
 
@@ -726,8 +779,11 @@ function renderOrchardBodySection(
   );
   const breakEvenText =
     summary.break_even_year !== null
-      ? labels.breakEvenReached.replace('{{year}}', String(summary.break_even_year))
-      : labels.breakEvenNotReached.replace('{{amount}}', formatPdfMoney(remainingToRecover, lang));
+      ? labels.breakEvenReached.replace('{{year}}', toLocaleDigits(summary.break_even_year, lang, englishNumerals))
+      : labels.breakEvenNotReached.replace(
+          '{{amount}}',
+          formatPdfMoney(remainingToRecover, lang, englishNumerals)
+        );
 
   const yearSummaryTable =
     summary.years.length > 0
@@ -742,22 +798,24 @@ function renderOrchardBodySection(
             { label: labels.harvestedWeightLabel, align: 'right' }
           ],
           summary.years.map((yr) => [
-            String(yr.crop_year),
-            formatPdfMoney(yr.establishment_paise, lang),
-            formatPdfMoney(yr.maintenance_paise, lang),
-            formatPdfMoney(yr.total_expenses_paise, lang),
-            formatPdfMoney(yr.total_revenue_paise, lang),
-            formatPdfMoney(yr.net_paise, lang),
-            yr.harvest_kg > 0 ? `${yr.harvest_kg} kg` : '-'
+            toLocaleDigits(yr.crop_year, lang, englishNumerals),
+            formatPdfMoney(yr.establishment_paise, lang, englishNumerals),
+            formatPdfMoney(yr.maintenance_paise, lang, englishNumerals),
+            formatPdfMoney(yr.total_expenses_paise, lang, englishNumerals),
+            formatPdfMoney(yr.total_revenue_paise, lang, englishNumerals),
+            formatPdfMoney(yr.net_paise, lang, englishNumerals),
+            yr.harvest_kg > 0 ? `${formatLocaleNumber(yr.harvest_kg, lang, englishNumerals)} kg` : '-'
           ]),
           [
             labels.totalLabel,
-            formatPdfMoney(summary.establishment_paise, lang),
-            formatPdfMoney(summary.maintenance_paise, lang),
-            formatPdfMoney(summary.lifetime.total_expenses_paise, lang),
-            formatPdfMoney(summary.lifetime.total_revenue_paise, lang),
-            formatPdfMoney(summary.lifetime.net_paise, lang),
-            summary.lifetime.harvest_kg > 0 ? `${summary.lifetime.harvest_kg} kg` : '-'
+            formatPdfMoney(summary.establishment_paise, lang, englishNumerals),
+            formatPdfMoney(summary.maintenance_paise, lang, englishNumerals),
+            formatPdfMoney(summary.lifetime.total_expenses_paise, lang, englishNumerals),
+            formatPdfMoney(summary.lifetime.total_revenue_paise, lang, englishNumerals),
+            formatPdfMoney(summary.lifetime.net_paise, lang, englishNumerals),
+            summary.lifetime.harvest_kg > 0
+              ? `${formatLocaleNumber(summary.lifetime.harvest_kg, lang, englishNumerals)} kg`
+              : '-'
           ]
         )
       : '';
@@ -771,7 +829,11 @@ function renderOrchardBodySection(
       const yearDetails = report.year_details[yr.crop_year] ?? { categories: [], sales: [] };
       const dateSpan =
         yr.first_activity && yr.last_activity
-          ? `${formatPdfDate(yr.first_activity)} - ${formatPdfDate(yr.last_activity)}`
+          ? `${formatPdfDate(yr.first_activity, lang, englishNumerals)} - ${formatPdfDate(
+              yr.last_activity,
+              lang,
+              englishNumerals
+            )}`
           : labels.allDatesLabel;
 
       const catTable =
@@ -784,11 +846,11 @@ function renderOrchardBodySection(
                  { label: labels.colAmount, align: 'right' }
                ],
                yearDetails.categories.map((c) => [
-                 lang === 'mr' && c.local_name ? c.local_name : c.category_name,
+                 pickLocalizedName(c.names, lang, c.category_name),
                  c.is_establishment ? labels.establishmentLabel : labels.maintenanceLabel,
-                 formatPdfMoney(c.total_paise, lang)
+                 formatPdfMoney(c.total_paise, lang, englishNumerals)
                ]),
-               [labels.totalLabel, '', formatPdfMoney(yr.total_expenses_paise, lang)]
+               [labels.totalLabel, '', formatPdfMoney(yr.total_expenses_paise, lang, englishNumerals)]
              )}`
           : '';
 
@@ -803,16 +865,16 @@ function renderOrchardBodySection(
                  { label: labels.colAmount, align: 'right' }
                ],
                yearDetails.sales.map((s) => [
-                 formatPdfDate(s.sale_date),
+                 formatPdfDate(s.sale_date, lang, englishNumerals),
                  s.buyer_name,
-                 `${s.quantity} ${s.unit}`,
-                 formatPdfMoney(s.net_paise, lang)
+                 `${formatLocaleNumber(s.quantity, lang, englishNumerals)} ${s.unit}`,
+                 formatPdfMoney(s.net_paise, lang, englishNumerals)
                ]),
                [
                  labels.totalLabel,
                  '',
-                 yr.harvest_kg > 0 ? `${yr.harvest_kg} kg` : '',
-                 formatPdfMoney(yr.total_revenue_paise, lang)
+                 yr.harvest_kg > 0 ? `${formatLocaleNumber(yr.harvest_kg, lang, englishNumerals)} kg` : '',
+                 formatPdfMoney(yr.total_revenue_paise, lang, englishNumerals)
                ]
              )}`
           : '';
@@ -821,18 +883,22 @@ function renderOrchardBodySection(
         ${renderBannerHtml({
           farmName: report.farm?.name ?? APP_NAME,
           farmLocation: farmLoc,
-          title: `${cropDisplay} - ${labels.cropYearLabel} ${yr.crop_year}`,
+          title: `${cropDisplay} - ${labels.cropYearLabel} ${toLocaleDigits(yr.crop_year, lang, englishNumerals)}`,
           subtitle: `${labels.periodLabel}: ${dateSpan}`
         })}
         ${renderKpiStripHtml([
-          { label: labels.totalCostLabel, value: formatPdfMoney(yr.total_expenses_paise, lang) },
-          { label: labels.establishmentLabel, value: formatPdfMoney(yr.establishment_paise, lang) },
-          { label: labels.maintenanceLabel, value: formatPdfMoney(yr.maintenance_paise, lang) },
-          { label: labels.netRevenueLabel, value: formatPdfMoney(yr.total_revenue_paise, lang) },
-          { label: labels.grossProfitLabel, value: formatPdfMoney(yr.net_paise, lang), emphasis: true },
+          { label: labels.totalCostLabel, value: formatPdfMoney(yr.total_expenses_paise, lang, englishNumerals) },
+          { label: labels.establishmentLabel, value: formatPdfMoney(yr.establishment_paise, lang, englishNumerals) },
+          { label: labels.maintenanceLabel, value: formatPdfMoney(yr.maintenance_paise, lang, englishNumerals) },
+          { label: labels.netRevenueLabel, value: formatPdfMoney(yr.total_revenue_paise, lang, englishNumerals) },
+          {
+            label: labels.grossProfitLabel,
+            value: formatPdfMoney(yr.net_paise, lang, englishNumerals),
+            emphasis: true
+          },
           {
             label: labels.cumulativeNetLabel,
-            value: formatPdfMoney(cumulativeMap.get(yr.crop_year) ?? yr.net_paise, lang)
+            value: formatPdfMoney(cumulativeMap.get(yr.crop_year) ?? yr.net_paise, lang, englishNumerals)
           }
         ])}
         ${catTable}
@@ -849,24 +915,31 @@ function renderOrchardBodySection(
       subtitle: subtitleParts.join(' · ')
     })}
     ${renderKpiStripHtml([
-      { label: labels.totalCostLabel, value: formatPdfMoney(summary.lifetime.total_expenses_paise, lang) },
-      { label: labels.netRevenueLabel, value: formatPdfMoney(summary.lifetime.total_revenue_paise, lang) },
-      { label: labels.grossProfitLabel, value: formatPdfMoney(summary.lifetime.net_paise, lang), emphasis: true },
+      { label: labels.totalCostLabel, value: formatPdfMoney(summary.lifetime.total_expenses_paise, lang, englishNumerals) },
+      { label: labels.netRevenueLabel, value: formatPdfMoney(summary.lifetime.total_revenue_paise, lang, englishNumerals) },
+      {
+        label: labels.grossProfitLabel,
+        value: formatPdfMoney(summary.lifetime.net_paise, lang, englishNumerals),
+        emphasis: true
+      },
       {
         label: labels.harvestedWeightLabel,
-        value: summary.lifetime.harvest_kg > 0 ? `${summary.lifetime.harvest_kg} kg` : '-'
+        value:
+          summary.lifetime.harvest_kg > 0
+            ? `${formatLocaleNumber(summary.lifetime.harvest_kg, lang, englishNumerals)} kg`
+            : '-'
       },
-      { label: labels.establishmentLabel, value: formatPdfMoney(summary.establishment_paise, lang) },
-      { label: labels.maintenanceLabel, value: formatPdfMoney(summary.maintenance_paise, lang) },
+      { label: labels.establishmentLabel, value: formatPdfMoney(summary.establishment_paise, lang, englishNumerals) },
+      { label: labels.maintenanceLabel, value: formatPdfMoney(summary.maintenance_paise, lang, englishNumerals) },
       {
         label: labels.avgAnnualMaintenanceLabel,
-        value: formatPdfMoney(summary.average_annual_maintenance_paise, lang)
+        value: formatPdfMoney(summary.average_annual_maintenance_paise, lang, englishNumerals)
       },
       {
         label: labels.costPerKgLabel,
         value:
           summary.lifetime.cost_per_kg_paise !== null
-            ? formatPdfMoney(summary.lifetime.cost_per_kg_paise, lang)
+            ? formatPdfMoney(summary.lifetime.cost_per_kg_paise, lang, englishNumerals)
             : '-'
       }
     ])}
@@ -882,26 +955,26 @@ function renderOrchardBodySection(
 export function renderOrchardPrintHtml(
   report: OrchardPdfReport,
   lang: ReportLang,
-  customLabels?: unknown
+  customLabels?: unknown,
+  englishNumerals = false
 ): string {
   const labels = resolveReportLabels(lang, customLabels);
-  const cropDisplay =
-    lang === 'mr' && report.cycle.crop_local_name
-      ? report.cycle.crop_local_name
-      : report.cycle.crop_name;
+  const cropDisplay = pickLocalizedName(report.cycle.crop_names, lang, report.cycle.crop_name);
 
   return wrapPrintDocument({
     lang,
     title: `${labels.orchardReportTitle} — ${cropDisplay}`,
     labels,
-    bodyHtml: renderOrchardBodySection(report, labels, lang, false)
+    bodyHtml: renderOrchardBodySection(report, labels, lang, false, englishNumerals),
+    englishNumerals
   });
 }
 
 export function renderAllOrchardsPrintHtml(
   payload: { farm: OrchardPdfReport['farm']; orchards: OrchardPdfReport[] },
   lang: ReportLang,
-  customLabels?: unknown
+  customLabels?: unknown,
+  englishNumerals = false
 ): string {
   const labels = resolveReportLabels(lang, customLabels);
   const farmLoc = [payload.farm?.village, payload.farm?.district].filter(Boolean).join(', ');
@@ -919,7 +992,8 @@ export function renderAllOrchardsPrintHtml(
           subtitle: ''
         }),
         `<p class="muted">${escapeHtml(labels.noOrchardsMessage)}</p>`
-      ].join('\n')
+      ].join('\n'),
+      englishNumerals
     });
   }
 
@@ -928,21 +1002,25 @@ export function renderAllOrchardsPrintHtml(
     title: labels.allOrchardsTitle,
     labels,
     bodyHtml: payload.orchards
-      .map((orchard, idx) => renderOrchardBodySection(orchard, labels, lang, idx > 0))
-      .join('\n')
+      .map((orchard, idx) => renderOrchardBodySection(orchard, labels, lang, idx > 0, englishNumerals))
+      .join('\n'),
+    englishNumerals
   });
 }
 
 export function renderSettlementReceiptPrintHtml(
   receipt: SettlementReceiptReport,
   lang: ReportLang,
-  customLabels?: unknown
+  customLabels?: unknown,
+  englishNumerals = false
 ): string {
   const labels = resolveReportLabels(lang, customLabels);
   const farmLoc = [receipt.farm?.village, receipt.farm?.district].filter(Boolean).join(', ');
   const periodStr =
     receipt.period_from || receipt.period_to
-      ? `${receipt.period_from ? formatPdfDate(receipt.period_from) : '...'} - ${receipt.period_to ? formatPdfDate(receipt.period_to) : '...'}`
+      ? `${receipt.period_from ? formatPdfDate(receipt.period_from, lang, englishNumerals) : '...'} - ${
+          receipt.period_to ? formatPdfDate(receipt.period_to, lang, englishNumerals) : '...'
+        }`
       : labels.allDatesLabel;
 
   const isReversedDir = receipt.direction === 'partner_pays_farmer';
@@ -953,7 +1031,13 @@ export function renderSettlementReceiptPrintHtml(
         ? labels.disputedSettlementLabel
         : labels.awaitingPartnerConfirmationLabel;
 
-  const directionText = lang === 'mr' ? receipt.summary_sentence_mr : receipt.summary_sentence;
+  const rawDirectionText =
+    lang === 'mr'
+      ? receipt.summary_sentence_mr
+      : lang === 'hi'
+        ? receipt.summary_sentence_hi
+        : receipt.summary_sentence;
+  const directionText = toLocaleDigits(rawDirectionText, lang, englishNumerals);
 
   const methodParts = [
     receipt.owner_attested_method
@@ -970,11 +1054,15 @@ export function renderSettlementReceiptPrintHtml(
       farmName: receipt.farm?.name ?? APP_NAME,
       farmLocation: farmLoc,
       title: labels.settlementReceiptTitle,
-      subtitle: `${labels.receiptNoLabel}: #${receipt.receipt_id.slice(-8).toUpperCase()}  •  ${labels.colDate}: ${formatPdfDate(receipt.settled_at)}`
+      subtitle: `${labels.receiptNoLabel}: #${receipt.receipt_id.slice(-8).toUpperCase()}  •  ${
+        labels.colDate
+      }: ${formatPdfDate(receipt.settled_at, lang, englishNumerals)}`
     }),
     `<div class="callout ${isReversedDir ? 'negative' : 'ok'}">
       <div class="callout-label">${escapeHtml(labels.amountFiguresLabel)}</div>
-      <div style="font-size:20px;font-weight:700;">${escapeHtml(formatPdfMoney(receipt.amount_paise, lang))}</div>
+      <div style="font-size:20px;font-weight:700;">${escapeHtml(
+        formatPdfMoney(receipt.amount_paise, lang, englishNumerals)
+      )}</div>
       <div style="font-size:12px;margin-top:4px;">${escapeHtml(labels.amountWordsLabel)}: ${escapeHtml(receipt.amount_words)}</div>
       <div style="font-size:12px;margin-top:4px;">${escapeHtml(directionText)}</div>
     </div>`,
@@ -1012,14 +1100,16 @@ export function renderSettlementReceiptPrintHtml(
     lang,
     title: `${labels.settlementReceiptTitle} — ${receipt.partner_name}`,
     labels,
-    bodyHtml
+    bodyHtml,
+    englishNumerals
   });
 }
 
 export function renderBankIncomePrintHtml(
   report: BankIncomeReport,
   lang: ReportLang,
-  customLabels?: unknown
+  customLabels?: unknown,
+  englishNumerals = false
 ): string {
   const labels = resolveReportLabels(lang, customLabels);
   const farmLoc = [report.farm.village, report.farm.district].filter(Boolean).join(', ');
@@ -1032,14 +1122,20 @@ export function renderBankIncomePrintHtml(
           ? labels.disputedSettlementLabel
           : lang === 'mr'
             ? 'वैयक्तिक शेतकरी खाते (एकल)'
-            : 'Sole Proprietor (Farmer-only)';
+            : lang === 'hi'
+              ? 'व्यक्तिगत किसान खाता (एकल)'
+              : 'Sole Proprietor (Farmer-only)';
 
   const bodyHtml = [
     renderBannerHtml({
       farmName: report.farm.name || APP_NAME,
       farmLocation: farmLoc,
       title: labels.bankIncomeTitle,
-      subtitle: `${labels.bankIncomeSubtitle}  •  ${labels.financialYearLabel}: ${report.crop_year}`
+      subtitle: `${labels.bankIncomeSubtitle}  •  ${labels.financialYearLabel}: ${toLocaleDigits(
+        report.crop_year,
+        lang,
+        englishNumerals
+      )}`
     }),
     renderKpiStripHtml([
       { label: labels.applicantFarmerLabel, value: report.farm.farmer_name },
@@ -1047,9 +1143,16 @@ export function renderBankIncomePrintHtml(
       { label: labels.farmVillageLabel, value: farmLoc || '-' }
     ]),
     renderKpiStripHtml([
-      { label: labels.grossRevenueLabel, value: formatPdfMoney(report.totals.gross_revenue_paise, lang) },
-      { label: labels.totalCostLabel, value: formatPdfMoney(report.totals.total_cost_paise, lang) },
-      { label: labels.netSurplusLabel, value: formatPdfMoney(report.totals.net_surplus_paise, lang), emphasis: true },
+      {
+        label: labels.grossRevenueLabel,
+        value: formatPdfMoney(report.totals.gross_revenue_paise, lang, englishNumerals)
+      },
+      { label: labels.totalCostLabel, value: formatPdfMoney(report.totals.total_cost_paise, lang, englishNumerals) },
+      {
+        label: labels.netSurplusLabel,
+        value: formatPdfMoney(report.totals.net_surplus_paise, lang, englishNumerals),
+        emphasis: true
+      },
       { label: labels.attestationStateLabel, value: attestLabel }
     ]),
     `<h2>${escapeHtml(labels.cropLabel)}</h2>`,
@@ -1062,18 +1165,18 @@ export function renderBankIncomePrintHtml(
         { label: labels.netSurplusLabel, align: 'right' }
       ],
       report.cycles.map((c) => [
-        `${lang === 'mr' && c.crop_local_name ? c.crop_local_name : c.crop_name} (${c.plot_name})`,
-        `${c.area} ${c.area_unit}`,
-        formatPdfMoney(c.net_revenue_paise, lang),
-        formatPdfMoney(c.total_cost_paise, lang),
-        formatPdfMoney(c.net_surplus_paise, lang)
+        `${pickLocalizedName(c.crop_names, lang, c.crop_name)} (${c.plot_name})`,
+        `${formatLocaleNumber(c.area, lang, englishNumerals)} ${c.area_unit}`,
+        formatPdfMoney(c.net_revenue_paise, lang, englishNumerals),
+        formatPdfMoney(c.total_cost_paise, lang, englishNumerals),
+        formatPdfMoney(c.net_surplus_paise, lang, englishNumerals)
       ]),
       [
-        `${labels.totalLabel} (${report.cycles.length})`,
+        `${labels.totalLabel} (${formatLocaleNumber(report.cycles.length, lang, englishNumerals)})`,
         '',
-        formatPdfMoney(report.totals.net_revenue_paise, lang),
-        formatPdfMoney(report.totals.total_cost_paise, lang),
-        formatPdfMoney(report.totals.net_surplus_paise, lang)
+        formatPdfMoney(report.totals.net_revenue_paise, lang, englishNumerals),
+        formatPdfMoney(report.totals.total_cost_paise, lang, englishNumerals),
+        formatPdfMoney(report.totals.net_surplus_paise, lang, englishNumerals)
       ]
     ),
     report.costs_by_category.length > 0
@@ -1086,52 +1189,67 @@ export function renderBankIncomePrintHtml(
              { label: labels.colAmount, align: 'right' }
            ],
            report.costs_by_category.map((c) => [
-             lang === 'mr' && c.local_name ? c.local_name : c.category_name,
+             pickLocalizedName(c.names, lang, c.category_name),
              c.group,
-             `${c.share_pct.toFixed(1)}%`,
-             formatPdfMoney(c.total_paise, lang)
+             `${toLocaleDigits(c.share_pct.toFixed(1), lang, englishNumerals)}%`,
+             formatPdfMoney(c.total_paise, lang, englishNumerals)
            ]),
-           [labels.totalLabel, '', '100.0%', formatPdfMoney(report.totals.total_cost_paise, lang)]
+           [
+             labels.totalLabel,
+             '',
+             `${toLocaleDigits('100.0', lang, englishNumerals)}%`,
+             formatPdfMoney(report.totals.total_cost_paise, lang, englishNumerals)
+           ]
          )}`
       : ''
   ].join('\n');
 
   return wrapPrintDocument({
     lang,
-    title: `${labels.bankIncomeTitle} (${report.crop_year})`,
+    title: `${labels.bankIncomeTitle} (${toLocaleDigits(report.crop_year, lang, englishNumerals)})`,
     labels,
     bodyHtml,
-    integrityLine: labels.bankCertificationNote
+    integrityLine: labels.bankCertificationNote,
+    englishNumerals
   });
 }
 
 export function renderInsuranceClaimPrintHtml(
   report: InsuranceClaimReport,
   lang: ReportLang,
-  customLabels?: unknown
+  customLabels?: unknown,
+  englishNumerals = false
 ): string {
   const labels = resolveReportLabels(lang, customLabels);
   const farmLoc = [report.farm.village, report.farm.district].filter(Boolean).join(', ');
-  const cropDisplay =
-    lang === 'mr' && report.cycle.crop_local_name ? report.cycle.crop_local_name : report.cycle.crop_name;
+  const cropDisplay = pickLocalizedName(report.cycle.crop_names, lang, report.cycle.crop_name);
 
   const bodyHtml = [
     renderBannerHtml({
       farmName: report.farm.name || APP_NAME,
       farmLocation: farmLoc,
       title: labels.insuranceClaimTitle,
-      subtitle: `${labels.cropLabel}: ${cropDisplay} (${report.cycle.plot_name ?? '-'})  •  ${labels.damageDateLabel}: ${formatPdfDate(report.damage_date)}`
+      subtitle: `${labels.cropLabel}: ${cropDisplay} (${report.cycle.plot_name ?? '-'})  •  ${
+        labels.damageDateLabel
+      }: ${formatPdfDate(report.damage_date, lang, englishNumerals)}`
     }),
     renderKpiStripHtml([
       { label: labels.applicantFarmerLabel, value: `${report.farm.farmer_name} (${report.farm.farmer_phone || '-'})` },
-      { label: labels.cultivatedAreaLabel, value: `${report.cycle.area} ${report.cycle.area_unit}` },
-      { label: labels.sowingDateLabel, value: formatPdfDate(report.cycle.planting_date) }
+      {
+        label: labels.cultivatedAreaLabel,
+        value: `${formatLocaleNumber(report.cycle.area, lang, englishNumerals)} ${report.cycle.area_unit}`
+      },
+      { label: labels.sowingDateLabel, value: formatPdfDate(report.cycle.planting_date, lang, englishNumerals) }
     ]),
     renderKpiStripHtml([
-      { label: labels.costsIncurredLabel, value: formatPdfMoney(report.costs_incurred_paise, lang) },
-      { label: labels.expectedRevenueLabel, value: formatPdfMoney(report.expected_revenue_paise, lang) },
-      { label: labels.realisedRevenueLabel, value: formatPdfMoney(report.realised_revenue_paise, lang) },
-      { label: labels.estimatedLossLabel, value: formatPdfMoney(report.estimated_loss_paise, lang), emphasis: true }
+      { label: labels.costsIncurredLabel, value: formatPdfMoney(report.costs_incurred_paise, lang, englishNumerals) },
+      { label: labels.expectedRevenueLabel, value: formatPdfMoney(report.expected_revenue_paise, lang, englishNumerals) },
+      { label: labels.realisedRevenueLabel, value: formatPdfMoney(report.realised_revenue_paise, lang, englishNumerals) },
+      {
+        label: labels.estimatedLossLabel,
+        value: formatPdfMoney(report.estimated_loss_paise, lang, englishNumerals),
+        emphasis: true
+      }
     ]),
     `<div class="callout warn">
       <div class="callout-label">${escapeHtml(labels.damageDescriptionLabel)}</div>
@@ -1146,12 +1264,17 @@ export function renderInsuranceClaimPrintHtml(
         { label: labels.colAmount, align: 'right' }
       ],
       report.expenses_by_category.map((c) => [
-        lang === 'mr' && c.local_name ? c.local_name : c.category_name,
+        pickLocalizedName(c.names, lang, c.category_name),
         c.group,
-        `${c.share_pct.toFixed(1)}%`,
-        formatPdfMoney(c.total_paise, lang)
+        `${toLocaleDigits(c.share_pct.toFixed(1), lang, englishNumerals)}%`,
+        formatPdfMoney(c.total_paise, lang, englishNumerals)
       ]),
-      [labels.totalLabel, '', '100.0%', formatPdfMoney(report.costs_incurred_paise, lang)]
+      [
+        labels.totalLabel,
+        '',
+        `${toLocaleDigits('100.0', lang, englishNumerals)}%`,
+        formatPdfMoney(report.costs_incurred_paise, lang, englishNumerals)
+      ]
     ),
     `<div class="signatures">
       <div class="sig-block">
@@ -1166,14 +1289,16 @@ export function renderInsuranceClaimPrintHtml(
     lang,
     title: `${labels.insuranceClaimTitle} — ${cropDisplay}`,
     labels,
-    bodyHtml
+    bodyHtml,
+    englishNumerals
   });
 }
 
 export function renderSeasonComparisonPrintHtml(
   report: SeasonComparisonReport,
   lang: ReportLang,
-  customLabels?: unknown
+  customLabels?: unknown,
+  englishNumerals = false
 ): string {
   const labels = resolveReportLabels(lang, customLabels);
   const farmLoc = [report.farm?.village, report.farm?.district].filter(Boolean).join(', ');
@@ -1185,24 +1310,45 @@ export function renderSeasonComparisonPrintHtml(
     cost_per_kg_paise: labels.costPerKgLabel
   };
 
+  const rawSummary =
+    lang === 'mr'
+      ? report.summary_sentence_mr
+      : lang === 'hi'
+        ? report.summary_sentence_hi
+        : report.summary_sentence;
+
   const bodyHtml = [
     renderBannerHtml({
       farmName: report.farm?.name ?? APP_NAME,
       farmLocation: farmLoc,
       title: labels.seasonComparisonTitle,
-      subtitle: `${report.crop_name} (${report.plot_name})  •  ${report.year_a} vs ${report.year_b}`
+      subtitle: `${report.crop_name} (${report.plot_name})  •  ${toLocaleDigits(
+        report.year_a,
+        lang,
+        englishNumerals
+      )} vs ${toLocaleDigits(report.year_b, lang, englishNumerals)}`
     }),
     renderTableHtml(
       [
         { label: labels.metricLabel },
-        { label: `${labels.priorYearLabel} (${report.year_a})`, align: 'right' },
-        { label: `${labels.currentYearLabel} (${report.year_b})`, align: 'right' },
+        {
+          label: `${labels.priorYearLabel} (${toLocaleDigits(report.year_a, lang, englishNumerals)})`,
+          align: 'right'
+        },
+        {
+          label: `${labels.currentYearLabel} (${toLocaleDigits(report.year_b, lang, englishNumerals)})`,
+          align: 'right'
+        },
         { label: labels.deltaLabel, align: 'right' }
       ],
       report.metrics.map((m) => {
-        const fmtVal = (v: number) => (m.is_money ? formatPdfMoney(v, lang) : `${v} kg`);
+        const fmtVal = (v: number) =>
+          m.is_money ? formatPdfMoney(v, lang, englishNumerals) : `${formatLocaleNumber(v, lang, englishNumerals)} kg`;
         const sign = m.delta_val > 0 ? '+' : '';
-        const pctStr = m.delta_pct !== null ? ` (${m.delta_pct > 0 ? '+' : ''}${m.delta_pct}%)` : '';
+        const pctStr =
+          m.delta_pct !== null
+            ? ` (${m.delta_pct > 0 ? '+' : ''}${toLocaleDigits(m.delta_pct, lang, englishNumerals)}%)`
+            : '';
         return [
           metricNameMap[m.key],
           fmtVal(m.year_a_val),
@@ -1211,23 +1357,23 @@ export function renderSeasonComparisonPrintHtml(
         ];
       })
     ),
-    `<div class="callout ok">${escapeHtml(
-      lang === 'mr' ? report.summary_sentence_mr : report.summary_sentence
-    )}</div>`
+    `<div class="callout ok">${escapeHtml(toLocaleDigits(rawSummary, lang, englishNumerals))}</div>`
   ].join('\n');
 
   return wrapPrintDocument({
     lang,
     title: `${labels.seasonComparisonTitle} — ${report.crop_name}`,
     labels,
-    bodyHtml
+    bodyHtml,
+    englishNumerals
   });
 }
 
 export function renderBulkCyclesPrintHtml(
   payload: BulkAllCyclesReport,
   lang: ReportLang,
-  customLabels?: unknown
+  customLabels?: unknown,
+  englishNumerals = false
 ): string {
   const labels = resolveReportLabels(lang, customLabels);
   const farmLoc = [payload.farm?.village, payload.farm?.district].filter(Boolean).join(', ');
@@ -1242,21 +1388,20 @@ export function renderBulkCyclesPrintHtml(
       { label: labels.grossProfitLabel, align: 'right' }
     ],
     payload.cycles.map((c, idx) => [
-      String(idx + 1),
-      `${lang === 'mr' && c.cycle.crop_local_name ? c.cycle.crop_local_name : c.cycle.crop_name}${
+      formatLocaleNumber(idx + 1, lang, englishNumerals),
+      `${pickLocalizedName(c.cycle.crop_names, lang, c.cycle.crop_name)}${
         c.cycle.plot_name ? ` (${c.cycle.plot_name})` : ''
       }`,
       c.cycle.season_label || c.cycle.status,
-      formatPdfMoney(c.total_cost_paise, lang),
-      formatPdfMoney(c.net_revenue_paise, lang),
-      formatPdfMoney(c.gross_profit_paise, lang)
+      formatPdfMoney(c.total_cost_paise, lang, englishNumerals),
+      formatPdfMoney(c.net_revenue_paise, lang, englishNumerals),
+      formatPdfMoney(c.gross_profit_paise, lang, englishNumerals)
     ])
   );
 
   const cycleBlocks = payload.cycles
     .map((report) => {
-      const cropDisplay =
-        lang === 'mr' && report.cycle.crop_local_name ? report.cycle.crop_local_name : report.cycle.crop_name;
+      const cropDisplay = pickLocalizedName(report.cycle.crop_names, lang, report.cycle.crop_name);
       const cats = report.has_expenses
         ? renderTableHtml(
             [
@@ -1266,12 +1411,17 @@ export function renderBulkCyclesPrintHtml(
               { label: labels.colAmount, align: 'right' }
             ],
             report.expenses_by_category.map((c) => [
-              lang === 'mr' && c.local_name ? c.local_name : c.category_name,
+              pickLocalizedName(c.names, lang, c.category_name),
               c.group,
-              `${c.share_pct.toFixed(1)}%`,
-              formatPdfMoney(c.total_paise, lang)
+              `${toLocaleDigits(c.share_pct.toFixed(1), lang, englishNumerals)}%`,
+              formatPdfMoney(c.total_paise, lang, englishNumerals)
             ]),
-            [labels.totalLabel, '', '100.0%', formatPdfMoney(report.total_cost_paise, lang)]
+            [
+              labels.totalLabel,
+              '',
+              `${toLocaleDigits('100.0', lang, englishNumerals)}%`,
+              formatPdfMoney(report.total_cost_paise, lang, englishNumerals)
+            ]
           )
         : `<p class="muted">${escapeHtml(labels.noExpensesTitle)}</p>`;
 
@@ -1283,9 +1433,13 @@ export function renderBulkCyclesPrintHtml(
           subtitle: [report.cycle.plot_name, report.cycle.season_label, report.cycle.status].filter(Boolean).join(' • ')
         })}
         ${renderKpiStripHtml([
-          { label: labels.netRevenueLabel, value: formatPdfMoney(report.net_revenue_paise, lang) },
-          { label: labels.totalCostLabel, value: formatPdfMoney(report.total_cost_paise, lang) },
-          { label: labels.grossProfitLabel, value: formatPdfMoney(report.gross_profit_paise, lang), emphasis: true }
+          { label: labels.netRevenueLabel, value: formatPdfMoney(report.net_revenue_paise, lang, englishNumerals) },
+          { label: labels.totalCostLabel, value: formatPdfMoney(report.total_cost_paise, lang, englishNumerals) },
+          {
+            label: labels.grossProfitLabel,
+            value: formatPdfMoney(report.gross_profit_paise, lang, englishNumerals),
+            emphasis: true
+          }
         ])}
         ${cats}
       </div>`;
@@ -1297,7 +1451,7 @@ export function renderBulkCyclesPrintHtml(
       farmName: payload.farm?.name ?? APP_NAME,
       farmLocation: farmLoc,
       title: labels.bulkCyclesTitle,
-      subtitle: `${labels.contentsPageTitle} (${payload.cycles.length})`
+      subtitle: `${labels.contentsPageTitle} (${formatLocaleNumber(payload.cycles.length, lang, englishNumerals)})`
     }),
     tocTable,
     cycleBlocks
@@ -1307,6 +1461,7 @@ export function renderBulkCyclesPrintHtml(
     lang,
     title: labels.bulkCyclesTitle,
     labels,
-    bodyHtml
+    bodyHtml,
+    englishNumerals
   });
 }

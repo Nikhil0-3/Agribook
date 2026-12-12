@@ -24,6 +24,7 @@ import {
   Textarea,
   notify
 } from '../components/ui';
+import { formatDate } from '../lib/format';
 import { formatINR } from '../lib/money';
 import { useCapability } from '../hooks/useCapability';
 import { useSeasonFilter } from '../lib/season';
@@ -258,7 +259,7 @@ export default function PlotDetail() {
                       {cycle.season_label ? <span>{cycle.season_label}</span> : null}
                       <span>
                         {t('cycles.plantedOn')}:{' '}
-                        {new Date(cycle.planting_date).toLocaleDateString('en-IN')}
+                        {formatDate(cycle.planting_date)}
                       </span>
                     </div>
                   </div>

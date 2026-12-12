@@ -17,6 +17,7 @@ import {
 import { useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { formatDate, formatDateTime } from '../lib/format';
+import { pickLocalizedName } from '../lib/localizedNames';
 import { useCycles } from '../api/plotsAndCycles';
 import {
   formatWeatherNumber,
@@ -506,7 +507,10 @@ export default function Weather() {
                   <div className="min-w-0">
                     <div className="font-medium text-ink-900 truncate">
                       {item.name}
-                      {item.name_local ? ` (${item.name_local})` : ''}
+                      {(() => {
+                        const localLabel = pickLocalizedName(item.names, i18n.language, '');
+                        return localLabel && localLabel !== item.name ? ` (${localLabel})` : '';
+                      })()}
                     </div>
                     <div className="text-xs text-ink-500 truncate flex items-center gap-1.5 flex-wrap">
                       <span>

@@ -10,6 +10,7 @@ import {
   type LedgerIntegrityReport,
   type PartnerStatementData
 } from '../../api/expensesAndLedger';
+import { formatDate } from '../../lib/format';
 import { listServerWebAuthnCredentials } from '../../lib/webauthn';
 import { extractNormalizedError, useAuthStore } from '../../stores/authStore';
 import { Badge, Button, Modal, Textarea, notify } from '../ui';
@@ -132,7 +133,7 @@ export function PartnerStatementActions({ statement }: PartnerStatementActionsPr
             {deadlineDate && settlementStatus === 'pending' ? (
               <span className="text-xs text-ink-500">
                 {t('statement.disputeWindowUntil', {
-                  date: deadlineDate.toLocaleDateString('en-IN')
+                  date: formatDate(deadlineDate)
                 })}
               </span>
             ) : null}

@@ -6,6 +6,7 @@ import {
   Download,
   FileSearch,
   KeyRound,
+  Languages,
   Lock,
   MapPin,
   Moon,
@@ -70,6 +71,8 @@ import {
   Switch,
   notify
 } from '../components/ui';
+import { enumLabel } from '../lib/enums';
+import { setEnglishNumeralsPreference } from '../lib/format';
 import { useAuthStore } from '../stores/authStore';
 import { useUiStore } from '../stores/uiStore';
 
@@ -373,6 +376,33 @@ export default function Settings() {
               description={t('settingsPage.largeTextHint')}
             />
           </div>
+
+          <div className="flex items-start gap-3 rounded-card border border-sand-200 bg-sand-50 px-4 py-3">
+            <Languages className="w-5 h-5 text-brand-700 shrink-0 mt-2.5" aria-hidden="true" />
+            <Switch
+              className="flex-1"
+              checked={Boolean(currentUser?.use_english_numerals)}
+              onChange={async (checked) => {
+                setEnglishNumeralsPreference(checked);
+                useAuthStore.setState((state) => ({
+                  user: state.user ? { ...state.user, use_english_numerals: checked } : null
+                }));
+                try {
+                  await apiClient.patch('/auth/me', { use_english_numerals: checked });
+                  notify.success(t('settingsPage.englishNumeralsSavedToast'));
+                } catch {
+                  // Revert on failure
+                  const prev = !checked;
+                  setEnglishNumeralsPreference(prev);
+                  useAuthStore.setState((state) => ({
+                    user: state.user ? { ...state.user, use_english_numerals: prev } : null
+                  }));
+                }
+              }}
+              label={t('settingsPage.englishNumeralsLabel')}
+              description={t('settingsPage.englishNumeralsHint')}
+            />
+          </div>
         </div>
       </SectionCard>
 
@@ -584,7 +614,7 @@ export default function Settings() {
                 <div className="flex items-center gap-2 flex-wrap">
                   <span className="font-semibold text-ink-900">{currentUser.name}</span>
                   <span className="text-xs text-ink-500 tabular-nums">{currentUser.phone}</span>
-                  <Badge tone="success">{currentUser.role}</Badge>
+                  <Badge tone="success">{enumLabel(t, 'role', currentUser.role)}</Badge>
                 </div>
                 <LastResetMeta
                   lastReset={
@@ -640,7 +670,7 @@ export default function Settings() {
                             <span className="font-semibold text-ink-900">{member.name}</span>
                             <span className="text-xs text-ink-500 tabular-nums">{member.phone}</span>
                             <Badge tone={member.role === 'partner' ? 'info' : 'neutral'}>
-                              {member.role}
+                              {enumLabel(t, 'role', member.role)}
                             </Badge>
                             {!member.is_active ? (
                               <Badge tone="danger">{t('settingsPage.deactivatedBadge')}</Badge>
@@ -762,7 +792,7 @@ export default function Settings() {
                             ? t('settingsPage.activeBadge')
                             : t('settingsPage.unlockedBadge')}
                         </Badge>
-                        <Badge tone="neutral">{lock.scope_type}</Badge>
+                        <Badge tone="neutral">{enumLabel(t, 'scopeType', lock.scope_type)}</Badge>
                       </div>
                       <div className="text-caption text-ink-500 tabular-nums">
                         {t('settingsPage.periodLockDate')}: {lock.lock_date.slice(0, 10)}

@@ -67,7 +67,7 @@ describe('mandi service mapper, upserts, trend, and config guard (real test DB)'
     const plot = await Plot.create({ farm_id: farm._id, name: `Plot ${tag}`, area: 10 });
     const crop = await Crop.create({
       name: `Crop-${tag}`,
-      local_name: 'टोमॅटो',
+      names: { en: testCommodity, mr: 'टोमॅटो', hi: 'टमाटर' },
       default_mode: 'batch',
       sale_unit: 'kg'
     });

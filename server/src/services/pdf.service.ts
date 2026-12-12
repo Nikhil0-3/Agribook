@@ -3,6 +3,12 @@ import { APP_NAME } from '../config/brand.js';
 import { resolveReportLabels, type ReportLang, type ReportLabels } from '../config/reportLabels.js';
 import { resolveBrandLogoPath, resolveServerAssetPath } from '../utils/brandAssets.js';
 import { AppError } from '../utils/errors.js';
+import {
+  formatLocaleDate,
+  formatLocaleMoney,
+  toLocaleDigits
+} from '../utils/localeFormat.js';
+import { pickLocalizedName } from '../utils/localizedNames.js';
 import { buildStatementVerifyUrl, generateQrPngBuffer } from '../utils/qr.js';
 import type {
   BankIncomeReport,
@@ -26,35 +32,32 @@ const PAGE_BOTTOM_LIMIT = A4_HEIGHT - 54;
 // 28mm wide brand mark = 28 * 72 / 25.4 ≈ 79.37 pt
 const HEADER_LOGO_WIDTH_PT = (28 * 72) / 25.4;
 
-const inrFormatter = new Intl.NumberFormat('en-IN', {
-  minimumFractionDigits: 0,
-  maximumFractionDigits: 2
-});
-
 function resolveFontPath(filename: string): string {
   return resolveServerAssetPath('fonts', filename);
 }
 
-export function formatPdfMoney(paise: number | null | undefined, lang: ReportLang): string {
-  if (paise === null || paise === undefined || !Number.isFinite(paise)) {
-    return '-';
-  }
-  const rounded = Math.round(paise);
-  const absFormatted = inrFormatter.format(Math.abs(rounded) / 100);
-  const prefix = lang === 'mr' ? 'रु. ' : 'Rs ';
-  return `${rounded < 0 ? '-' : ''}${prefix}${absFormatted}`;
+export function formatPdfMoney(
+  paise: number | null | undefined,
+  lang: ReportLang,
+  englishNumerals = false
+): string {
+  return formatLocaleMoney(paise, lang, englishNumerals);
 }
 
-export function formatPdfDate(value: Date | string | null | undefined): string {
-  if (!value) return '-';
-  const d = new Date(value);
-  if (Number.isNaN(d.getTime())) return '-';
-  return d.toLocaleDateString('en-IN', {
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric',
-    timeZone: 'Asia/Kolkata'
-  });
+export function formatPdfDate(
+  value: Date | string | null | undefined,
+  lang: ReportLang = 'en',
+  englishNumerals = false
+): string {
+  return formatLocaleDate(value, lang, englishNumerals);
+}
+
+export function formatPdfDigits(
+  value: string | number,
+  lang: ReportLang,
+  englishNumerals = false
+): string {
+  return toLocaleDigits(value, lang, englishNumerals);
 }
 
 function isDevanagariChar(ch: string): boolean {
@@ -464,12 +467,12 @@ function finalizeFootersAndToBuffer(
 }
 
 function assertEnglishPdfOnly(lang: ReportLang): void {
-  if (lang === 'mr') {
+  if (lang === 'mr' || lang === 'hi') {
     throw new AppError(
       409,
       'PDF_NOT_AVAILABLE_IN_LANGUAGE',
-      'Server-side PDF generation is available in English only. Use the print-ready HTML view to print or save as PDF in Marathi.',
-      { language: 'mr' }
+      'Server-side PDF generation is available in English only. Use the print-ready HTML view to print or save as PDF in Marathi or Hindi.',
+      { language: lang }
     );
   }
 }
@@ -486,10 +489,7 @@ function appendCyclePnlToDoc(
   }
 
   const farmLoc = [report.farm?.village, report.farm?.district].filter(Boolean).join(', ');
-  const cropDisplay =
-    lang === 'mr' && report.cycle.crop_local_name
-      ? report.cycle.crop_local_name
-      : report.cycle.crop_name;
+  const cropDisplay = pickLocalizedName(report.cycle.crop_names, lang, report.cycle.crop_name);
   const subParts = [
     `${labels.cropLabel}: ${cropDisplay}`,
     report.cycle.plot_name ?? '',
@@ -542,7 +542,7 @@ function appendCyclePnlToDoc(
       { header: labels.colAmount, width: CONTENT_WIDTH * 0.22, align: 'right' }
     ],
     report.expenses_by_category.map((c) => [
-      lang === 'mr' && c.local_name ? c.local_name : c.category_name,
+      pickLocalizedName(c.names, lang, c.category_name),
       c.group,
       `${c.share_pct.toFixed(1)}%`,
       formatPdfMoney(c.total_paise, lang)
@@ -933,10 +933,7 @@ function appendOrchardToDoc(
   }
 
   const farmLoc = [report.farm?.village, report.farm?.district].filter(Boolean).join(', ');
-  const cropDisplay =
-    lang === 'mr' && report.cycle.crop_local_name
-      ? report.cycle.crop_local_name
-      : report.cycle.crop_name;
+  const cropDisplay = pickLocalizedName(report.cycle.crop_names, lang, report.cycle.crop_name);
 
   const subtitleParts = [
     cropDisplay,
@@ -1119,7 +1116,7 @@ function appendOrchardToDoc(
           { header: labels.colAmount, width: CONTENT_WIDTH * 0.28, align: 'right' }
         ],
         maxCats.map((cat) => [
-          lang === 'mr' && cat.local_name ? cat.local_name : cat.category_name,
+          pickLocalizedName(cat.names, lang, cat.category_name),
           cat.is_establishment ? labels.establishmentLabel : labels.maintenanceLabel,
           formatPdfMoney(cat.total_paise, lang)
         ]),

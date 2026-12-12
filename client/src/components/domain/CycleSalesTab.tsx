@@ -13,6 +13,7 @@ import {
 import { useTranslation } from 'react-i18next';
 import { useExpenses } from '../../api/expensesAndLedger';
 import { usePriceCompare, useSales } from '../../api/salesAndReceivables';
+import { formatDate } from '../../lib/format';
 import { formatINR } from '../../lib/money';
 import { Card, SectionCard, StatCard } from '../ui';
 import { CycleSalesSection } from './CycleSalesSection';
@@ -78,7 +79,7 @@ export function CycleSalesTab({
       cumSales += deltas.saleDelta;
       cumCost += deltas.costDelta;
       return {
-        date: new Date(`${date}T00:00:00Z`).toLocaleDateString('en-IN', {
+        date: formatDate(`${date}T00:00:00Z`, {
           day: '2-digit',
           month: 'short'
         }),

@@ -16,7 +16,7 @@ Generated from Mongoose models in `server/src/db/models/`. Every collection uses
 | `district` | String | default: "" |
 | `state` | String | default: "" |
 | `area_unit` | String | enum: [guntha, acre, hectare]; default: "guntha" |
-| `language` | String | enum: [mr, hi, en]; default: "mr" |
+| `language` | String | enum: [mr, hi, en]; default: "en" |
 | `plan` | String | default: "free" |
 | `is_active` | Boolean | default: true |
 | `settings` | Embedded | day_hours, overtime_multiplier, labour_advance_limit_paise, transport_as_deduction, worker_self_mark (default false), mandi_transport_paise_per_qtl_km (default 300), road_distance_factor (default 1.3), orchard_year_start_month (default 4), expense_approval_threshold_paise (default 1000000) |
@@ -49,7 +49,8 @@ Generated from Mongoose models in `server/src/db/models/`. Every collection uses
 | `otp_expires_at` | Date | default: null |
 | `otp_sent_count` | Number | default: 0 |
 | `otp_window_start` | Date | default: null |
-| `language` | String | enum: [mr, hi, en]; default: "mr" |
+| `language` | String | enum: [mr, hi, en]; default: "en" |
+| `use_english_numerals` | Boolean | Prefer Latin digits (0-9) even in mr/hi locales; default: false |
 | `village` | String | default: "" |
 | `wage_type` | String | enum: [daily, hourly, piece]; default: "daily" |
 | `daily_rate_paise` | Number | default: 0 |
@@ -106,7 +107,7 @@ Generated from Mongoose models in `server/src/db/models/`. Every collection uses
 | Field | Type | Constraints / Default |
 | --- | --- | --- |
 | `name` | String | required; unique |
-| `local_name` | String | default: "" |
+| `names` | Embedded | Multilingual `{ en, mr, hi }` display names map; default: `{ en: "", mr: "", hi: "" }` |
 | `default_mode` | String | enum: [batch, orchard]; default: "batch" |
 | `sale_unit` | String | enum: [kg, quintal, dozen, tonne]; default: "kg" |
 | `is_perennial` | Boolean | default: false |
@@ -224,7 +225,7 @@ Generated from Mongoose models in `server/src/db/models/`. Every collection uses
 | --- | --- | --- |
 | `farm_id` | ObjectId | ref: Farm; indexed; default: null |
 | `name` | String | required |
-| `local_name` | String | default: "" |
+| `names` | Embedded | Multilingual `{ en, mr, hi }` display names map; default: `{ en: "", mr: "", hi: "" }` |
 | `group` | String | required; enum: [seeds, nutrition, protection, labour, machinery, irrigation, transport, packaging, selling, land, other] |
 | `default_bearer` | String | enum: [both, farmer, partner]; default: "both" |
 | `default_farmer_pct` | Number | default: 50 |
@@ -680,7 +681,7 @@ Generated from Mongoose models in `server/src/db/models/`. Every collection uses
 | --- | --- | --- |
 | `canonical_name` | String | required |
 | `canonical_key` | String | required; unique; lowercase |
-| `local_name` | String | default: "" (Marathi) |
+| `names` | Embedded | Multilingual `{ en, mr, hi }` display names map; default: `{ en: "", mr: "", hi: "" }` |
 | `category` | String | required; enum: [vegetable, fruit, grain, pulse, spice, other] |
 | `aliases` | Array&lt;String&gt; | default: [] |
 | `is_active` | Boolean | default: true |
@@ -701,7 +702,7 @@ Generated from Mongoose models in `server/src/db/models/`. Every collection uses
 | --- | --- | --- |
 | `lgd_code` | Number | optional; unique sparse |
 | `name` | String | required |
-| `name_local` | String | default: "" (Marathi / Devanagari) |
+| `names` | Embedded | Multilingual `{ en, mr, hi }` display names map; default: `{ en: "", mr: "", hi: "" }` |
 | `aliases` | Array&lt;String&gt; | default: [] |
 | `district` | String | default: "" |
 | `subdistrict` | String | default: "" |
@@ -717,11 +718,13 @@ Generated from Mongoose models in `server/src/db/models/`. Every collection uses
 **Indexes:**
 - `{"lgd_code":1}` ({"unique":true,"sparse":true,"background":true})
 - `{"name":1}` ({"background":true})
-- `{"name_local":1}` ({"background":true})
+- `{"names.mr":1}` ({"background":true})
+- `{"names.hi":1}` ({"background":true})
+- `{"names.en":1}` ({"background":true})
 - `{"pincode":1}` ({"background":true})
 - `{"aliases":1}` ({"background":true})
 - `{"district":1,"subdistrict":1}` ({"background":true})
-- Text index on `name`, `name_local`, `aliases`, `district`, `subdistrict` (`default_language: "none"`)
+- Text index on `name`, `names.en`, `names.mr`, `names.hi`, `aliases`, `district`, `subdistrict` (`default_language: "none"`)
 
 ## 24. `market_sync_runs`
 

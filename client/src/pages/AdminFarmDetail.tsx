@@ -29,6 +29,8 @@ import {
   type TableColumn
 } from '../components/ui';
 import { getFirstAccessibleRoute } from '../lib/permissions';
+import { enumLabel } from '../lib/enums';
+import { formatDate, formatDateTime, formatNumber } from '../lib/format';
 import { useAuthStore } from '../stores/authStore';
 
 export default function AdminFarmDetail() {
@@ -121,14 +123,14 @@ export default function AdminFarmDetail() {
       {
         key: 'role',
         header: t('adminApp.roleLabel'),
-        render: (u) => <Badge tone="info">{u.role}</Badge>
+        render: (u) => <Badge tone="info">{enumLabel(t, 'role', u.role)}</Badge>
       },
       {
         key: 'status',
         header: t('adminApp.cols.status'),
         render: (u) => (
           <Badge tone={u.is_active ? 'success' : 'neutral'}>
-            {u.is_active ? t('adminApp.statusActive') : 'Inactive'}
+            {u.is_active ? t('enums.accountState.active') : t('enums.accountState.inactive')}
           </Badge>
         )
       },
@@ -192,7 +194,7 @@ export default function AdminFarmDetail() {
         header: t('adminApp.auditCols.time'),
         render: (r) => (
           <span className="text-xs tabular-nums">
-            {new Date(r.created_at).toLocaleString('en-IN')}
+            {formatDateTime(r.created_at)}
           </span>
         )
       },
@@ -308,15 +310,15 @@ export default function AdminFarmDetail() {
 
       {/* Usage Counters */}
       <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
-        <StatCard label={t('adminApp.usagePlots')} value={String(usage.plots)} tone="neutral" />
-        <StatCard label={t('adminApp.cols.cycles')} value={String(usage.cycles)} tone="success" />
-        <StatCard label={t('adminApp.usageExpenses')} value={String(usage.expenses)} tone="warning" />
-        <StatCard label={t('adminApp.cols.users')} value={String(usage.users)} tone="info" />
+        <StatCard label={t('adminApp.usagePlots')} value={formatNumber(usage.plots)} tone="neutral" />
+        <StatCard label={t('adminApp.cols.cycles')} value={formatNumber(usage.cycles)} tone="success" />
+        <StatCard label={t('adminApp.usageExpenses')} value={formatNumber(usage.expenses)} tone="warning" />
+        <StatCard label={t('adminApp.cols.users')} value={formatNumber(usage.users)} tone="info" />
         <StatCard
           label={t('adminApp.cols.lastActive')}
           value={
             usage.last_activity
-              ? new Date(usage.last_activity).toLocaleDateString('en-IN')
+              ? formatDate(usage.last_activity)
               : '—'
           }
           tone="neutral"

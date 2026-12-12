@@ -10,6 +10,7 @@ import {
   listServerWebAuthnCredentials
 } from '../../lib/webauthn';
 import { extractNormalizedError, useAuthStore } from '../../stores/authStore';
+import { enumLabel } from '../../lib/enums';
 import { Avatar, Button, ConfirmDialog, notify } from '../ui';
 
 export interface ProfileMenuButtonProps {
@@ -113,7 +114,7 @@ export function ProfileMenuButton({ settingsTo }: ProfileMenuButtonProps) {
           <div className="pb-2 border-b border-sand-200">
             <div className="text-sm font-semibold text-ink-900 truncate">{user.name}</div>
             <div className="text-xs text-ink-500 tabular-nums truncate">
-              {user.phone} • <span className="capitalize">{user.role}</span>
+              {user.phone} • <span>{enumLabel(t, 'role', user.role)}</span>
             </div>
           </div>
 

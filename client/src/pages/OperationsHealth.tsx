@@ -3,6 +3,7 @@ import { Activity, AlertTriangle, CheckCircle2, Clock, Database, FileText, Refre
 import { useTranslation } from 'react-i18next';
 import { useFarmOperationsHealth, type JobStatusSummaryItem } from '../api/farms';
 import { formatDateTime } from '../lib/format';
+import { enumLabel } from '../lib/enums';
 import { PageHeader } from '../components/layout/PageHeader';
 import {
   Badge,
@@ -52,7 +53,7 @@ export default function OperationsHealth() {
               : row.last_status === 'running' || row.last_status === 'queued'
                 ? ('warning' as const)
                 : ('neutral' as const);
-        return <Badge tone={tone}>{row.last_status}</Badge>;
+        return <Badge tone={tone}>{enumLabel(t, 'jobStatus', row.last_status)}</Badge>;
       }
     },
     {
@@ -189,7 +190,7 @@ export default function OperationsHealth() {
                     <div className="min-w-0 flex-1 space-y-0.5">
                       <div className="flex items-center gap-2 flex-wrap">
                         <Badge tone={err.level === 'error' ? 'danger' : 'warning'}>
-                          {err.source}
+                          {enumLabel(t, 'errorSource', err.source)}
                         </Badge>
                         <span className="text-xs text-ink-500 tabular-nums inline-flex items-center gap-1">
                           <Clock className="w-3 h-3" aria-hidden="true" />

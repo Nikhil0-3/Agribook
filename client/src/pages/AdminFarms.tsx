@@ -42,6 +42,8 @@ import {
   type TableColumn
 } from '../components/ui';
 import { getFirstAccessibleRoute } from '../lib/permissions';
+import { enumLabel } from '../lib/enums';
+import { formatDate, formatNumber } from '../lib/format';
 import { useAuthStore } from '../stores/authStore';
 
 export default function AdminFarms() {
@@ -258,14 +260,14 @@ export default function AdminFarms() {
         key: 'cycles',
         header: t('adminApp.cols.cycles'),
         align: 'right',
-        render: (row) => <span className="tabular-nums font-medium">{row.cycles_count}</span>
+        render: (row) => <span className="tabular-nums font-medium">{formatNumber(row.cycles_count)}</span>
       },
       {
         key: 'last_active',
         header: t('adminApp.cols.lastActive'),
         render: (row) =>
           row.last_active_at
-            ? new Date(row.last_active_at).toLocaleDateString('en-IN')
+            ? formatDate(row.last_active_at)
             : '—'
       },
       {
@@ -371,8 +373,10 @@ export default function AdminFarms() {
                       <div className="flex items-center gap-2 flex-wrap">
                         <span className="font-semibold text-ink-900">{u.name}</span>
                         <span className="text-xs text-ink-600 tabular-nums">{u.phone}</span>
-                        <Badge tone="info">{u.role}</Badge>
-                        {!u.is_active ? <Badge tone="danger">Inactive</Badge> : null}
+                        <Badge tone="info">{enumLabel(t, 'role', u.role)}</Badge>
+                        {!u.is_active ? (
+                          <Badge tone="danger">{t('enums.accountState.inactive')}</Badge>
+                        ) : null}
                       </div>
                       <div className="flex items-center gap-3 flex-wrap text-xs text-ink-500">
                         {u.farm ? (

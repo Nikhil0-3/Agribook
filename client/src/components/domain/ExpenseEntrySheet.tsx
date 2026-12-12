@@ -15,6 +15,7 @@ import {
   Users
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { pickLocalizedName } from '../../lib/localizedNames';
 import {
   checkExpenseDuplicate,
   isPartnerPendingOutcome,
@@ -135,7 +136,6 @@ export function ExpenseEntrySheet({
   editingExpense
 }: ExpenseEntrySheetProps) {
   const { t, i18n } = useTranslation();
-  const isMarathi = i18n.language === 'mr';
   const { season } = useSeasonFilter();
   const currentUser = useAuthStore((s) => s.user);
   const farm = useAuthStore((s) => s.farm);
@@ -678,7 +678,11 @@ export function ExpenseEntrySheet({
                 <div className="flex flex-wrap gap-2">
                   {frequentCategories.map((cat) => {
                     const selected = cat.category_id === categoryId;
-                    const label = isMarathi && cat.local_name ? cat.local_name : cat.category_name;
+                    const label = pickLocalizedName(
+                      cat.names,
+                      i18n.language,
+                      cat.category_name
+                    );
                     return (
                       <button
                         key={`top-${cat.category_id}`}
@@ -707,7 +711,11 @@ export function ExpenseEntrySheet({
                 <div className="flex flex-wrap gap-2">
                   {items.map((cat) => {
                     const selected = cat.category_id === categoryId;
-                    const label = isMarathi && cat.local_name ? cat.local_name : cat.category_name;
+                    const label = pickLocalizedName(
+                      cat.names,
+                      i18n.language,
+                      cat.category_name
+                    );
                     return (
                       <button
                         key={cat.category_id}

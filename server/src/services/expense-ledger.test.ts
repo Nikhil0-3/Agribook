@@ -119,7 +119,7 @@ describe('expense & partner ledger accounting engine (real test DB)', () => {
 
     const crop = await Crop.create({
       name: `Tomato-${testTag}`,
-      local_name: 'टोमॅटो',
+      names: { en: 'Tomato', mr: 'टोमॅटो', hi: 'टमाटर' },
       default_mode: 'batch',
       sale_unit: 'kg'
     });

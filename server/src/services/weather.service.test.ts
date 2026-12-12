@@ -256,7 +256,7 @@ describe('weather, NASA POWER fill values, advisories, PHI & places (real test D
       {
         lgd_code: 999557463,
         name: 'Sawargaon Ghule',
-        name_local: 'सावरगाव घुले',
+        names: { en: 'Sawargaon Ghule', mr: 'सावरगाव घुले', hi: '' },
         aliases: ['sawargaon ghule'],
         district: 'Ahilyanagar',
         subdistrict: 'Sangamner',
@@ -269,7 +269,7 @@ describe('weather, NASA POWER fill values, advisories, PHI & places (real test D
       {
         lgd_code: 999557001,
         name: 'Ghulewadi',
-        name_local: 'घुलेवाडी',
+        names: { en: 'Ghulewadi', mr: 'घुलेवाडी', hi: '' },
         aliases: ['ghulewadi'],
         district: 'Ahilyanagar',
         subdistrict: 'Sangamner',
@@ -312,7 +312,7 @@ describe('weather, NASA POWER fill values, advisories, PHI & places (real test D
       {
         lgd_code: 999557901,
         name: 'PinTest Village',
-        name_local: 'पिन चाचणी',
+        names: { en: 'PinTest Village', mr: 'पिन चाचणी', hi: '' },
         aliases: ['pintest village'],
         district: 'Ahilyanagar',
         subdistrict: 'Sangamner',

@@ -692,7 +692,7 @@ export async function getWeatherForecast(
   const advisories = computeWeatherAdvisories({
     forecastDays: combined,
     nasaPoints: nasa.points,
-    language: (userDoc?.language as 'mr' | 'hi' | 'en') ?? 'mr'
+    language: (userDoc?.language as 'mr' | 'hi' | 'en') ?? 'en'
   });
 
   return {
@@ -711,7 +711,7 @@ export function computeWeatherAdvisories(params: {
   nasaPoints?: NasaDailyPoint[];
   language?: 'mr' | 'hi' | 'en';
 }): WeatherAdvisoryItem[] {
-  const isMr = params.language === 'mr';
+  const lang = params.language === 'mr' || params.language === 'hi' ? params.language : 'en';
   const advisories: WeatherAdvisoryItem[] = [];
 
   const todayYmd = getLocalIstYmd();
@@ -730,12 +730,18 @@ export function computeWeatherAdvisories(params: {
       code: 'HEAVY_RAIN_NO_SPRAY',
       severity: 'critical',
       date: tomorrowForecast?.date ?? tomorrowYmd,
-      statement: isMr
-        ? 'उद्या जोरदार पावसाची शक्यता आहे — फवारणी करू नका, निचरा तपासा.'
-        : 'Heavy rain expected - do not spray, check drainage.',
-      action: isMr
-        ? 'फवारणी पुढे ढकला आणि शेतातील पाण्याचा निचरा मार्ग मोकळा ठेवा.'
-        : 'Cancel spraying tomorrow and clear field drainage channels.'
+      statement:
+        lang === 'mr'
+          ? 'उद्या जोरदार पावसाची शक्यता आहे — फवारणी करू नका, निचरा तपासा.'
+          : lang === 'hi'
+            ? 'कल भारी बारिश की संभावना है — छिड़काव न करें, जल निकासी जांचें।'
+            : 'Heavy rain expected - do not spray, check drainage.',
+      action:
+        lang === 'mr'
+          ? 'फवारणी पुढे ढकला आणि शेतातील पाण्याचा निचरा मार्ग मोकळा ठेवा.'
+          : lang === 'hi'
+            ? 'छिड़काव टालें और खेत की जल निकासी की नालियां साफ रखें।'
+            : 'Cancel spraying tomorrow and clear field drainage channels.'
     });
   }
 
@@ -770,12 +776,18 @@ export function computeWeatherAdvisories(params: {
       code: 'HIGH_HUMIDITY_FUNGAL',
       severity: 'warning',
       date: fungalDay.date,
-      statement: isMr
-        ? 'जास्त आर्द्रता — बुरशीजन्य रोगाचा धोका, पिकाची तपासणी करा.'
-        : 'High humidity - fungal disease risk, inspect the crop.',
-      action: isMr
-        ? 'पानांवर बुरशी किंवा डागांची लक्षणे तपासा आणि गरज असल्यास प्रतिबंधात्मक उपाय करा.'
-        : 'Check lower leaves for fungal spots and ensure good airflow.'
+      statement:
+        lang === 'mr'
+          ? 'जास्त आर्द्रता — बुरशीजन्य रोगाचा धोका, पिकाची तपासणी करा.'
+          : lang === 'hi'
+            ? 'अधिक नमी — फफूंद रोग का खतरा, फसल की जांच करें।'
+            : 'High humidity - fungal disease risk, inspect the crop.',
+      action:
+        lang === 'mr'
+          ? 'पानांवर बुरशी किंवा डागांची लक्षणे तपासा आणि गरज असल्यास प्रतिबंधात्मक उपाय करा.'
+          : lang === 'hi'
+            ? 'निचली पत्तियों पर फफूंद के धब्बे जांचें और हवा का बहाव बनाए रखें।'
+            : 'Check lower leaves for fungal spots and ensure good airflow.'
     });
   }
 
@@ -785,12 +797,18 @@ export function computeWeatherAdvisories(params: {
       code: 'HEAT_STRESS',
       severity: 'warning',
       date: heatDay.date,
-      statement: isMr
-        ? 'उष्णतेचा ताण — सकाळी लवकर सिंचन करा, दुपारी शेतात काम टाळा.'
-        : 'Heat stress - irrigate early morning, avoid midday field work.',
-      action: isMr
-        ? 'सकाळी ८ वाजेपूर्वी किंवा संध्याकाळी पाणी द्या.'
-        : 'Schedule irrigation before 8 AM and protect workers from midday sun.'
+      statement:
+        lang === 'mr'
+          ? 'उष्णतेचा ताण — सकाळी लवकर सिंचन करा, दुपारी शेतात काम टाळा.'
+          : lang === 'hi'
+            ? 'गर्मी का तनाव — सुबह जल्दी सिंचाई करें, दोपहर में खेत का काम टालें।'
+            : 'Heat stress - irrigate early morning, avoid midday field work.',
+      action:
+        lang === 'mr'
+          ? 'सकाळी ८ वाजेपूर्वी किंवा संध्याकाळी पाणी द्या.'
+          : lang === 'hi'
+            ? 'सुबह 8 बजे से पहले सिंचाई करें और मजदूरों को दोपहर की धूप से बचाएं।'
+            : 'Schedule irrigation before 8 AM and protect workers from midday sun.'
     });
   }
 
@@ -800,12 +818,18 @@ export function computeWeatherAdvisories(params: {
       code: 'HIGH_WIND_DRIFT',
       severity: 'warning',
       date: windyDay.date ?? todayYmd,
-      statement: isMr
-        ? 'वारा जास्त आहे — फवारणी वाहून जाईल, फवारणी पुढे ढकला.'
-        : 'Windy - spraying will drift, postpone.',
-      action: isMr
-        ? 'वारा शांत होईपर्यंत कीटकनाशक किंवा तणनाशक फवारणी थांबवा.'
-        : 'Hold pesticide spraying until wind speed drops below 15 km/h.'
+      statement:
+        lang === 'mr'
+          ? 'वारा जास्त आहे — फवारणी वाहून जाईल, फवारणी पुढे ढकला.'
+          : lang === 'hi'
+            ? 'तेज हवा है — छिड़काव बह सकता है, छिड़काव टालें।'
+            : 'Windy - spraying will drift, postpone.',
+      action:
+        lang === 'mr'
+          ? 'वारा शांत होईपर्यंत कीटकनाशक किंवा तणनाशक फवारणी थांबवा.'
+          : lang === 'hi'
+            ? 'हवा 15 किमी/घंटा से कम होने तक कीटनाशक छिड़काव रोकें।'
+            : 'Hold pesticide spraying until wind speed drops below 15 km/h.'
     });
   }
 
@@ -820,7 +844,7 @@ export async function getWeatherAdvisories(params: {
 }) {
   const forecastData = await getWeatherForecast(params.userId, params.farmId, params.placeId, 7);
   const userDoc = await User.findById(params.userId).select('language').lean();
-  const isMr = userDoc?.language === 'mr';
+  const lang = userDoc?.language === 'mr' || userDoc?.language === 'hi' ? userDoc.language : 'en';
   const advisories = [...forecastData.advisories];
 
   if (params.cycleId && params.farmId && mongoose.Types.ObjectId.isValid(params.cycleId)) {
@@ -838,12 +862,18 @@ export async function getWeatherAdvisories(params: {
           code: 'SPRAY_PHI_BLOCKED',
           severity: 'critical',
           date: phi.safe_harvest_date,
-          statement: isMr
-            ? `${phi.applied_on} रोजी ${phi.chemical_name} फवारणी केली आहे (${phi.phi_days} दिवस प्रतीक्षा कालावधी) — ${phi.safe_harvest_date} पर्यंत काढणी करू नका.`
-            : `${phi.chemical_name} sprayed on ${phi.applied_on} (${phi.phi_days}-day pre-harvest interval) - harvest is blocked until ${phi.safe_harvest_date}.`,
-          action: isMr
-            ? `${phi.safe_harvest_date} नंतरच ${cycle.crop_name} पिकाची काढणी करा.`
-            : `Delay harvesting ${cycle.crop_name} until ${phi.safe_harvest_date}.`
+          statement:
+            lang === 'mr'
+              ? `${phi.applied_on} रोजी ${phi.chemical_name} फवारणी केली आहे (${phi.phi_days} दिवस प्रतीक्षा कालावधी) — ${phi.safe_harvest_date} पर्यंत काढणी करू नका.`
+              : lang === 'hi'
+                ? `${phi.applied_on} को ${phi.chemical_name} का छिड़काव किया गया (${phi.phi_days} दिन प्रतीक्षा अवधि) — ${phi.safe_harvest_date} तक कटाई न करें।`
+                : `${phi.chemical_name} sprayed on ${phi.applied_on} (${phi.phi_days}-day pre-harvest interval) - harvest is blocked until ${phi.safe_harvest_date}.`,
+          action:
+            lang === 'mr'
+              ? `${phi.safe_harvest_date} नंतरच ${cycle.crop_name} पिकाची काढणी करा.`
+              : lang === 'hi'
+                ? `${phi.safe_harvest_date} के बाद ही ${cycle.crop_name} की कटाई करें।`
+                : `Delay harvesting ${cycle.crop_name} until ${phi.safe_harvest_date}.`
         });
       }
     }
@@ -1074,7 +1104,7 @@ export async function deleteUserPlace(userId: string, placeId: string) {
 
 export interface PlaceSearchResultItem {
   name: string;
-  name_local: string;
+  names: { en: string; mr: string; hi: string };
   district: string;
   subdistrict: string;
   state: string;
@@ -1104,7 +1134,7 @@ export async function searchPlaces(query: string, userId?: string): Promise<Plac
       if (!matches) continue;
       pinnedHits.push({
         name: p.label,
-        name_local: '',
+        names: { en: p.label, mr: '', hi: '' },
         district: '',
         subdistrict: '',
         state: 'Maharashtra',
@@ -1124,7 +1154,7 @@ export async function searchPlaces(query: string, userId?: string): Promise<Plac
       ...pinnedHits,
       ...MAHARASHTRA_PLACES.slice(0, 12).map((p) => ({
         name: p.name,
-        name_local: '',
+        names: { en: p.name, mr: '', hi: '' },
         district: p.district,
         subdistrict: '',
         state: p.state,
@@ -1138,11 +1168,11 @@ export async function searchPlaces(query: string, userId?: string): Promise<Plac
     ];
   }
 
-  // 1. Local village gazetteer (exact -> prefix -> fuzzy on name, name_local, aliases)
+  // 1. Local village gazetteer (exact -> prefix -> fuzzy on name, names.*, aliases)
   const localHits = await searchLocalVillages(q, { limit: 10 });
   const toSearchResult = (v: (typeof localHits)[number]): PlaceSearchResultItem => ({
     name: v.name,
-    name_local: v.name_local,
+    names: v.names,
     district: v.district,
     subdistrict: v.subdistrict,
     state: v.state,
@@ -1163,10 +1193,16 @@ export async function searchPlaces(query: string, userId?: string): Promise<Plac
   const talukaFallbackHits = localHits.filter((v) => v.approx).map(toSearchResult);
 
   const exactCoordinatedHits = coordinatedLocalHits.filter(
-    (h) => normalizeGazetteerName(h.name) === normQ || normalizeGazetteerName(h.name_local) === normQ
+    (h) =>
+      normalizeGazetteerName(h.name) === normQ ||
+      normalizeGazetteerName(h.names.mr) === normQ ||
+      normalizeGazetteerName(h.names.hi) === normQ
   );
   const partialCoordinatedHits = coordinatedLocalHits.filter(
-    (h) => normalizeGazetteerName(h.name) !== normQ && normalizeGazetteerName(h.name_local) !== normQ
+    (h) =>
+      normalizeGazetteerName(h.name) !== normQ &&
+      normalizeGazetteerName(h.names.mr) !== normQ &&
+      normalizeGazetteerName(h.names.hi) !== normQ
   );
   const hasExactCoordinatedGazetteer = exactCoordinatedHits.length > 0;
 
@@ -1228,7 +1264,7 @@ export async function searchPlaces(query: string, userId?: string): Promise<Plac
           seenCoords.add(coordKey);
           results.push({
             name: item.name,
-            name_local: '',
+            names: { en: item.name, mr: '', hi: '' },
             district: item.state ?? '',
             subdistrict: '',
             state: item.state ?? '',
@@ -1264,7 +1300,7 @@ export async function searchPlaces(query: string, userId?: string): Promise<Plac
     (p) => p.name.toLowerCase().includes(lower) || p.district.toLowerCase().includes(lower)
   ).map((p) => ({
     name: p.name,
-    name_local: '',
+    names: { en: p.name, mr: '', hi: '' },
     district: p.district,
     subdistrict: '',
     state: p.state,

@@ -1,4 +1,6 @@
-import React, { useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
+import { enumLabel } from '../lib/enums';
+import { pickLocalizedName } from '../lib/localizedNames';
 import { Edit3, Plus } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -36,14 +38,16 @@ export default function AdminMasters() {
   const [cropModalOpen, setCropModalOpen] = useState(false);
   const [editingCrop, setEditingCrop] = useState<AdminMasterCrop | null>(null);
   const [cropName, setCropName] = useState('');
-  const [cropLocalName, setCropLocalName] = useState('');
+  const [cropMrName, setCropMrName] = useState('');
+  const [cropHiName, setCropHiName] = useState('');
   const [cropMode, setCropMode] = useState<'batch' | 'orchard'>('batch');
   const [cropUnit, setCropUnit] = useState<'kg' | 'quintal' | 'dozen' | 'tonne'>('kg');
   const [cropDays, setCropDays] = useState('90');
 
   // Category edit modal
   const [editingCat, setEditingCat] = useState<AdminMasterCategory | null>(null);
-  const [catLocalName, setCatLocalName] = useState('');
+  const [catMrName, setCatMrName] = useState('');
+  const [catHiName, setCatHiName] = useState('');
   const [catFarmerPct, setCatFarmerPct] = useState('50');
   const [catPartnerPct, setCatPartnerPct] = useState('50');
 
@@ -60,14 +64,16 @@ export default function AdminMasters() {
     if (crop) {
       setEditingCrop(crop);
       setCropName(crop.name);
-      setCropLocalName(crop.local_name);
+      setCropMrName(crop.names?.mr ?? '');
+      setCropHiName(crop.names?.hi ?? '');
       setCropMode(crop.default_mode);
       setCropUnit(crop.sale_unit);
       setCropDays(String(crop.typical_days));
     } else {
       setEditingCrop(null);
       setCropName('');
-      setCropLocalName('');
+      setCropMrName('');
+      setCropHiName('');
       setCropMode('batch');
       setCropUnit('kg');
       setCropDays('90');
@@ -77,12 +83,18 @@ export default function AdminMasters() {
 
   const handleSaveCrop = async () => {
     try {
+      const cleanName = cropName.trim();
+      const namesPayload = {
+        en: cleanName,
+        mr: cropMrName.trim(),
+        hi: cropHiName.trim()
+      };
       if (editingCrop) {
         await updateCrop.mutateAsync({
           id: editingCrop.id,
           patch: {
-            name: cropName.trim(),
-            local_name: cropLocalName.trim(),
+            name: cleanName,
+            names: namesPayload,
             default_mode: cropMode,
             sale_unit: cropUnit,
             typical_days: Number(cropDays) || 90
@@ -90,8 +102,8 @@ export default function AdminMasters() {
         });
       } else {
         await createCrop.mutateAsync({
-          name: cropName.trim(),
-          local_name: cropLocalName.trim(),
+          name: cleanName,
+          names: namesPayload,
           default_mode: cropMode,
           sale_unit: cropUnit,
           is_perennial: cropMode === 'orchard',
@@ -107,7 +119,8 @@ export default function AdminMasters() {
 
   const openCatModal = (cat: AdminMasterCategory) => {
     setEditingCat(cat);
-    setCatLocalName(cat.local_name);
+    setCatMrName(cat.names?.mr ?? '');
+    setCatHiName(cat.names?.hi ?? '');
     setCatFarmerPct(String(cat.default_farmer_pct));
     setCatPartnerPct(String(cat.default_partner_pct));
   };
@@ -124,7 +137,11 @@ export default function AdminMasters() {
       await updateCategory.mutateAsync({
         id: editingCat.id,
         patch: {
-          local_name: catLocalName.trim(),
+          names: {
+            en: editingCat.names?.en || editingCat.name,
+            mr: catMrName.trim(),
+            hi: catHiName.trim()
+          },
           default_farmer_pct: fPct,
           default_partner_pct: pPct
         }
@@ -139,9 +156,10 @@ export default function AdminMasters() {
   const cropColumns = useMemo<TableColumn<AdminMasterCrop>[]>(
     () => [
       { key: 'name', header: 'Name', render: (c) => <span className="font-semibold">{c.name}</span> },
-      { key: 'local_name', header: 'Marathi', render: (c) => c.local_name || '—' },
-      { key: 'mode', header: 'Mode', render: (c) => <Badge tone="neutral">{c.default_mode}</Badge> },
-      { key: 'unit', header: 'Sale Unit', render: (c) => c.sale_unit },
+      { key: 'mr', header: 'Marathi', render: (c) => pickLocalizedName(c.names, 'mr', '—') },
+      { key: 'hi', header: 'Hindi', render: (c) => c.names?.hi || '—' },
+      { key: 'mode', header: 'Mode', render: (c) => <Badge tone="neutral">{enumLabel(t, 'cycleMode', c.default_mode)}</Badge> },
+      { key: 'unit', header: 'Sale Unit', render: (c) => enumLabel(t, 'saleUnit', c.sale_unit) },
       {
         key: 'days',
         header: 'Typical Days',
@@ -165,14 +183,23 @@ export default function AdminMasters() {
         )
       }
     ],
-    []
+    [t]
   );
 
   const catColumns = useMemo<TableColumn<AdminMasterCategory>[]>(
     () => [
       { key: 'name', header: 'Category', render: (c) => <span className="font-semibold">{c.name}</span> },
-      { key: 'local_name', header: 'Marathi', render: (c) => c.local_name || '—' },
-      { key: 'group', header: 'Group', render: (c) => <Badge tone="neutral">{c.group}</Badge> },
+      { key: 'mr', header: 'Marathi', render: (c) => pickLocalizedName(c.names, 'mr', '—') },
+      { key: 'hi', header: 'Hindi', render: (c) => c.names?.hi || '—' },
+      {
+        key: 'group',
+        header: 'Group',
+        render: (c) => (
+          <Badge tone="neutral">
+            {t(`expensesPage.groups.${c.group}`, { defaultValue: c.group })}
+          </Badge>
+        )
+      },
       {
         key: 'split',
         header: 'Default Split (F/P)',
@@ -200,7 +227,7 @@ export default function AdminMasters() {
         )
       }
     ],
-    []
+    [t]
   );
 
   return (
@@ -255,11 +282,16 @@ export default function AdminMasters() {
         }
       >
         <div className="space-y-3">
-          <Input label="Name" value={cropName} onChange={(e) => setCropName(e.target.value)} />
+          <Input label="Name (English)" value={cropName} onChange={(e) => setCropName(e.target.value)} />
           <Input
-            label="Marathi Name"
-            value={cropLocalName}
-            onChange={(e) => setCropLocalName(e.target.value)}
+            label="Marathi Name (मराठी)"
+            value={cropMrName}
+            onChange={(e) => setCropMrName(e.target.value)}
+          />
+          <Input
+            label="Hindi Name (हिंदी)"
+            value={cropHiName}
+            onChange={(e) => setCropHiName(e.target.value)}
           />
           <Select
             label="Mode"
@@ -314,9 +346,14 @@ export default function AdminMasters() {
       >
         <div className="space-y-3">
           <Input
-            label="Marathi Name"
-            value={catLocalName}
-            onChange={(e) => setCatLocalName(e.target.value)}
+            label="Marathi Name (मराठी)"
+            value={catMrName}
+            onChange={(e) => setCatMrName(e.target.value)}
+          />
+          <Input
+            label="Hindi Name (हिंदी)"
+            value={catHiName}
+            onChange={(e) => setCatHiName(e.target.value)}
           />
           <div className="grid grid-cols-2 gap-3">
             <Input

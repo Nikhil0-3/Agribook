@@ -14,7 +14,9 @@ import { SyncStatusBadge } from '../components/domain/SyncStatusBadge';
 import { PageHeader } from '../components/layout/PageHeader';
 import { Badge, Button, Card, EmptyState, Input, Modal, Select, notify } from '../components/ui';
 import { useCapability } from '../hooks/useCapability';
+import { formatDate } from '../lib/format';
 import { formatINR } from '../lib/money';
+import { enumLabel } from '../lib/enums';
 import { useSeasonFilter } from '../lib/season';
 
 export default function Payments() {
@@ -114,7 +116,7 @@ export default function Payments() {
                   >
                     {p.worker_name ?? t('common.workerRole')}
                   </span>
-                  <Badge tone="neutral">{p.type}</Badge>
+                  <Badge tone="neutral">{enumLabel(t, 'paymentType', p.type)}</Badge>
                   <SyncStatusBadge recordId={p.id} compact />
                   {p.status === 'reversed' ? (
                     <Badge tone="warning">{t('workersPage.reversedBadge')}</Badge>
@@ -124,7 +126,7 @@ export default function Payments() {
                   ) : null}
                 </div>
                 <div className="text-caption text-ink-500">
-                  {new Date(p.payment_date).toLocaleDateString('en-IN')} • {p.mode.toUpperCase()}
+                  {formatDate(p.payment_date)} • {enumLabel(t, 'paymentMode', p.mode)}
                   {p.reversal_reason ? ` • ${p.reversal_reason}` : ''}
                 </div>
               </button>

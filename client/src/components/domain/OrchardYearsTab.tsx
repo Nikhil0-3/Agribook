@@ -19,6 +19,7 @@ import {
   fetchReportPdfBlob,
   fetchReportPrintHtml
 } from '../../api/reports';
+import { formatNumber, formatQuantity, getActiveLanguage } from '../../lib/format';
 import { formatINR } from '../../lib/money';
 import { openAndPrintAsyncHtml } from '../../lib/printHtml';
 import { Button, Card, EmptyState, SectionCard, StatCard, notify } from '../ui';
@@ -31,9 +32,10 @@ export interface OrchardYearsTabProps {
 }
 
 export function OrchardYearsTab({ cycleId, selectedYear, onSelectYear }: OrchardYearsTabProps) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { data: summary, isLoading, isError, refetch } = useOrchardSummary(cycleId);
-  const [downloadingLang, setDownloadingLang] = useState<'en' | 'mr' | null>(null);
+  const [downloadingLang, setDownloadingLang] = useState<'en' | 'mr' | 'hi' | null>(null);
+  const activePrintLang: 'mr' | 'hi' = getActiveLanguage(i18n.language) === 'hi' ? 'hi' : 'mr';
 
   const chartData = useMemo(() => {
     if (!summary) return [];
@@ -46,14 +48,14 @@ export function OrchardYearsTab({ cycleId, selectedYear, onSelectYear }: Orchard
     }));
   }, [summary]);
 
-  const handleDownloadPdf = async (lang: 'en' | 'mr') => {
+  const handleDownloadPdf = async (lang: 'en' | 'mr' | 'hi') => {
     setDownloadingLang(lang);
     try {
-      if (lang === 'mr') {
+      if (lang === 'mr' || lang === 'hi') {
         await openAndPrintAsyncHtml(
           () =>
             fetchReportPrintHtml(`/reports/orchard/print?cycle_id=${cycleId}`, {
-              lang: 'mr',
+              lang,
               labels: buildPdfLabelsDict(t)
             }),
           { loadingMessage: t('reportsPage.generatingPreview') }
@@ -159,9 +161,9 @@ export function OrchardYearsTab({ cycleId, selectedYear, onSelectYear }: Orchard
             <Button
               variant="secondary"
               size="sm"
-              loading={downloadingLang === 'mr'}
+              loading={downloadingLang === activePrintLang}
               leftIcon={<Printer className="w-4 h-4" aria-hidden="true" />}
-              onClick={() => void handleDownloadPdf('mr')}
+              onClick={() => void handleDownloadPdf(activePrintLang)}
             >
               {t('orchard.downloadPdfMr')}
             </Button>
@@ -237,7 +239,7 @@ export function OrchardYearsTab({ cycleId, selectedYear, onSelectYear }: Orchard
                     </div>
                     <div className="flex justify-between gap-2">
                       <span className="text-ink-500">{t('orchard.colKg')}</span>
-                      <span className="tabular-nums text-ink-700">{yr.harvest_kg > 0 ? `${yr.harvest_kg.toLocaleString('en-IN')} kg` : '-'}</span>
+                      <span className="tabular-nums text-ink-700">{yr.harvest_kg > 0 ? formatQuantity(yr.harvest_kg) : '-'}</span>
                     </div>
                     <div className="flex justify-between gap-2">
                       <span className="text-ink-500">{t('orchard.colCostPerKg')}</span>
@@ -272,7 +274,7 @@ export function OrchardYearsTab({ cycleId, selectedYear, onSelectYear }: Orchard
                         }`}
                       >
                         <td className="py-3 px-2 align-top font-semibold text-ink-900 tabular-nums">
-                          {yr.crop_year}
+                          {formatNumber(yr.crop_year, { useGrouping: false })}
                         </td>
                         <td className="py-3 px-2 text-right align-top">
                           <div className="font-semibold tabular-nums text-ink-900">
@@ -296,7 +298,7 @@ export function OrchardYearsTab({ cycleId, selectedYear, onSelectYear }: Orchard
                           {formatINR(yr.net_paise)}
                         </td>
                         <td className="py-3 px-2 text-right align-top tabular-nums text-ink-700">
-                          {yr.harvest_kg > 0 ? `${yr.harvest_kg.toLocaleString('en-IN')} kg` : '-'}
+                          {yr.harvest_kg > 0 ? formatQuantity(yr.harvest_kg) : '-'}
                         </td>
                         <td className="py-3 px-2 text-right align-top tabular-nums text-ink-700">
                           {yr.cost_per_kg_paise !== null ? formatINR(yr.cost_per_kg_paise) : '-'}
@@ -331,7 +333,7 @@ export function OrchardYearsTab({ cycleId, selectedYear, onSelectYear }: Orchard
                     </td>
                     <td className="py-3 px-2 text-right align-top tabular-nums">
                       {summary.lifetime.harvest_kg > 0
-                        ? `${summary.lifetime.harvest_kg.toLocaleString('en-IN')} kg`
+                        ? formatQuantity(summary.lifetime.harvest_kg)
                         : '-'}
                     </td>
                     <td className="py-3 px-2 text-right align-top tabular-nums">
