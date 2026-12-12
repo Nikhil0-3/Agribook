@@ -18,12 +18,14 @@ import WorkerPayment from '../db/models/WorkerPayment.js';
 import { resolveMaharashtraCoords } from '../db/maharashtraPlaces.js';
 import { GLOBAL_EXPENSE_CATEGORIES } from '../db/templates.js';
 import { env } from '../config/env.js';
+import { planIdSchema } from '../config/plans.js';
 import { getFarmFilter, getScope, scoped } from '../db/scope.js';
 import { AppError } from '../utils/errors.js';
 import { buildMeta, parseDateInput, parsePagination } from '../utils/pagination.js';
 import { createXlsxBuffer, type XlsxCellValue } from '../utils/xlsx.js';
 import { createZipBuffer } from '../utils/zip.js';
 import { recordAudit } from './auditService.js';
+import { assertOwnerFarmCountLimit, assertPlanLimit } from './plan.service.js';
 
 export const createFarmSchema = z.object({
   farmName: z.string().trim().min(1, 'Farm name is required'),
@@ -35,7 +37,7 @@ export const createFarmSchema = z.object({
   state: z.string().trim().optional().default(''),
   area_unit: z.enum(['guntha', 'acre', 'hectare']).optional().default('guntha'),
   language: z.enum(['mr', 'hi', 'en']).optional().default('en'),
-  plan: z.string().trim().min(1).optional().default('free'),
+  plan: planIdSchema.optional().default('free'),
   pin: z.string().trim().regex(/^\d{4}$/, 'PIN must be 4 digits').optional()
 });
 
@@ -56,6 +58,7 @@ export async function createFarm(
   actor?: { userId?: string | null; ip?: string; userAgent?: string }
 ) {
   const input = createFarmSchema.parse(rawInput);
+  await assertOwnerFarmCountLimit(input.ownerPhone);
   const plainPin = input.pin ?? String(crypto.randomInt(1000, 10000));
   const pinHash = await bcrypt.hash(plainPin, 10);
 
@@ -390,6 +393,8 @@ export async function exportCurrentFarmArchive(
   if (!farm) {
     throw new AppError(404, 'NOT_FOUND', 'Farm not found');
   }
+
+  await assertPlanLimit({ farmId: scope.farmId, limitName: 'exports' });
 
   const [
     expensesRaw,

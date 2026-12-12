@@ -2,7 +2,9 @@ import axios, { type AxiosResponse, type InternalAxiosRequestConfig } from 'axio
 import { enqueueOutboxItem, type OutboxMethod } from '../lib/offlineOutbox';
 import { useOfflineStore } from '../stores/offlineStore';
 import { attachRequestTracker } from '../stores/networkStatusStore';
-import { extractNormalizedError, useAuthStore } from '../stores/authStore';
+import { ApiClientError, extractNormalizedError, useAuthStore } from '../stores/authStore';
+import { useUiStore } from '../stores/uiStore';
+import { APP_WHATSAPP_URL } from '../lib/brand';
 
 const AUTH_REQUEST_TIMEOUT_MS = 90_000;
 
@@ -152,12 +154,43 @@ apiClient.interceptors.response.use(
       );
     }
 
-    const errCode = (
-      error.response?.data as { error?: { code?: string; message?: string } } | undefined
-    )?.error?.code;
-    const errMsg = (
-      error.response?.data as { error?: { code?: string; message?: string } } | undefined
-    )?.error?.message;
+    if (error.response?.data instanceof Blob && error.response.data.type.includes('json')) {
+      try {
+        const text = await error.response.data.text();
+        error.response.data = JSON.parse(text) as unknown;
+      } catch {
+        // Leave original blob if JSON parsing fails
+      }
+    }
+
+    const parsedErrorPayload = (
+      error.response?.data as
+        | { error?: { code?: string; message?: string; fields?: Record<string, string> } }
+        | undefined
+    )?.error;
+    const errCode = parsedErrorPayload?.code;
+    const errMsg = parsedErrorPayload?.message;
+    const errFields = parsedErrorPayload?.fields ?? {};
+
+    if (status === 402 && errCode === 'PLAN_LIMIT_REACHED') {
+      const normalized = new ApiClientError(
+        'PLAN_LIMIT_REACHED',
+        errMsg ?? 'Plan limit reached.',
+        errFields,
+        402
+      );
+      useUiStore.getState().showPlanLimitAlert({
+        message: normalized.message,
+        limitName: errFields.limit_name ?? '',
+        used: errFields.used ?? '0',
+        limit: errFields.limit ?? '0',
+        plan: errFields.plan ?? 'free',
+        nextPlan: errFields.next_plan ?? '',
+        whatsappUrl: errFields.whatsapp_url || APP_WHATSAPP_URL
+      });
+      return Promise.reject(normalized);
+    }
+
     if (status === 403 && errCode === 'FARM_SUSPENDED' && !isAuthCall) {
       useAuthStore
         .getState()

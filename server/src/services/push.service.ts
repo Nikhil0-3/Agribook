@@ -7,6 +7,7 @@ import PushSubscription from '../db/models/PushSubscription.js';
 import User from '../db/models/User.js';
 import { AppError } from '../utils/errors.js';
 import { recordAudit } from './auditService.js';
+import { assertPlanLimit } from './plan.service.js';
 
 const IST_OFFSET_MS = (5 * 60 + 30) * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -165,6 +166,8 @@ export async function subscribePushDevice(
   input: { endpoint: string; keys: { p256dh: string; auth: string } },
   meta: { role?: string; ip?: string; userAgent?: string } = {}
 ) {
+  await assertPlanLimit({ farmId, limitName: 'push' });
+
   const saved = await PushSubscription.findOneAndUpdate(
     { endpoint: input.endpoint.trim() },
     {

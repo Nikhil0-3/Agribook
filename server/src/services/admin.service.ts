@@ -3,6 +3,7 @@ import jwt from 'jsonwebtoken';
 import mongoose from 'mongoose';
 import { z } from 'zod';
 import { env } from '../config/env.js';
+import { planIdSchema } from '../config/plans.js';
 import AuditLog from '../db/models/AuditLog.js';
 import Crop from '../db/models/Crop.js';
 import CropCycle from '../db/models/CropCycle.js';
@@ -17,11 +18,12 @@ import { AppError } from '../utils/errors.js';
 import { buildMeta, parseDateInput, parsePagination } from '../utils/pagination.js';
 import { getCapabilitiesForRole } from '../utils/permissions.js';
 import { getLastResetByUserIds, recordAudit } from './auditService.js';
+import { getFarmPlanUsage } from './plan.service.js';
 
 export const updateAdminFarmSchema = z.object({
   action: z.enum(['suspend', 'reactivate']).optional(),
   is_active: z.boolean().optional(),
-  plan: z.string().trim().min(1).optional(),
+  plan: planIdSchema.optional(),
   reason: z.string().trim().optional().default('')
 });
 
@@ -226,8 +228,9 @@ export async function getAdminFarmDetail(farmId: string) {
     throw new AppError(404, 'NOT_FOUND', 'Farm not found');
   }
 
-  const [usage, users, rawAudits] = await Promise.all([
+  const [usage, planUsage, users, rawAudits] = await Promise.all([
     getFarmUsage(farmId),
+    getFarmPlanUsage(farmId),
     User.find({ farm_id: farm._id })
       .select('-pin_hash -password_hash -refresh_token_hash -otp_hash')
       .sort({ created_at: 1 })
@@ -247,6 +250,7 @@ export async function getAdminFarmDetail(farmId: string) {
       status: farm.is_active ? 'active' : 'suspended'
     },
     usage,
+    plan_usage: planUsage,
     users: users.map((u) => {
       const id = u._id.toString();
       return {

@@ -1320,6 +1320,55 @@
     "activeBadge": "Active",
     "unlockedBadge": "Unlocked"
   },
+  "planUsage": {
+    "cardTitle": "Plan and usage",
+    "cardSubtitle": "Read-only for farm accounts — only an AgriBook admin can change your plan.",
+    "currentPlanBadge": "{{plan}} plan",
+    "downgradeGraceNote": "Your farm previously used a paid plan. Existing data and data exports stay accessible.",
+    "featureIncluded": "Included",
+    "featureLocked": "Not included",
+    "unlimitedLabel": "Unlimited",
+    "nextPlanHeading": "What {{plan}} unlocks",
+    "whatsappUpgradeBtn": "Contact on WhatsApp to upgrade",
+    "topPlanMessage": "You are on our highest Enterprise plan with unlimited capacity.",
+    "limitModalTitle": "Plan limit reached",
+    "limitHitSummary": "{{limitName}} limit reached ({{used}} / {{limit}}) on the {{plan}} plan.",
+    "upgradePathLine": "Upgrade path: {{from}} → {{to}}",
+    "plans": {
+      "free": "Free",
+      "starter": "Starter",
+      "pro": "Pro",
+      "enterprise": "Enterprise"
+    },
+    "limitNames": {
+      "farms": "Farms",
+      "users": "Team users",
+      "plots": "Plots",
+      "active_cycles": "Active crop cycles",
+      "photos": "Photos",
+      "exports": "Data exports",
+      "push": "Push notifications"
+    },
+    "unlocks": {
+      "starterUsersPlots": "Up to 5 team users and 5 plots",
+      "starterCycles": "Up to 5 active crop cycles",
+      "starterPhotos": "Up to 500 uploaded bill & crop photos",
+      "starterExports": "ZIP, CSV & Excel data exports",
+      "starterPush": "Daily evening Web Push reminders",
+      "proFarms": "Up to 3 farms under one owner",
+      "proUsersPlots": "Up to 20 team users and 20 plots",
+      "proCycles": "Up to 20 active crop cycles",
+      "proPhotos": "Up to 5,000 uploaded bill & crop photos",
+      "enterpriseFarms": "Unlimited farms",
+      "enterpriseLimits": "Unlimited users, plots, active cycles & photos",
+      "enterpriseSupport": "Dedicated onboarding & priority support"
+    },
+    "adminPlanCardTitle": "Plan & Limits Editor",
+    "adminPlanCardSubtitle": "Change the farm's subscription plan. Every plan change is written to the audit trail.",
+    "adminPlanReasonLabel": "Change reason (audit note)",
+    "adminPlanReasonPlaceholder": "e.g. Upgraded via WhatsApp confirmation",
+    "savePlanBtn": "Save plan"
+  },
   "reportsPdf": {
     "farmHeaderSubtitle": "{{appName}} Farm Accounting Report",
     "cyclePnlTitle": "Crop Cycle Profit & Loss Statement",

@@ -16,6 +16,7 @@ import {
   searchFarmAudit,
   updateCurrentFarm
 } from '../services/farm.service.js';
+import { getFarmPlanUsage } from '../services/plan.service.js';
 import { getAllJobsStatusSummary } from '../services/jobRun.service.js';
 import {
   createPeriodLock,
@@ -58,6 +59,16 @@ router.get(
   asyncHandler(async (req, res) => {
     const farm = await getCurrentFarm(req);
     ok(res, farm);
+  })
+);
+
+router.get(
+  '/current/usage',
+  requireCapability('farm.manage'),
+  asyncHandler(async (req, res) => {
+    const farmId = resolveWriteFarmId(req);
+    const usage = await getFarmPlanUsage(farmId);
+    ok(res, usage);
   })
 );
 

@@ -27,6 +27,7 @@ import {
 } from '../services/auth.service.js';
 import { ALL_CAPABILITIES, ROLE_PERMISSIONS } from '../utils/permissions.js';
 import { assertStrongPin } from '../utils/pinStrength.js';
+import { assertPlanLimit } from '../services/plan.service.js';
 import {
   createWebAuthnAuthenticationOptions,
   createWebAuthnRegistrationOptions,
@@ -509,6 +510,8 @@ router.post(
     const targetFarmId =
       scope.role === 'superadmin' ? (body.farm_id ?? null) : resolveWriteFarmId(req);
 
+    await assertPlanLimit({ farmId: targetFarmId, limitName: 'users' });
+
     // Hostile-owner defense: partners always onboard via a one-time invite code, never owner-chosen PIN.
     if (body.role === 'partner') {
       const inviteCode = String(crypto.randomInt(100000, 1000000));
@@ -670,6 +673,9 @@ router.patch(
     }
 
     const wasActive = target.is_active;
+    if (!wasActive && body.is_active === true && targetFarm) {
+      await assertPlanLimit({ farmId: targetFarm, limitName: 'users' });
+    }
     if (body.name !== undefined) target.name = body.name;
     if (body.phone !== undefined) target.phone = body.phone;
     if (body.role !== undefined) target.role = body.role;

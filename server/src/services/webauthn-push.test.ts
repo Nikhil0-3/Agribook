@@ -41,7 +41,7 @@ describe('WebAuthn biometric unlock and Web Push daily reminder rules', () => {
     assertTestDbName(cfg.dbName);
     await mongoose.connect(cfg.uri, { dbName: cfg.dbName });
 
-    const farm = await Farm.create({ name: 'Push & Bio Farm', slug: farmSlug, is_active: true });
+    const farm = await Farm.create({ name: 'Push & Bio Farm', slug: farmSlug, plan: 'starter', is_active: true });
     farmId = farm._id.toString();
 
     const pinHash = await bcrypt.hash('1234', 10);

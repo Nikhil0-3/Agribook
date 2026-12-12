@@ -1320,6 +1320,55 @@
     "activeBadge": "सक्रिय",
     "unlockedBadge": "अनलॉक"
   },
+  "planUsage": {
+    "cardTitle": "प्लॅन आणि वापर",
+    "cardSubtitle": "शेतकरी खात्यासाठी फक्त पाहण्यासाठी — प्लॅन बदल फक्त AgriBook अ‍ॅडमिन करू शकतात.",
+    "currentPlanBadge": "{{plan}} प्लॅन",
+    "downgradeGraceNote": "तुमच्या शेताने पूर्वी सशुल्क प्लॅन वापरला आहे. सर्व जुनी माहिती आणि डेटा निर्यात सुरू राहील.",
+    "featureIncluded": "उपलब्ध",
+    "featureLocked": "समाविष्ट नाही",
+    "unlimitedLabel": "अमर्यादित",
+    "nextPlanHeading": "{{plan}} मध्ये काय मिळेल",
+    "whatsappUpgradeBtn": "अपग्रेडसाठी WhatsApp वर संपर्क साधा",
+    "topPlanMessage": "तुम्ही अमर्यादित क्षमतेच्या सर्वोच्च Enterprise प्लॅनवर आहात.",
+    "limitModalTitle": "प्लॅन मर्यादा पूर्ण झाली",
+    "limitHitSummary": "{{plan}} प्लॅनवर {{limitName}} मर्यादा ({{used}} / {{limit}}) पूर्ण झाली आहे.",
+    "upgradePathLine": "अपग्रेड मार्ग: {{from}} → {{to}}",
+    "plans": {
+      "free": "Free",
+      "starter": "Starter",
+      "pro": "Pro",
+      "enterprise": "Enterprise"
+    },
+    "limitNames": {
+      "farms": "शेत खाती",
+      "users": "सदस्य / वापरकर्ते",
+      "plots": "प्लॉट्स",
+      "active_cycles": "सक्रिय पीक हंगाम",
+      "photos": "फोटो",
+      "exports": "डेटा निर्यात (Export)",
+      "push": "पुश सूचना"
+    },
+    "unlocks": {
+      "starterUsersPlots": "५ पर्यंत सदस्य आणि ५ प्लॉट्स",
+      "starterCycles": "५ पर्यंत सक्रिय पीक हंगाम",
+      "starterPhotos": "५०० पर्यंत बिल आणि पीक फोटो",
+      "starterExports": "ZIP, CSV आणि Excel डेटा निर्यात",
+      "starterPush": "दररोज संध्याकाळी Web Push स्मरणपत्रे",
+      "proFarms": "एका मालकाखाली ३ पर्यंत शेत खाती",
+      "proUsersPlots": "२० पर्यंत सदस्य आणि २० प्लॉट्स",
+      "proCycles": "२० पर्यंत सक्रिय पीक हंगाम",
+      "proPhotos": "५,००० पर्यंत बिल आणि पीक फोटो",
+      "enterpriseFarms": "अमर्यादित शेत खाती",
+      "enterpriseLimits": "अमर्यादित सदस्य, प्लॉट्स, सक्रिय हंगाम आणि फोटो",
+      "enterpriseSupport": "विशेष ऑनबोर्डिंग आणि प्राधान्य मदत"
+    },
+    "adminPlanCardTitle": "प्लॅन आणि मर्यादा संपादक",
+    "adminPlanCardSubtitle": "शेत खात्याचा प्लॅन बदला. प्रत्येक बदलाची ऑडिट नोंद केली जाते.",
+    "adminPlanReasonLabel": "बदलाचे कारण (ऑडिट नोंद)",
+    "adminPlanReasonPlaceholder": "उदा. WhatsApp वरून अपग्रेड पुष्टी",
+    "savePlanBtn": "प्लॅन जतन करा"
+  },
   "reportsPdf": {
     "farmHeaderSubtitle": "{{appName}} शेती हिशोब अहवाल",
     "cyclePnlTitle": "पीक नफा-तोटा पत्रक (P&L)",

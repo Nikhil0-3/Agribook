@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from 'react';
-import { ArrowLeft, Eye, KeyRound, Lock, ShieldAlert } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { ArrowLeft, Eye, KeyRound, Lock, Save, ShieldAlert } from 'lucide-react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import {
@@ -19,6 +19,7 @@ import {
   Button,
   Card,
   ConfirmDialog,
+  Input,
   Modal,
   Select,
   Sheet,
@@ -44,6 +45,8 @@ export default function AdminFarmDetail() {
   const impersonate = useImpersonateUser();
 
   const [suspendOpen, setSuspendOpen] = useState(false);
+  const [selectedPlan, setSelectedPlan] = useState<string>('free');
+  const [planReason, setPlanReason] = useState('');
   const [selectedAudit, setSelectedAudit] = useState<AdminAuditRow | null>(null);
   const [resetState, setResetState] = useState<{
     target: ResetTargetUser;
@@ -52,10 +55,22 @@ export default function AdminFarmDetail() {
   const [impersonateUserId, setImpersonateUserId] = useState<string | null>(null);
   const [impersonateReason, setImpersonateReason] = useState('');
 
-  const handlePlanChange = async (plan: string) => {
+  useEffect(() => {
+    if (detail?.farm.plan) {
+      setSelectedPlan(String(detail.farm.plan));
+    }
+  }, [detail?.farm.plan]);
+
+  const handlePlanSave = async (e: React.FormEvent) => {
+    e.preventDefault();
     if (!detail) return;
     try {
-      await updateFarm.mutateAsync({ id: detail.farm.id, plan });
+      await updateFarm.mutateAsync({
+        id: detail.farm.id,
+        plan: selectedPlan,
+        reason: planReason.trim() || `Plan changed to ${selectedPlan}`
+      });
+      setPlanReason('');
       notify.success(t('adminApp.planUpdatedMsg'));
     } catch (err) {
       notify.error(err instanceof Error ? err.message : t('plots.loadError'));
@@ -283,19 +298,13 @@ export default function AdminFarmDetail() {
         </div>
 
         <div className="flex items-center gap-3">
-          <div className="w-36">
-            <Select
-              label={t('adminApp.cols.plan')}
-              value={String(farm.plan ?? 'free')}
-              onChange={(e) => void handlePlanChange(e.target.value)}
-              options={[
-                { value: 'free', label: 'Free' },
-                { value: 'starter', label: 'Starter' },
-                { value: 'pro', label: 'Pro' },
-                { value: 'enterprise', label: 'Enterprise' }
-              ]}
-            />
-          </div>
+          <Badge tone="info">
+            {t('planUsage.currentPlanBadge', {
+              plan: t(`planUsage.plans.${String(farm.plan ?? 'free')}`, {
+                defaultValue: String(farm.plan ?? 'free')
+              })
+            })}
+          </Badge>
 
           <Button
             variant={farm.is_active ? 'danger' : 'primary'}
@@ -324,6 +333,71 @@ export default function AdminFarmDetail() {
           tone="neutral"
         />
       </div>
+
+      {/* Plan & Limits Editor */}
+      <Card className="p-4 space-y-4">
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div>
+            <h2 className="text-base font-bold text-ink-900">{t('planUsage.adminPlanCardTitle')}</h2>
+            <p className="text-xs text-ink-500">{t('planUsage.adminPlanCardSubtitle')}</p>
+          </div>
+          <Badge tone="neutral">
+            {t(`planUsage.plans.${String(farm.plan ?? 'free')}`, {
+              defaultValue: String(farm.plan ?? 'free')
+            })}
+          </Badge>
+        </div>
+
+        <form onSubmit={(e) => void handlePlanSave(e)} className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+          <Select
+            label={t('adminApp.cols.plan')}
+            value={selectedPlan}
+            onChange={(e) => setSelectedPlan(e.target.value)}
+            options={[
+              { value: 'free', label: 'Free' },
+              { value: 'starter', label: 'Starter' },
+              { value: 'pro', label: 'Pro' },
+              { value: 'enterprise', label: 'Enterprise' }
+            ]}
+          />
+          <Input
+            label={t('planUsage.adminPlanReasonLabel')}
+            placeholder={t('planUsage.adminPlanReasonPlaceholder')}
+            value={planReason}
+            onChange={(e) => setPlanReason(e.target.value)}
+          />
+          <Button
+            type="submit"
+            variant="primary"
+            loading={updateFarm.isPending}
+            disabled={selectedPlan === String(farm.plan ?? 'free')}
+            leftIcon={<Save className="w-4 h-4" aria-hidden="true" />}
+          >
+            {t('planUsage.savePlanBtn')}
+          </Button>
+        </form>
+
+        {detail.plan_usage ? (
+          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2 pt-2 border-t border-sand-200 text-xs">
+            {detail.plan_usage.limits.map((row) => (
+              <div key={row.key} className="rounded bg-sand-50 border border-sand-200 px-2.5 py-2 space-y-0.5">
+                <div className="text-ink-500 truncate">
+                  {t(`planUsage.limitNames.${row.key}`, { defaultValue: row.key })}
+                </div>
+                <div className="font-semibold text-ink-900 tabular-nums">
+                  {row.key === 'exports' || row.key === 'push'
+                    ? row.allowed
+                      ? t('planUsage.featureIncluded')
+                      : t('planUsage.featureLocked')
+                    : `${formatNumber(row.used)} / ${
+                        row.limit === null ? t('planUsage.unlimitedLabel') : formatNumber(row.limit)
+                      }`}
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : null}
+      </Card>
 
       {/* Users */}
       <Card className="p-4 space-y-3">

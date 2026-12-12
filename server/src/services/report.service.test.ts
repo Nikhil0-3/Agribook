@@ -25,6 +25,7 @@ import SplitRule from '../db/models/SplitRule.js';
 import User from '../db/models/User.js';
 import WorkerPayment from '../db/models/WorkerPayment.js';
 import { getCapabilitiesForRole } from '../utils/permissions.js';
+import { formatLocaleMoney } from '../utils/localeFormat.js';
 import { createExpense } from './expense.service.js';
 import { recordManualLedgerTransaction } from './ledger.service.js';
 import {
@@ -123,7 +124,7 @@ describe('report & PDF pure helpers', () => {
     expect(runs.some((r) => r.deva && r.text.includes('टोमॅटो'))).toBe(true);
     expect(runs.some((r) => !r.deva && r.text.includes('70,500'))).toBe(true);
     expect(formatPdfMoney(7_050_000, 'en')).toBe('Rs 70,500');
-    expect(formatPdfMoney(7_050_000, 'mr')).toBe('रु. 70,500');
+    expect(formatPdfMoney(7_050_000, 'mr')).toBe('रु. ७०,५००');
     expect(formatPdfMoney(null, 'en')).toBe('-');
     expect(formatMarathiBalanceSentence('रमेश', 7_050_000)).toContain('रु. 70,500');
   });
@@ -324,9 +325,9 @@ describe('report aggregations, scoping, settled immutability, and Devanagari PDF
       code: 'PDF_NOT_AVAILABLE_IN_LANGUAGE'
     });
     const mrPartnerHtml = await renderPartnerStatementPrintHtml(stmt, 'mr');
-    expect(mrPartnerHtml).toContain('lang="mr"');
+    expect(mrPartnerHtml).toContain('lang="mr-IN"');
     expect(mrPartnerHtml).toContain('भागीदार हिशोब पत्रक');
-    expect(mrPartnerHtml).toContain('रु. 70,500');
+    expect(mrPartnerHtml).toContain(formatLocaleMoney(7_050_000, 'mr'));
 
     const pnl = await cyclePnl(ownerReq, cycleId);
     expect(pnl.net_revenue_paise).toBe(20_000_000);
@@ -451,7 +452,7 @@ describe('report aggregations, scoping, settled immutability, and Devanagari PDF
       expect(printRes.headers.get('content-type')).toContain('text/html');
       const html = await printRes.text();
       expect(html).toContain('भागीदार हिशोब पत्रक');
-      expect(html).toContain('रु. 70,500');
+      expect(html).toContain(formatLocaleMoney(7_050_000, 'mr'));
       expect(html).toContain('window.print()');
 
       const shareRes = await fetch(`${baseUrl}/share-link`, {
@@ -671,11 +672,104 @@ describe('report aggregations, scoping, settled immutability, and Devanagari PDF
 
     // Marathi print view consumes cyclePnl() and emits identical numbers
     const mrHtml = renderCyclePnlPrintHtml(pnl, 'mr');
-    expect(mrHtml).toContain('रु. 41,000');
-    expect(mrHtml).toContain('रु. 2,00,000');
-    expect(mrHtml).toContain('रु. 1,59,000');
-    expect(mrHtml).toContain('रु. 5.13');
-    expect(mrHtml).toContain('रु. 86,500');
-    expect(mrHtml).toContain('रु. 72,500');
+    expect(mrHtml).toContain(formatLocaleMoney(4_100_000, 'mr'));
+    expect(mrHtml).toContain(formatLocaleMoney(20_000_000, 'mr'));
+    expect(mrHtml).toContain(formatLocaleMoney(15_900_000, 'mr'));
+    expect(mrHtml).toContain(formatLocaleMoney(513, 'mr'));
+    expect(mrHtml).toContain(formatLocaleMoney(8_650_000, 'mr'));
+    expect(mrHtml).toContain(formatLocaleMoney(7_250_000, 'mr'));
+  });
+
+  it('uses Latin digits for en, Devanagari digits for mr/hi, and Latin digits when user.use_english_numerals is true', async () => {
+    const amountPaise = 4_100_000;
+    const enFormatted = formatLocaleMoney(amountPaise, 'en');
+    const mrFormatted = formatLocaleMoney(amountPaise, 'mr');
+    const hiFormatted = formatLocaleMoney(amountPaise, 'hi');
+    const mrLatinOverride = formatLocaleMoney(amountPaise, 'mr', true);
+    const hiLatinOverride = formatLocaleMoney(amountPaise, 'hi', true);
+
+    expect(enFormatted).toBe('Rs 41,000');
+    expect(mrFormatted).toBe('रु. ४१,०००');
+    expect(hiFormatted).toBe('रु. ४१,०००');
+    expect(enFormatted).not.toBe(mrFormatted);
+    expect(mrLatinOverride).toBe('रु. 41,000');
+    expect(hiLatinOverride).toBe('रु. 41,000');
+
+    const app = express();
+    app.use(express.json());
+    app.use('/api/v1/reports', reportsRouter);
+    app.use(errorHandler);
+
+    const server = await new Promise<import('http').Server>((resolve) => {
+      const s = app.listen(0, '127.0.0.1', () => resolve(s));
+    });
+
+    const latinUser = await User.create({
+      farm_id: farmId,
+      name: 'Latin Numerals User',
+      phone: `93500${Date.now().toString().slice(-5)}`,
+      role: 'owner',
+      language: 'mr',
+      use_english_numerals: true
+    });
+
+    try {
+      const addr = server.address();
+      if (!addr || typeof addr === 'string') throw new Error('Expected ephemeral port');
+      const baseUrl = `http://127.0.0.1:${addr.port}/api/v1/reports`;
+
+      const defaultToken = jwt.sign(
+        { id: farmerId, phone: '9990000001', role: 'owner' },
+        env.JWT_SECRET,
+        { expiresIn: '1h' }
+      );
+      const latinToken = jwt.sign(
+        { id: latinUser._id.toString(), phone: latinUser.phone, role: 'owner' },
+        env.JWT_SECRET,
+        { expiresIn: '1h' }
+      );
+
+      const enHtmlRes = await fetch(`${baseUrl}/cycle/${cycleId}/print?lang=en`, {
+        headers: { Authorization: `Bearer ${defaultToken}` }
+      });
+      expect(enHtmlRes.status).toBe(200);
+      const enHtml = await enHtmlRes.text();
+      expect(enHtml).toContain(enFormatted);
+
+      const mrHtmlRes = await fetch(`${baseUrl}/cycle/${cycleId}/print?lang=mr`, {
+        headers: { Authorization: `Bearer ${defaultToken}` }
+      });
+      expect(mrHtmlRes.status).toBe(200);
+      const mrHtml = await mrHtmlRes.text();
+      expect(mrHtml).toContain(mrFormatted);
+      expect(mrHtml).not.toContain(mrLatinOverride);
+
+      const hiHtmlRes = await fetch(`${baseUrl}/cycle/${cycleId}/print?lang=hi`, {
+        headers: { Authorization: `Bearer ${defaultToken}` }
+      });
+      expect(hiHtmlRes.status).toBe(200);
+      const hiHtml = await hiHtmlRes.text();
+      expect(hiHtml).toContain(hiFormatted);
+      expect(hiHtml).not.toContain(hiLatinOverride);
+
+      const mrLatinRes = await fetch(`${baseUrl}/cycle/${cycleId}/print?lang=mr`, {
+        headers: { Authorization: `Bearer ${latinToken}` }
+      });
+      expect(mrLatinRes.status).toBe(200);
+      const mrLatinHtml = await mrLatinRes.text();
+      expect(mrLatinHtml).toContain(mrLatinOverride);
+      expect(mrLatinHtml).not.toContain(mrFormatted);
+
+      const hiLatinRes = await fetch(`${baseUrl}/cycle/${cycleId}/print?lang=hi`, {
+        headers: { Authorization: `Bearer ${latinToken}` }
+      });
+      expect(hiLatinRes.status).toBe(200);
+      const hiLatinHtml = await hiLatinRes.text();
+      expect(hiLatinHtml).toContain(hiLatinOverride);
+      expect(hiLatinHtml).not.toContain(hiFormatted);
+    } finally {
+      await User.deleteOne({ _id: latinUser._id });
+      await new Promise<void>((resolve, reject) => server.close((e) => (e ? reject(e) : resolve())));
+    }
   });
 });

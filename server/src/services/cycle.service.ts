@@ -32,6 +32,7 @@ import { buildMeta, parseDateInput, parsePagination } from '../utils/pagination.
 import { recordAudit } from './auditService.js';
 import { postLedgerLines } from './ledger.service.js';
 import { createPeriodLock } from './periodLock.service.js';
+import { assertPlanLimit } from './plan.service.js';
 import { assertNoActivePhiWindow } from './spray.service.js';
 
 export interface CycleCreateInput {
@@ -751,6 +752,11 @@ export async function createCycle(req: Request, input: CycleCreateInput) {
 
   assertBatchHarvestDate(finalMode, expectedHarvestDate);
 
+  const initialStatus = input.status ?? 'active';
+  if (initialStatus === 'active') {
+    await assertPlanLimit({ farmId, limitName: 'active_cycles' });
+  }
+
   const cycle = await CropCycle.create({
     farm_id: farmId,
     ...(input.client_uuid ? { client_uuid: input.client_uuid } : {}),
@@ -764,7 +770,7 @@ export async function createCycle(req: Request, input: CycleCreateInput) {
     expected_harvest_date: expectedHarvestDate,
     end_date: input.end_date ? parseDateInput(input.end_date) : null,
     area: input.area ?? plot.area ?? 0,
-    status: input.status ?? 'active',
+    status: initialStatus,
     has_partnership: input.has_partnership ?? false,
     notes: input.notes ?? ''
   });
@@ -806,6 +812,9 @@ export async function updateCycle(req: Request, cycleId: string, input: CycleUpd
   if (input.status !== undefined) {
     if (input.status === 'harvested' && cycle.status !== 'harvested') {
       await assertNoActivePhiWindow(cycle.farm_id.toString(), cycleId);
+    }
+    if (input.status === 'active' && cycle.status !== 'active') {
+      await assertPlanLimit({ farmId: cycle.farm_id.toString(), limitName: 'active_cycles' });
     }
     cycle.status = input.status;
   }

@@ -163,6 +163,8 @@ All money fields use integer paise (`*_paise`). Dates accept `YYYY-MM-DD` (store
 ### Current Farm
 - `GET /api/v1/farms/current` (`farm.manage`)
   - Returns the authenticated user's farm details and settings.
+- `GET /api/v1/farms/current/usage` (`farm.manage`)
+  - Returns current farm plan (`free` | `starter` | `pro` | `enterprise`), next plan unlocks, WhatsApp upgrade URL, and `used`/`limit`/`plan` rows for `farms`, `users`, `plots`, `active_cycles`, `photos`, `exports`, and `push`.
 - `PATCH /api/v1/farms/current` (`settings.manage`)
   - Updates `name`, `village`, `district`, `area_unit`, `language`, and `settings` (`day_hours`, `overtime_multiplier`, `labour_advance_limit_paise`, `transport_as_deduction`, `worker_self_mark`, `mandi_transport_paise_per_qtl_km`, `road_distance_factor`, `orchard_year_start_month`).
 

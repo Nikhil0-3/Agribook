@@ -56,7 +56,7 @@ describe('owner-only farm data export ZIP', () => {
     baseUrl = `http://127.0.0.1:${addr.port}/api/v1`;
 
     const suffix = Date.now().toString();
-    const farm = await Farm.create({ name: `Export Farm ${suffix}`, slug: `export-${suffix}` });
+    const farm = await Farm.create({ name: `Export Farm ${suffix}`, slug: `export-${suffix}`, plan: 'starter' });
     farmId = farm._id.toString();
 
     const [owner, partner, worker, cat, plot] = await Promise.all([

@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { getScope } from '../db/scope.js';
 import { authenticate } from '../middleware/auth.js';
 import { upload } from '../middleware/upload.js';
+import { assertPlanLimit } from '../services/plan.service.js';
 import {
   normalizeStoredPhotoUrl,
   uploadPhotoBuffer,
@@ -32,6 +33,7 @@ router.post(
   upload.single('file'),
   asyncHandler(async (req, res) => {
     const scope = getScope(req);
+    await assertPlanLimit({ farmId: scope.farmId, limitName: 'photos' });
     const requestOrigin = resolveRequestOrigin(req);
     const rawKind = typeof req.body?.kind === 'string' ? req.body.kind : 'general';
     const kind: UploadKind =

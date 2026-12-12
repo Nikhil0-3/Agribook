@@ -11,6 +11,7 @@ import { getAggregateFarmMatch, getScope, resolveWriteFarmId, scoped, scopedOne 
 import { AppError } from '../utils/errors.js';
 import { buildMeta, parseDateInput, parsePagination } from '../utils/pagination.js';
 import { getLastResetByUserIds, recordAudit } from './auditService.js';
+import { assertPlanLimit } from './plan.service.js';
 import { deactivateRecord } from './voidService.js';
 
 export interface CreateWorkerInput {
@@ -272,6 +273,8 @@ export async function createWorker(req: Request, input: CreateWorkerInput) {
       { phone: 'Phone number already registered' }
     );
   }
+
+  await assertPlanLimit({ farmId, limitName: 'users' });
 
   const pinHash = await bcrypt.hash(input.pin ?? '1234', 10);
   const worker = await User.create({

@@ -12,6 +12,7 @@ import { getAggregateFarmMatch, getScope, resolveWriteFarmId, scopedOne } from '
 import { AppError } from '../utils/errors.js';
 import { parseDateInput } from '../utils/pagination.js';
 import { notify } from './notification.service.js';
+import { assertPlanLimit } from './plan.service.js';
 import type { SplitBearer } from './split.service.js';
 
 export interface SplitRuleDraftInput {
@@ -382,6 +383,8 @@ export async function createPartnership(
         { phone: 'Phone number already registered on this farm' }
       );
     }
+
+    await assertPlanLimit({ farmId, limitName: 'users' });
 
     // Hostile-owner rule: Partner accounts are created with a one-time invite code, not an owner-set PIN.
     const inviteCode = String(crypto.randomInt(100000, 1000000));

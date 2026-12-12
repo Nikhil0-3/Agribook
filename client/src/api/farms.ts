@@ -370,3 +370,55 @@ export async function downloadAnonymisedResearchExport(): Promise<string> {
   }
   return filename;
 }
+
+export type PlanId = 'free' | 'starter' | 'pro' | 'enterprise';
+
+export type PlanLimitKey =
+  | 'farms'
+  | 'users'
+  | 'plots'
+  | 'active_cycles'
+  | 'photos'
+  | 'exports'
+  | 'push';
+
+export interface PlanUsageLimitRow {
+  key: PlanLimitKey;
+  used: number;
+  limit: number | null;
+  allowed: boolean;
+  plan: PlanId;
+}
+
+export interface FarmUsageReport {
+  farm_id: string;
+  farm_name: string;
+  plan: PlanId;
+  plan_name: string;
+  next_plan: PlanId | null;
+  next_plan_name: string | null;
+  unlocks: string[];
+  downgrade_export_grace: boolean;
+  whatsapp_upgrade_url: string;
+  limits: PlanUsageLimitRow[];
+  counts: {
+    farms: number;
+    users: number;
+    plots: number;
+    active_cycles: number;
+    photos: number;
+    exports: number;
+    push_devices: number;
+  };
+}
+
+export function useCurrentFarmUsage(enabled = true) {
+  return useQuery({
+    queryKey: ['farm-current-usage'],
+    enabled,
+    queryFn: async () => {
+      const res = await apiClient.get<ApiEnvelope<FarmUsageReport>>('/farms/current/usage');
+      return res.data.data;
+    }
+  });
+}

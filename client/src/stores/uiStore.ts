@@ -49,10 +49,21 @@ export function syncDocumentUiPreferences(): void {
 
 const initialPrefs = readStoredUiPrefs();
 
+export interface PlanLimitAlertState {
+  message: string;
+  limitName: string;
+  used: string;
+  limit: string;
+  plan: string;
+  nextPlan: string;
+  whatsappUrl: string;
+}
+
 interface UiState {
   sidebarCollapsed: boolean;
   theme: ThemeMode;
   largeText: boolean;
+  planLimitAlert: PlanLimitAlertState | null;
   setSidebarCollapsed: (collapsed: boolean) => void;
   toggleSidebarCollapsed: () => void;
   expandSidebar: () => void;
@@ -61,12 +72,15 @@ interface UiState {
   toggleTheme: () => void;
   setLargeText: (enabled: boolean) => void;
   toggleLargeText: () => void;
+  showPlanLimitAlert: (alert: PlanLimitAlertState) => void;
+  clearPlanLimitAlert: () => void;
 }
 
 export const useUiStore = create<UiState>((set) => ({
   sidebarCollapsed: true,
   theme: initialPrefs.theme,
   largeText: initialPrefs.largeText,
+  planLimitAlert: null,
   setSidebarCollapsed: (collapsed) => set({ sidebarCollapsed: collapsed }),
   toggleSidebarCollapsed: () =>
     set((state) => ({ sidebarCollapsed: !state.sidebarCollapsed })),
@@ -93,5 +107,7 @@ export const useUiStore = create<UiState>((set) => ({
       const nextLarge = !state.largeText;
       persistUiPrefs({ theme: state.theme, largeText: nextLarge });
       return { largeText: nextLarge };
-    })
+    }),
+  showPlanLimitAlert: (planLimitAlert) => set({ planLimitAlert }),
+  clearPlanLimitAlert: () => set({ planLimitAlert: null })
 }));

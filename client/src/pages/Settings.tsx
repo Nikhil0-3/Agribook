@@ -51,6 +51,7 @@ import {
 } from '../api/weather';
 import { NotificationPreferencesSection } from '../components/domain/NotificationPreferencesSection';
 import { PinFieldMap, type PinFieldSavePayload } from '../components/domain/PinFieldMap';
+import { PlanAndUsageCard } from '../components/domain/PlanAndUsageCard';
 import { DeviceSecuritySection } from '../components/domain/DeviceSecuritySection';
 import {
   LastResetMeta,
@@ -405,6 +406,8 @@ export default function Settings() {
           </div>
         </div>
       </SectionCard>
+
+      {isOwner ? <PlanAndUsageCard /> : null}
 
       <SectionCard title={t('settingsPage.farmSectionTitle')}>
         <form onSubmit={(e) => void handleSaveFarm(e)} className="space-y-4">

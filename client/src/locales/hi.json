@@ -1320,6 +1320,55 @@
     "activeBadge": "सक्रिय",
     "unlockedBadge": "अनलॉक"
   },
+  "planUsage": {
+    "cardTitle": "प्लान और उपयोग",
+    "cardSubtitle": "किसान खाते के लिए केवल देखने योग्य — प्लान केवल AgriBook एडमिन बदल सकते हैं।",
+    "currentPlanBadge": "{{plan}} प्लान",
+    "downgradeGraceNote": "आपके खेत ने पहले सशुल्क प्लान उपयोग किया है। मौजूदा डेटा और डेटा निर्यात उपलब्ध रहेंगे।",
+    "featureIncluded": "शामिल है",
+    "featureLocked": "शामिल नहीं",
+    "unlimitedLabel": "असीमित",
+    "nextPlanHeading": "{{plan}} में क्या अनलॉक होगा",
+    "whatsappUpgradeBtn": "अपग्रेड के लिए WhatsApp पर संपर्क करें",
+    "topPlanMessage": "आप असीमित क्षमता वाले हमारे सर्वोच्च Enterprise प्लान पर हैं।",
+    "limitModalTitle": "प्लान सीमा पूरी हो गई",
+    "limitHitSummary": "{{plan}} प्लान पर {{limitName}} की सीमा ({{used}} / {{limit}}) पूरी हो गई है।",
+    "upgradePathLine": "अपग्रेड मार्ग: {{from}} → {{to}}",
+    "plans": {
+      "free": "Free",
+      "starter": "Starter",
+      "pro": "Pro",
+      "enterprise": "Enterprise"
+    },
+    "limitNames": {
+      "farms": "खेत खाते",
+      "users": "टीम उपयोगकर्ता",
+      "plots": "प्लॉट",
+      "active_cycles": "सक्रिय फसल चक्र",
+      "photos": "फ़ोटो",
+      "exports": "डेटा निर्यात",
+      "push": "पुश सूचनाएं"
+    },
+    "unlocks": {
+      "starterUsersPlots": "५ तक उपयोगकर्ता और ५ प्लॉट",
+      "starterCycles": "५ तक सक्रिय फसल चक्र",
+      "starterPhotos": "५०० तक बिल और फसल फ़ोटो",
+      "starterExports": "ZIP, CSV और Excel डेटा निर्यात",
+      "starterPush": "रोज़ शाम Web Push रिमाइंडर",
+      "proFarms": "एक मालिक के अंतर्गत ३ तक खेत",
+      "proUsersPlots": "२० तक उपयोगकर्ता और २० प्लॉट",
+      "proCycles": "२० तक सक्रिय फसल चक्र",
+      "proPhotos": "५,००० तक बिल और फसल फ़ोटो",
+      "enterpriseFarms": "असीमित खेत खाते",
+      "enterpriseLimits": "असीमित उपयोगकर्ता, प्लॉट, सक्रिय चक्र और फ़ोटो",
+      "enterpriseSupport": "समर्पित ऑनबोर्डिंग और प्राथमिकता सहायता"
+    },
+    "adminPlanCardTitle": "प्लान और सीमा संपादक",
+    "adminPlanCardSubtitle": "खेत की सदस्यता प्लान बदलें। हर बदलाव की ऑडिट प्रविष्टि दर्ज होती है।",
+    "adminPlanReasonLabel": "बदलाव का कारण (ऑडिट नोट)",
+    "adminPlanReasonPlaceholder": "जैसे: WhatsApp पुष्टि द्वारा अपग्रेड",
+    "savePlanBtn": "प्लान सहेजें"
+  },
   "reportsPdf": {
     "farmHeaderSubtitle": "{{appName}} खेती हिसाब रिपोर्ट",
     "cyclePnlTitle": "फसल चक्र लाभ व हानि विवरण",

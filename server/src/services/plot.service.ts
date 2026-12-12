@@ -13,6 +13,7 @@ import {
 } from '../db/scope.js';
 import { AppError } from '../utils/errors.js';
 import { buildMeta, parsePagination } from '../utils/pagination.js';
+import { assertPlanLimit } from './plan.service.js';
 import { deactivateRecord } from './voidService.js';
 
 export interface PlotCreateInput {
@@ -290,6 +291,8 @@ export async function createPlot(req: Request, input: PlotCreateInput) {
       };
     }
   }
+
+  await assertPlanLimit({ farmId, limitName: 'plots' });
 
   const plot = await Plot.create({
     farm_id: farmId,

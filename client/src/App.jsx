@@ -6,6 +6,7 @@ import { RoleShell } from './components/layout/RoleShell';
 import { CapabilityGuard, LandingRedirect } from './components/CapabilityGuard';
 import { Toaster } from './components/ui';
 import { OfflinePill } from './components/domain/OfflinePill';
+import { PlanLimitModal } from './components/domain/PlanLimitModal';
 import { LoadingSkeleton } from './components/common/LoadingSkeleton';
 import { SessionLoadingScreen, WakingServerPill } from './components/common/ServerStatusBanner';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -510,6 +511,7 @@ export default function App() {
       <AuthProvider>
         <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
           <AppRoutes />
+          <PlanLimitModal />
         </BrowserRouter>
         <Toaster />
       </AuthProvider>

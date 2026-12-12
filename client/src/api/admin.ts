@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { LocalizedNamesMap } from '../lib/localizedNames';
 import { apiClient } from './client';
+import type { FarmUsageReport } from './farms';
 import type { ApiEnvelope } from './plotsAndCycles';
 import type { AuthFarm, AuthUser, LastResetSummary } from '../stores/authStore';
 import type { Capability } from '../lib/permissions';
@@ -87,6 +88,7 @@ export interface AdminFarmDetail {
     status: 'active' | 'suspended';
   };
   usage: AdminFarmUsage;
+  plan_usage?: FarmUsageReport;
   users: AdminFarmUserItem[];
   recent_audits: AdminAuditRow[];
 }
