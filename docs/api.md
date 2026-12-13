@@ -493,7 +493,9 @@ All `/api/v1/market/*` mandi endpoints return `503 MARKET_NOT_CONFIGURED` when `
 - `POST /api/v1/admin/impersonate/:userId` (`superadmin`)
   - Requires `{ reason }` (>= 5 chars) and issues a 30-minute auto-expiring impersonation token (`impersonation_expires_at`).
 - `GET /api/v1/farms/current/audit` & `GET /api/v1/farms/current/audit/export?date_from=&date_to=` (`audit.read`)
-  - Owner farm-scoped audit viewer and formula-safe CSV audit export (`EXPORT_AUDIT_LOG` audit row).
+  - Owner farm-scoped audit viewer (filters: `user_id`/`actor`, `action`, `entity`, `date_from`, `date_to`) and formula-safe CSV audit export (`EXPORT_AUDIT_LOG` audit row).
+- `GET /api/v1/admin/audit` & `GET /api/v1/admin/audit/export?date_from=&date_to=` (`superadmin`)
+  - Cross-farm audit viewer and formula-safe CSV audit export (`EXPORT_AUDIT_LOG` audit row).
 - `DELETE /api/v1/cycles/:id` (`owner`)
   - Archives an unused crop cycle (`VOID_CYCLE` audit row); refuses cycles with active transactions (`409 CYCLE_HAS_TRANSACTIONS`).
 

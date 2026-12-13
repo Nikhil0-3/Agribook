@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Download, FileSearch } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { useFarmUsers } from '../api/authUsers';
 import { downloadFarmAuditCsv, useFarmAudit, type FarmAuditRow } from '../api/farms';
 import { formatDateTime } from '../lib/format';
 import { PageHeader } from '../components/layout/PageHeader';
@@ -23,20 +24,24 @@ export default function FarmAudit() {
   const { t } = useTranslation();
 
   const [entity, setEntity] = useState('');
+  const [userId, setUserId] = useState('');
   const [action, setAction] = useState('');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
   const [exporting, setExporting] = useState(false);
   const [selectedRow, setSelectedRow] = useState<FarmAuditRow | null>(null);
 
+  const { data: farmUsers = [] } = useFarmUsers();
+
   const filters = useMemo(
     () => ({
+      user_id: userId || undefined,
       entity: entity || undefined,
       action: action.trim() || undefined,
       date_from: dateFrom || undefined,
       date_to: dateTo || undefined
     }),
-    [entity, action, dateFrom, dateTo]
+    [userId, entity, action, dateFrom, dateTo]
   );
 
   const { data: rowsResp, isLoading } = useFarmAudit(filters);
@@ -131,7 +136,16 @@ export default function FarmAudit() {
         }
       />
 
-      <Card className="p-3 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-end">
+      <Card className="p-3 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end">
+        <Select
+          label={t('farmAuditPage.actorFilter')}
+          value={userId}
+          onChange={(e) => setUserId(e.target.value)}
+          options={[
+            { value: '', label: t('farmAuditPage.allActors') },
+            ...farmUsers.map((u) => ({ value: u.id, label: `${u.name} (${u.role})` }))
+          ]}
+        />
         <Select
           label={t('farmAuditPage.entityFilter')}
           value={entity}

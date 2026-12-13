@@ -1934,6 +1934,8 @@
     "subtitle": "Every financial write, PIN reset, approval, and lock event on your farm.",
     "exportCsvBtn": "Export CSV",
     "exportedToast": "Audit log CSV downloaded",
+    "actorFilter": "Actor",
+    "allActors": "All actors",
     "entityFilter": "Record type",
     "emptyTitle": "No matching audit entries",
     "emptyHint": "Try clearing the filters or widening the date range.",

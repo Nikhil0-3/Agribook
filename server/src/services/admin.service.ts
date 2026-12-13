@@ -17,7 +17,8 @@ import type { AuthTokenPayload, UserRole } from '../types/express.js';
 import { AppError } from '../utils/errors.js';
 import { buildMeta, parseDateInput, parsePagination } from '../utils/pagination.js';
 import { getCapabilitiesForRole } from '../utils/permissions.js';
-import { getLastResetByUserIds, recordAudit } from './auditService.js';
+import { formatAuditRowsAsCsv, getLastResetByUserIds, recordAudit } from './auditService.js';
+import { getScope } from '../db/scope.js';
 import { getFarmPlanUsage } from './plan.service.js';
 
 export const updateAdminFarmSchema = z.object({
@@ -528,8 +529,7 @@ async function enrichAuditRows(rows: Array<Record<string, unknown>>) {
   });
 }
 
-export async function searchAdminAudit(req: Request) {
-  const { page, limit, skip } = parsePagination(req);
+function buildAdminAuditFilter(req: Request): Record<string, unknown> {
   const filter: Record<string, unknown> = {};
 
   if (typeof req.query.farm_id === 'string' && req.query.farm_id.trim()) {
@@ -538,12 +538,15 @@ export async function searchAdminAudit(req: Request) {
       filter.farm_id = new mongoose.Types.ObjectId(fid);
     }
   }
-  if (typeof req.query.user_id === 'string' && req.query.user_id.trim()) {
-    const uid = req.query.user_id.trim();
-    if (mongoose.Types.ObjectId.isValid(uid)) {
-      const obj = new mongoose.Types.ObjectId(uid);
-      filter.$or = [{ user_id: obj }, { impersonated_by: obj }];
-    }
+  const rawActor =
+    typeof req.query.user_id === 'string' && req.query.user_id.trim()
+      ? req.query.user_id.trim()
+      : typeof req.query.actor === 'string' && req.query.actor.trim()
+        ? req.query.actor.trim()
+        : '';
+  if (rawActor && mongoose.Types.ObjectId.isValid(rawActor)) {
+    const obj = new mongoose.Types.ObjectId(rawActor);
+    filter.$or = [{ user_id: obj }, { impersonated_by: obj }];
   }
   if (typeof req.query.entity === 'string' && req.query.entity.trim()) {
     filter.entity = req.query.entity.trim();
@@ -576,6 +579,13 @@ export async function searchAdminAudit(req: Request) {
     filter.created_at = range;
   }
 
+  return filter;
+}
+
+export async function searchAdminAudit(req: Request) {
+  const { page, limit, skip } = parsePagination(req);
+  const filter = buildAdminAuditFilter(req);
+
   const [rows, total] = await Promise.all([
     AuditLog.find(filter).sort({ created_at: -1 }).skip(skip).limit(limit).lean(),
     AuditLog.countDocuments(filter)
@@ -583,6 +593,44 @@ export async function searchAdminAudit(req: Request) {
 
   const items = await enrichAuditRows(rows as unknown as Array<Record<string, unknown>>);
   return { items, meta: buildMeta(page, limit, total) };
+}
+
+export async function exportAdminAuditCsv(req: Request) {
+  const scope = getScope(req);
+  const filter = buildAdminAuditFilter(req);
+  const rows = await AuditLog.find(filter).sort({ created_at: -1 }).limit(5000).lean();
+  const enriched = await enrichAuditRows(rows as unknown as Array<Record<string, unknown>>);
+  const csv = formatAuditRowsAsCsv(enriched as Array<Record<string, unknown>>, {
+    includeFarmColumn: true
+  });
+
+  const fromStr =
+    typeof req.query.date_from === 'string' && req.query.date_from.trim()
+      ? req.query.date_from.trim()
+      : 'all';
+  const toStr =
+    typeof req.query.date_to === 'string' && req.query.date_to.trim()
+      ? req.query.date_to.trim()
+      : 'all';
+  const filename = `admin-audit-log-${fromStr}-to-${toStr}.csv`;
+
+  await recordAudit({
+    farmId: null,
+    userId: scope.userId,
+    action: 'EXPORT_AUDIT_LOG',
+    entity: 'audit_logs',
+    entityId: null,
+    after: { date_from: fromStr, date_to: toStr, row_count: enriched.length },
+    source: scope.role,
+    ip: req.ip,
+    userAgent: req.get('user-agent') ?? ''
+  });
+
+  return {
+    csv,
+    filename,
+    count: enriched.length
+  };
 }
 
 export async function getAdminMasters() {

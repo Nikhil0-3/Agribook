@@ -625,7 +625,7 @@ router.get(
 
     const [users, total] = await Promise.all([
       User.find(filter)
-        .select('-pin_hash -password_hash -refresh_token_hash -otp_hash')
+        .select('-pin_hash -password_hash -refresh_token_hash -otp_hash -invite_code_hash')
         .sort({ created_at: -1 })
         .skip(skip)
         .limit(limit)

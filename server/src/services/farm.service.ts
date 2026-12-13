@@ -24,7 +24,7 @@ import { AppError } from '../utils/errors.js';
 import { buildMeta, parseDateInput, parsePagination } from '../utils/pagination.js';
 import { createXlsxBuffer, type XlsxCellValue } from '../utils/xlsx.js';
 import { createZipBuffer } from '../utils/zip.js';
-import { recordAudit } from './auditService.js';
+import { escapeCsvCell, formatAuditRowsAsCsv, recordAudit } from './auditService.js';
 import { assertOwnerFarmCountLimit, assertPlanLimit } from './plan.service.js';
 
 export const createFarmSchema = z.object({
@@ -326,15 +326,6 @@ function serializeExportRecords(docs: Array<Record<string, unknown>>): Array<Rec
   });
 }
 
-function escapeCsvCell(val: unknown): string {
-  if (val === null || val === undefined) return '';
-  const str = typeof val === 'object' ? JSON.stringify(val) : String(val);
-  if (/[",\r\n]/.test(str)) {
-    return `"${str.replace(/"/g, '""')}"`;
-  }
-  return str;
-}
-
 function recordsToCsv(rows: Array<Record<string, unknown>>): string {
   if (rows.length === 0) {
     return 'id,farm_id\n';
@@ -503,10 +494,15 @@ export async function exportCurrentFarmArchive(
 
 function buildFarmAuditFilter(req: Request): Record<string, unknown> {
   const filter: Record<string, unknown> = { ...getFarmFilter(req) };
-  if (typeof req.query.user_id === 'string' && req.query.user_id.trim()) {
-    const uid = req.query.user_id.trim();
-    if (mongoose.Types.ObjectId.isValid(uid)) {
-      const obj = new mongoose.Types.ObjectId(uid);
+  const rawActor =
+    typeof req.query.user_id === 'string' && req.query.user_id.trim()
+      ? req.query.user_id.trim()
+      : typeof req.query.actor === 'string' && req.query.actor.trim()
+        ? req.query.actor.trim()
+        : '';
+  if (rawActor) {
+    if (mongoose.Types.ObjectId.isValid(rawActor)) {
+      const obj = new mongoose.Types.ObjectId(rawActor);
       filter.$or = [{ user_id: obj }, { impersonated_by: obj }];
     }
   }
@@ -592,40 +588,7 @@ export async function exportFarmAuditCsv(req: Request) {
   const filter = buildFarmAuditFilter(req);
   const rows = await AuditLog.find(filter).sort({ created_at: -1 }).limit(5000).lean();
   const enriched = await enrichFarmAuditRows(rows as unknown as Array<Record<string, unknown>>);
-
-  const headers = [
-    'timestamp',
-    'action',
-    'entity',
-    'entity_id',
-    'actor_name',
-    'actor_role',
-    'impersonator_name',
-    'ip',
-    'user_agent',
-    'after'
-  ];
-  const csvLines = [headers.join(',')];
-  for (const row of enriched as Array<Record<string, unknown>>) {
-    csvLines.push(
-      [
-        row.created_at instanceof Date
-          ? row.created_at.toISOString()
-          : String(row.created_at ?? ''),
-        row.action,
-        row.entity,
-        row.entity_id ?? '',
-        row.user_name ?? row.user_id ?? 'System',
-        row.source ?? '',
-        row.impersonator_name ?? row.impersonated_by ?? '',
-        row.ip ?? '',
-        row.user_agent ?? '',
-        row.after ?? ''
-      ]
-        .map((val) => escapeCsvCell(val))
-        .join(',')
-    );
-  }
+  const csv = formatAuditRowsAsCsv(enriched as Array<Record<string, unknown>>);
 
   const fromStr = typeof req.query.date_from === 'string' && req.query.date_from.trim() ? req.query.date_from.trim() : 'all';
   const toStr = typeof req.query.date_to === 'string' && req.query.date_to.trim() ? req.query.date_to.trim() : 'all';
@@ -644,7 +607,7 @@ export async function exportFarmAuditCsv(req: Request) {
   });
 
   return {
-    csv: `${csvLines.join('\n')}\n`,
+    csv,
     filename,
     count: enriched.length
   };

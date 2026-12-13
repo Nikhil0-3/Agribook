@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { downloadApiBlob } from '../lib/download';
 import { apiClient } from './client';
 import type { ApiEnvelope } from './plotsAndCycles';
 
@@ -272,32 +273,14 @@ export async function downloadFarmAuditCsv(filters: {
   date_from?: string;
   date_to?: string;
 }): Promise<string> {
-  const res = await apiClient.get<Blob>('/farms/current/audit/export', {
-    responseType: 'blob',
-    params: {
-      ...(filters.user_id ? { user_id: filters.user_id } : {}),
-      ...(filters.entity ? { entity: filters.entity } : {}),
-      ...(filters.action ? { action: filters.action } : {}),
-      ...(filters.search ? { search: filters.search } : {}),
-      ...(filters.date_from ? { date_from: filters.date_from } : {}),
-      ...(filters.date_to ? { date_to: filters.date_to } : {})
-    }
+  return downloadApiBlob('/farms/current/audit/export', 'audit-log.csv', {
+    user_id: filters.user_id,
+    entity: filters.entity,
+    action: filters.action,
+    search: filters.search,
+    date_from: filters.date_from,
+    date_to: filters.date_to
   });
-  const headers = res.headers as Record<string, unknown>;
-  const rawDisp = headers['content-disposition'];
-  const match = typeof rawDisp === 'string' ? rawDisp.match(/filename="?([^";\n]+)"?/i) : null;
-  const filename = match?.[1]?.trim() || 'audit-log.csv';
-  if (typeof window !== 'undefined' && typeof document !== 'undefined') {
-    const url = window.URL.createObjectURL(res.data);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = filename;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    window.setTimeout(() => window.URL.revokeObjectURL(url), 1000);
-  }
-  return filename;
 }
 
 export interface JobStatusSummaryItem {

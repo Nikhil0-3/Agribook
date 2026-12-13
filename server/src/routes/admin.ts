@@ -6,6 +6,7 @@ import { resetLimiter } from '../middleware/rateLimit.js';
 import {
   createMasterCategory,
   createMasterCrop,
+  exportAdminAuditCsv,
   getAdminFarmDetail,
   getAdminMasters,
   getFarmUsage,
@@ -155,6 +156,17 @@ router.get(
   asyncHandler(async (req, res) => {
     const result = await searchAdminAudit(req);
     ok(res, result.items, result.meta);
+  })
+);
+
+router.get(
+  '/audit/export',
+  asyncHandler(async (req, res) => {
+    const exported = await exportAdminAuditCsv(req);
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${exported.filename}"`);
+    res.setHeader('X-Audit-Export-Count', String(exported.count));
+    res.send(exported.csv);
   })
 );
 

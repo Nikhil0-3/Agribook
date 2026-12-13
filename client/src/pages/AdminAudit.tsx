@@ -1,8 +1,14 @@
 import React, { useMemo, useState } from 'react';
-import { FileSearch } from 'lucide-react';
+import { Download, FileSearch } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { useAdminAudit, useAdminFarms, type AdminAuditRow } from '../api/admin';
+import {
+  downloadAdminAuditCsv,
+  useAdminAudit,
+  useAdminFarms,
+  type AdminAuditRow
+} from '../api/admin';
 import { formatDateTime } from '../lib/format';
+import { extractNormalizedError } from '../stores/authStore';
 import {
   Badge,
   Button,
@@ -13,6 +19,7 @@ import {
   Select,
   Sheet,
   Table,
+  notify,
   type TableColumn
 } from '../components/ui';
 
@@ -25,17 +32,35 @@ export default function AdminAudit() {
   const [search, setSearch] = useState('');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
+  const [exporting, setExporting] = useState(false);
   const [selectedRow, setSelectedRow] = useState<AdminAuditRow | null>(null);
 
+  const filters = useMemo(
+    () => ({
+      farm_id: farmId || undefined,
+      user_id: userId.trim() || undefined,
+      entity: entity || undefined,
+      search: search.trim() || undefined,
+      date_from: dateFrom || undefined,
+      date_to: dateTo || undefined
+    }),
+    [farmId, userId, entity, search, dateFrom, dateTo]
+  );
+
   const { data: farmsResp } = useAdminFarms({ status: 'all' });
-  const { data: rows, isLoading } = useAdminAudit({
-    farm_id: farmId || undefined,
-    user_id: userId.trim() || undefined,
-    entity: entity || undefined,
-    search: search.trim() || undefined,
-    date_from: dateFrom || undefined,
-    date_to: dateTo || undefined
-  });
+  const { data: rows, isLoading } = useAdminAudit(filters);
+
+  const handleExportCsv = async () => {
+    setExporting(true);
+    try {
+      await downloadAdminAuditCsv(filters);
+      notify.success(t('farmAuditPage.exportedToast'));
+    } catch (err) {
+      notify.error(extractNormalizedError(err).message);
+    } finally {
+      setExporting(false);
+    }
+  };
 
   const columns = useMemo<TableColumn<AdminAuditRow>[]>(
     () => [
@@ -103,9 +128,20 @@ export default function AdminAudit() {
 
   return (
     <div className="space-y-4">
-      <div>
-        <h1 className="text-xl font-bold text-ink-900">{t('adminApp.nav.audit')}</h1>
-        <p className="text-xs text-ink-500">{t('adminApp.auditSubtitle')}</p>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-xl font-bold text-ink-900">{t('adminApp.nav.audit')}</h1>
+          <p className="text-xs text-ink-500">{t('adminApp.auditSubtitle')}</p>
+        </div>
+        <Button
+          variant="secondary"
+          size="sm"
+          loading={exporting}
+          leftIcon={<Download className="w-4 h-4" aria-hidden="true" />}
+          onClick={() => void handleExportCsv()}
+        >
+          {t('farmAuditPage.exportCsvBtn')}
+        </Button>
       </div>
 
       <Card className="p-3 grid grid-cols-1 md:grid-cols-6 gap-3 items-end">

@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { downloadApiBlob } from '../lib/download';
 import type { LocalizedNamesMap } from '../lib/localizedNames';
 import { apiClient } from './client';
 import type { FarmUsageReport } from './farms';
@@ -250,6 +251,7 @@ export function useAdminAudit(filters: {
   farm_id?: string;
   user_id?: string;
   entity?: string;
+  action?: string;
   search?: string;
   date_from?: string;
   date_to?: string;
@@ -263,6 +265,7 @@ export function useAdminAudit(filters: {
           ...(filters.farm_id ? { farm_id: filters.farm_id } : {}),
           ...(filters.user_id ? { user_id: filters.user_id } : {}),
           ...(filters.entity ? { entity: filters.entity } : {}),
+          ...(filters.action ? { action: filters.action } : {}),
           ...(filters.search ? { search: filters.search } : {}),
           ...(filters.date_from ? { date_from: filters.date_from } : {}),
           ...(filters.date_to ? { date_to: filters.date_to } : {})
@@ -270,6 +273,26 @@ export function useAdminAudit(filters: {
       });
       return res.data.data;
     }
+  });
+}
+
+export async function downloadAdminAuditCsv(filters: {
+  farm_id?: string;
+  user_id?: string;
+  entity?: string;
+  action?: string;
+  search?: string;
+  date_from?: string;
+  date_to?: string;
+}): Promise<string> {
+  return downloadApiBlob('/admin/audit/export', 'admin-audit-log.csv', {
+    farm_id: filters.farm_id,
+    user_id: filters.user_id,
+    entity: filters.entity,
+    action: filters.action,
+    search: filters.search,
+    date_from: filters.date_from,
+    date_to: filters.date_to
   });
 }
 

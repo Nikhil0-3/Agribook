@@ -151,3 +151,55 @@ export async function getLastResetByUserIds(
   }
   return result;
 }
+
+export function escapeCsvCell(val: unknown): string {
+  if (val === null || val === undefined) return '';
+  const raw = typeof val === 'object' ? JSON.stringify(val) : String(val);
+  // Mitigate CSV formula injection while preserving plain numeric/date values.
+  const str = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+  if (/[",\r\n]/.test(str)) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
+
+export function formatAuditRowsAsCsv(
+  rows: Array<Record<string, unknown>>,
+  options: { includeFarmColumn?: boolean } = {}
+): string {
+  const headers = [
+    'timestamp',
+    ...(options.includeFarmColumn ? ['farm_name'] : []),
+    'action',
+    'entity',
+    'entity_id',
+    'actor_name',
+    'actor_role',
+    'impersonator_name',
+    'impersonation_reason',
+    'ip',
+    'user_agent',
+    'after'
+  ];
+  const lines = [headers.join(',')];
+  for (const row of rows) {
+    const cells: unknown[] = [
+      row.created_at instanceof Date
+        ? row.created_at.toISOString()
+        : String(row.created_at ?? ''),
+      ...(options.includeFarmColumn ? [row.farm_name ?? row.farm_id ?? 'Global'] : []),
+      row.action,
+      row.entity,
+      row.entity_id ?? '',
+      row.user_name ?? row.user_id ?? 'System',
+      row.source ?? '',
+      row.impersonator_name ?? row.impersonated_by ?? '',
+      row.impersonation_reason ?? '',
+      row.ip ?? '',
+      row.user_agent ?? '',
+      row.after ?? ''
+    ];
+    lines.push(cells.map((val) => escapeCsvCell(val)).join(','));
+  }
+  return `${lines.join('\n')}\n`;
+}
