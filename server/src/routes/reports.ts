@@ -120,6 +120,23 @@ async function resolveEnglishNumerals(req: Request): Promise<boolean> {
   return false;
 }
 
+async function resolveRequestLang(req: Request): Promise<'en' | 'mr' | 'hi'> {
+  const param = queryStr(req, 'lang');
+  if (param === 'en' || param === 'mr' || param === 'hi') {
+    return parseReportLang(param);
+  }
+  try {
+    const scope = getScope(req);
+    if (scope.userId) {
+      const user = await User.findById(scope.userId).select('language').lean();
+      if (user?.language) return parseReportLang(user.language);
+    }
+  } catch {
+    // Share-link context without regular user scope
+  }
+  return 'en';
+}
+
 function throwPrintOnlyUnavailable(lang: 'mr' | 'hi', printUrl: string, printHtmlUrl: string): never {
   const langName = lang === 'hi' ? 'Hindi' : 'Marathi';
   throw new AppError(
@@ -612,11 +629,11 @@ router.get(
   asyncHandler(async (req, res) => {
     const partnershipId = String(req.params.partnershipId ?? '');
     const settlementId = queryStr(req, 'settlement_id');
-    const lang = parseReportLang(req.query.lang);
+    const lang = await resolveRequestLang(req);
     const labels = queryStr(req, 'labels');
     const download = queryStr(req, 'download') === '1';
 
-    const receipt = await settlementReceipt(req, partnershipId, settlementId);
+    const receipt = await settlementReceipt(req, partnershipId, settlementId, lang);
     if (lang === 'mr' || lang === 'hi') {
       throwPrintOnlyUnavailable(
         lang,
@@ -644,11 +661,11 @@ router.get(
   asyncHandler(async (req, res) => {
     const partnershipId = String(req.params.partnershipId ?? '');
     const settlementId = queryStr(req, 'settlement_id');
-    const lang = parseReportLang(req.query.lang ?? 'mr');
+    const lang = await resolveRequestLang(req);
     const labels = queryStr(req, 'labels');
     const englishNumerals = await resolveEnglishNumerals(req);
 
-    const receipt = await settlementReceipt(req, partnershipId, settlementId);
+    const receipt = await settlementReceipt(req, partnershipId, settlementId, lang);
     await auditPdfGeneration(req, 'settlement_receipt', partnershipId, {
       lang,
       settlement_id: receipt.receipt_id,

@@ -623,7 +623,12 @@ export function useCommitExpenseCsvImport() {
   return useMutation({
     mutationFn: async (payload: { cycle_id: string; csv_text: string }) => {
       const res = await apiClient.post<
-        ApiEnvelope<{ imported_count: number; total_paise: number; expense_ids: string[] }>
+        ApiEnvelope<{
+          imported_count: number;
+          skipped_duplicates: number;
+          total_paise: number;
+          expense_ids: string[];
+        }>
       >('/expenses/import/commit', payload);
       return res.data.data;
     },

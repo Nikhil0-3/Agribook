@@ -43,6 +43,7 @@ export function auditLogger(req: Request, res: Response, next: NextFunction): vo
         farmId: req.scope?.farmId ?? null,
         userId: req.scope?.userId ?? null,
         impersonatedBy: req.scope?.impersonatedBy ?? null,
+        impersonationReason: req.scope?.impersonationReason ?? null,
         action: `${req.method}_${entity.toUpperCase()}`,
         entity,
         entityId,

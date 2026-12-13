@@ -12,20 +12,34 @@ export interface LastResetInfo {
   at: string;
 }
 
-const auditContextStorage = new AsyncLocalStorage<{ impersonatedBy: string | null }>();
+interface AuditContextValue {
+  impersonatedBy: string | null;
+  impersonationReason: string | null;
+}
 
-export function runWithAuditContext<T>(impersonatedBy: string | null, fn: () => T): T {
-  return auditContextStorage.run({ impersonatedBy }, fn);
+const auditContextStorage = new AsyncLocalStorage<AuditContextValue>();
+
+export function runWithAuditContext<T>(
+  impersonatedBy: string | null,
+  fn: () => T,
+  impersonationReason: string | null = null
+): T {
+  return auditContextStorage.run({ impersonatedBy, impersonationReason }, fn);
 }
 
 export function getActiveImpersonatorId(): string | null {
   return auditContextStorage.getStore()?.impersonatedBy ?? null;
 }
 
+export function getActiveImpersonationReason(): string | null {
+  return auditContextStorage.getStore()?.impersonationReason ?? null;
+}
+
 export interface AuditInput {
   farmId: string | null;
   userId: string | null;
   impersonatedBy?: string | null;
+  impersonationReason?: string | null;
   action: string;
   entity: string;
   entityId?: string | null;
@@ -49,10 +63,14 @@ function redactPayload(value: unknown): unknown {
 export async function recordAudit(input: AuditInput): Promise<void> {
   try {
     const impersonatedBy = input.impersonatedBy ?? getActiveImpersonatorId() ?? null;
+    const impersonationReason = impersonatedBy
+      ? (input.impersonationReason ?? getActiveImpersonationReason() ?? '')
+      : '';
     await AuditLog.create({
       farm_id: input.farmId,
       user_id: input.userId,
       impersonated_by: impersonatedBy,
+      impersonation_reason: impersonationReason,
       action: input.action,
       entity: input.entity,
       entity_id: input.entityId ?? null,

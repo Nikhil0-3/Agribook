@@ -15,6 +15,7 @@ import {
   resolveCropYear,
   type OrchardSummaryMetrics
 } from '../utils/cropYear.js';
+import { parseReportLang, type ReportLang } from '../config/reportLabels.js';
 import { AppError } from '../utils/errors.js';
 import { amountToIndianWords } from '../utils/moneyToWords.js';
 import { parseDateInput } from '../utils/pagination.js';
@@ -821,8 +822,8 @@ export interface SettlementReceiptReport {
   amount_words: string;
   mode: string;
   settled_at: Date;
-  period_from: Date | null;
-  period_to: Date | null;
+  period_from: Date | string | null;
+  period_to: Date | string | null;
   note: string;
   settlement_status: '' | 'pending' | 'attested' | 'disputed';
   owner_attested_at: Date | null;
@@ -838,12 +839,24 @@ export interface SettlementReceiptReport {
 export async function settlementReceipt(
   req: Request,
   partnershipId: string,
-  settlementId?: string
+  settlementId?: string,
+  lang?: ReportLang
 ): Promise<SettlementReceiptReport> {
   if (!mongoose.Types.ObjectId.isValid(partnershipId)) {
     throw new AppError(404, 'NOT_FOUND', 'Partnership not found');
   }
   const scope = getScope(req);
+  let resolvedLang: ReportLang;
+  if (lang) {
+    resolvedLang = lang;
+  } else if (req.query?.lang === 'en' || req.query?.lang === 'mr' || req.query?.lang === 'hi') {
+    resolvedLang = parseReportLang(req.query.lang);
+  } else if (scope.userId) {
+    const caller = await User.findById(scope.userId).select('language').lean();
+    resolvedLang = parseReportLang(caller?.language);
+  } else {
+    resolvedLang = 'en';
+  }
   const farmMatch = getAggregateFarmMatch(req);
   const filter: Record<string, unknown> = {
     ...farmMatch,
@@ -922,7 +935,7 @@ export async function settlementReceipt(
     farmer_name: farmerName,
     partner_name: partnerName,
     amount_paise: amountPaise,
-    amount_words: amountToIndianWords(amountPaise),
+    amount_words: amountToIndianWords(amountPaise, resolvedLang),
     mode: (chosenSettlement?.mode ?? 'cash').toUpperCase(),
     settled_at: settledAt,
     period_from: periodFrom,

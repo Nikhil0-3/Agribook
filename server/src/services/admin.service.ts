@@ -424,6 +424,7 @@ export async function impersonateUser(
     partnership_ids: partnershipIds,
     worker_id: role === 'worker' ? user._id.toString() : null,
     impersonated_by: superadminId,
+    impersonation_reason: cleanReason,
     impersonation_expires_at: expiresAtMs
   };
 
@@ -436,6 +437,7 @@ export async function impersonateUser(
     farmId,
     userId: user._id.toString(),
     impersonatedBy: superadminId,
+    impersonationReason: cleanReason,
     action: 'IMPERSONATE_USER',
     entity: 'users',
     entityId: user._id.toString(),

@@ -2,12 +2,23 @@ import type http from 'node:http';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import mongoose from 'mongoose';
+import { env } from '../config/env.js';
 import { getRefreshTokenExpiresIn } from './auth.service.js';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { assertTestDbName, getTestDbConfig } from '../test/dbGuard.js';
 import AuditLog from '../db/models/AuditLog.js';
+import CropCycle from '../db/models/CropCycle.js';
 import Farm from '../db/models/Farm.js';
+import Notification from '../db/models/Notification.js';
+import PartnerLedger from '../db/models/PartnerLedger.js';
+import Partnership from '../db/models/Partnership.js';
+import Plot from '../db/models/Plot.js';
 import User from '../db/models/User.js';
+import { generatePartnerStatementPdfBuffer } from './pdf.service.js';
+import { renderPartnerStatementPrintHtml } from './printView.service.js';
+import { confirmPartnershipSettlement } from './ledger.service.js';
+import { partnerStatement } from './report.service.js';
+import { assertStrongPin } from '../utils/pinStrength.js';
 
 // Ensure loginLimiter uses the production 5-attempt threshold during this test file
 vi.hoisted(() => {
@@ -18,7 +29,7 @@ import { createApp } from '../index.js';
 
 interface ApiJsonResponse {
   data?: Record<string, unknown>;
-  error?: { code?: string; message?: string };
+  error?: { code?: string; message?: string; fields?: Record<string, string> };
 }
 
 async function postJson(
@@ -82,8 +93,8 @@ describe('auth service & login rate-limiting integration', () => {
     farmBSlug = `auth-farm-b-${tag}`;
 
     const [farmA, farmB] = await Promise.all([
-      Farm.create({ name: `Auth Farm A ${tag}`, slug: farmASlug, is_active: true }),
-      Farm.create({ name: `Auth Farm B ${tag}`, slug: farmBSlug, is_active: true })
+      Farm.create({ name: `Auth Farm A ${tag}`, slug: farmASlug, is_active: true, plan: 'pro' }),
+      Farm.create({ name: `Auth Farm B ${tag}`, slug: farmBSlug, is_active: true, plan: 'pro' })
     ]);
     farmAId = farmA._id.toString();
     farmBId = farmB._id.toString();
@@ -564,5 +575,349 @@ describe('auth service & login rate-limiting integration', () => {
     });
     expect(rotatedShort.status).toBe(200);
     expect(ttlHours(String(rotatedShort.body.data?.refresh_token ?? ''))).toBe(12);
+  });
+
+  it('onboards partners via single-use 7-day invite code without owner knowing PIN, and logs manual WhatsApp alert on owner PIN reset', async () => {
+    const ownerLogin = await postJson(baseUrl, '/auth/login', {
+      phone: ownerPhone,
+      pin: '1234',
+      farmSlug: farmASlug
+    });
+    expect(ownerLogin.status).toBe(200);
+    const ownerToken = String(ownerLogin.body.data?.token ?? '');
+
+    const invitedPhone = `9777${tag.slice(-6)}`;
+    const createRes = await postJson(
+      baseUrl,
+      '/auth/users',
+      {
+        name: 'Invite Partner',
+        phone: invitedPhone,
+        role: 'partner',
+        birth_year: 1994
+      },
+      ownerToken
+    );
+    expect(createRes.status).toBe(201);
+    const createdId = String(createRes.body.data?.id ?? '');
+    const inviteObj = createRes.body.data?.invite as { code?: string; expires_at?: string } | undefined;
+    expect(inviteObj?.code).toMatch(/^\d{6}$/);
+    expect(createRes.body.data?.pin).toBeUndefined();
+
+    // Weak PINs, repeated digits, sequential runs, and birth year rejected with WEAK_PIN
+    for (const weakPin of ['1234', '0000', '7777', '4321', '1994']) {
+      expect(() => assertStrongPin(weakPin, { birthYear: 1994 })).toThrowError(
+        expect.objectContaining({ statusCode: 400, code: 'WEAK_PIN' })
+      );
+    }
+    for (const weakPin of ['1234', '0000']) {
+      const weakRes = await postJson(baseUrl, '/auth/accept-invite', {
+        phone: invitedPhone,
+        invite_code: String(inviteObj?.code ?? ''),
+        pin: weakPin,
+        farmSlug: farmASlug
+      });
+      expect(weakRes.status).toBe(400);
+      expect(weakRes.body.error?.code).toBe('WEAK_PIN');
+    }
+
+    // Partner activates with own strong PIN -> gets full session, invite cannot be reused
+    const acceptRes = await postJson(baseUrl, '/auth/accept-invite', {
+      phone: invitedPhone,
+      invite_code: String(inviteObj?.code ?? ''),
+      pin: '7492',
+      farmSlug: farmASlug
+    });
+    expect(acceptRes.status).toBe(200);
+    expect(typeof acceptRes.body.data?.token).toBe('string');
+
+    const reuseRes = await postJson(baseUrl, '/auth/accept-invite', {
+      phone: invitedPhone,
+      invite_code: String(inviteObj?.code ?? ''),
+      pin: '8391',
+      farmSlug: farmASlug
+    });
+    expect(reuseRes.status).toBe(401);
+
+    // Owner reset on partner with no push subscription notifies partner with actor + time and audits manual delivery
+    const resetRes = await postJson(
+      baseUrl,
+      `/auth/users/${createdId}/reset-pin`,
+      { pin: '6842' },
+      ownerToken
+    );
+    expect(resetRes.status).toBe(200);
+    expect(resetRes.body.data?.manual_notification_required).toBe(true);
+    expect(resetRes.body.data?.push_delivered).toBe(false);
+
+    const notif = await Notification.findOne({
+      user_id: createdId,
+      type: 'pin_reset_alert'
+    })
+      .sort({ created_at: -1 })
+      .lean();
+    expect(notif).toBeTruthy();
+    expect(notif?.body).toContain('Auth Owner');
+    expect(notif?.body).toContain('IST');
+
+    const audit = await AuditLog.findOne({
+      entity: 'users',
+      entity_id: createdId,
+      action: 'RESET_PIN'
+    })
+      .sort({ created_at: -1 })
+      .lean();
+    expect((audit?.after as Record<string, unknown> | null)?.manual_notification).toBe(true);
+    expect((audit?.after as Record<string, unknown> | null)?.notification_delivery).toBe('manual_whatsapp');
+  });
+
+  it('lists active devices and login history, revokes a specific device session, and rejects its refresh with 401', async () => {
+    const [sess1, sess2] = await Promise.all([
+      postJson(baseUrl, '/auth/login', { phone: ownerPhone, pin: '1234', farmSlug: farmASlug }),
+      postJson(baseUrl, '/auth/login', { phone: ownerPhone, pin: '1234', farmSlug: farmASlug })
+    ]);
+    expect(sess1.status).toBe(200);
+    expect(sess2.status).toBe(200);
+
+    const token1 = String(sess1.body.data?.token ?? '');
+    const refresh1 = String(sess1.body.data?.refresh_token ?? '');
+    const token2 = String(sess2.body.data?.token ?? '');
+
+    const listRes = await fetch(`${baseUrl}/auth/sessions`, {
+      headers: { Authorization: `Bearer ${token2}` }
+    });
+    expect(listRes.status).toBe(200);
+    const listJson = (await listRes.json()) as {
+      data?: {
+        sessions: Array<{ id: string; is_current: boolean; device_label: string }>;
+        login_history: Array<{ id: string; method: string; ip: string; device_label: string }>;
+      };
+    };
+    const nonCurrent = listJson.data?.sessions.find((s) => !s.is_current);
+    expect(nonCurrent).toBeTruthy();
+    expect((listJson.data?.login_history.length ?? 0)).toBeGreaterThan(0);
+
+    const revokeRes = await fetch(`${baseUrl}/auth/sessions/${nonCurrent!.id}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${token2}` }
+    });
+    expect(revokeRes.status).toBe(200);
+
+    const refreshAfterRevoke = await postJson(baseUrl, '/auth/refresh', {
+      refresh_token: refresh1
+    });
+    expect(refreshAfterRevoke.status).toBe(401);
+
+    const meRevoked = await fetch(`${baseUrl}/auth/me`, {
+      headers: { Authorization: `Bearer ${token1}` }
+    });
+    expect(meRevoked.status).toBe(401);
+  });
+
+  it('includes remaining seconds in 429 timed lockout response, enforces impersonation expiry & audit reason, and sets CSP + prod-only HSTS', async () => {
+    // 1. Check timed lockout response fields
+    const lockedRes = await postJson(baseUrl, '/auth/login', {
+      phone: rateLimitPhone,
+      pin: '9999',
+      farmSlug: farmASlug
+    });
+    expect(lockedRes.status).toBe(429);
+    expect(lockedRes.body.error?.code).toBe('RATE_LIMITED');
+    expect(Number(lockedRes.body.error?.fields?.retry_after_seconds ?? 0)).toBeGreaterThan(0);
+    expect(lockedRes.body.error?.fields?.auto_unlock).toBe('true');
+
+    // 2. CSP & HSTS headers (HSTS omitted in test env, enabled in production)
+    const healthRes = await fetch(`${baseUrl}/health`);
+    const csp = healthRes.headers.get('content-security-policy') ?? '';
+    expect(csp).toContain("default-src 'self'");
+    expect(csp).toContain("script-src 'self'");
+    expect(csp).toContain("style-src 'self' 'unsafe-inline'");
+    expect(csp).toContain("img-src 'self' data: blob:");
+    expect(csp).toContain("frame-ancestors 'none'");
+    expect(healthRes.headers.get('strict-transport-security')).toBeNull();
+
+    const prevNodeEnv = env.NODE_ENV;
+    (env as { NODE_ENV: string }).NODE_ENV = 'production';
+    const prodApp = createApp();
+    const prodServer = await new Promise<http.Server>((resolve) => {
+      const s = prodApp.listen(0, '127.0.0.1', () => resolve(s));
+    });
+    try {
+      const pAddr = prodServer.address();
+      if (!pAddr || typeof pAddr === 'string') throw new Error('Expected port');
+      const prodRes = await fetch(`http://127.0.0.1:${pAddr.port}/health`);
+      const hsts = prodRes.headers.get('strict-transport-security') ?? '';
+      expect(hsts).toContain('max-age=31536000');
+      expect(hsts).toContain('includeSubDomains');
+    } finally {
+      (env as { NODE_ENV: string }).NODE_ENV = prevNodeEnv;
+      await new Promise<void>((resolve, reject) => prodServer.close((e) => (e ? reject(e) : resolve())));
+    }
+
+    // 3. Impersonation requires reason, propagates reason to every audit row, and rejects after 30m expiry
+    const saLogin = await postJson(baseUrl, '/auth/login', {
+      phone: superadminPhone,
+      password: 'AdminPass123'
+    });
+    const saToken = String(saLogin.body.data?.token ?? '');
+    const impReason = 'Investigating owner ledger ticket #4821';
+    const impRes = await postJson(
+      baseUrl,
+      `/admin/impersonate/${ownerId}`,
+      { reason: impReason },
+      saToken
+    );
+    expect(impRes.status).toBe(200);
+    const impToken = String(impRes.body.data?.token ?? '');
+
+    // Perform a write while impersonating -> audit row records impersonated_by + impersonation_reason
+    const patchRes = await fetch(`${baseUrl}/auth/me`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${impToken}`
+      },
+      body: JSON.stringify({ language: 'en' })
+    });
+    expect(patchRes.status).toBe(200);
+
+    const actionAudit = await AuditLog.findOne({
+      farm_id: farmAId,
+      action: 'UPDATE_OWN_PROFILE',
+      impersonated_by: superadminId
+    })
+      .sort({ created_at: -1 })
+      .lean();
+    expect(actionAudit?.impersonation_reason).toBe(impReason);
+
+    const expiredImpToken = jwt.sign(
+      {
+        id: ownerId,
+        phone: ownerPhone,
+        role: 'owner',
+        name: 'Auth Owner',
+        farm_id: farmAId,
+        partnership_ids: [],
+        worker_id: null,
+        impersonated_by: superadminId,
+        impersonation_reason: impReason,
+        impersonation_expires_at: Date.now() - 1000
+      },
+      env.JWT_SECRET,
+      { expiresIn: '5m' }
+    );
+    const expiredCall = await fetch(`${baseUrl}/auth/me`, {
+      headers: { Authorization: `Bearer ${expiredImpToken}` }
+    });
+    expect(expiredCall.status).toBe(401);
+    const expiredBody = (await expiredCall.json()) as ApiJsonResponse;
+    expect(expiredBody.error?.code).toBe('IMPERSONATION_EXPIRED');
+
+    // 4. Settlement requires WebAuthn assertion (session alone leaves pending) & statement PDF prints method + timestamp
+    const plot = await Plot.create({ farm_id: farmAId, name: 'Attest Plot', area: 10, area_unit: 'guntha' });
+    const cycle = await CropCycle.create({
+      farm_id: farmAId,
+      plot_id: plot._id,
+      crop_id: new mongoose.Types.ObjectId(),
+      crop_name: 'Tomato',
+      mode: 'batch',
+      season_label: 'rabi2026',
+      planting_date: new Date('2026-06-01T00:00:00.000Z'),
+      expected_harvest_date: new Date('2026-09-30T00:00:00.000Z'),
+      area: 10,
+      has_partnership: true
+    });
+    const partnership = await Partnership.create({
+      farm_id: farmAId,
+      cycle_id: cycle._id,
+      partner_user_id: partnerId,
+      partner_name: 'Auth Partner',
+      revenue_share_pct: 50,
+      start_date: new Date('2026-06-01T00:00:00.000Z'),
+      status: 'active',
+      settlement_status: 'pending',
+      settled_paise: 1_000_000,
+      owner_attested_at: new Date(),
+      owner_attested_by: ownerId,
+      owner_attested_method: 'session'
+    });
+
+    await expect(
+      confirmPartnershipSettlement(partnership._id.toString(), { method: 'session' }, {
+        farmId: farmAId,
+        userId: partnerId,
+        role: 'partner'
+      })
+    ).rejects.toMatchObject({
+      statusCode: 403,
+      code: 'WEBAUTHN_ASSERTION_REQUIRED'
+    });
+
+    const stillPending = await Partnership.findById(partnership._id).lean();
+    expect(stillPending?.settlement_status).toBe('pending');
+
+    await confirmPartnershipSettlement(partnership._id.toString(), { method: 'webauthn' }, {
+      farmId: farmAId,
+      userId: partnerId,
+      role: 'partner'
+    });
+
+    const stmtReport = await partnerStatement(
+      { scope: { farmId: farmAId, userId: ownerId, role: 'owner', partnerIds: [], partnershipIds: [], cycleIds: [], plotIds: [], workerId: null } } as unknown as import('express').Request,
+      partnership._id.toString()
+    );
+    expect(stmtReport.partnership.settlement_status).toBe('attested');
+    expect(stmtReport.partnership.partner_attested_method).toBe('webauthn');
+    expect(stmtReport.partnership.partner_attested_at).toBeTruthy();
+
+    const pdfBuf = await generatePartnerStatementPdfBuffer(stmtReport, 'en');
+    expect(pdfBuf.subarray(0, 5).toString()).toBe('%PDF-');
+    const htmlView = await renderPartnerStatementPrintHtml(stmtReport, 'en');
+    expect(htmlView).toContain('webauthn');
+    expect(htmlView).toContain('session');
+    await Promise.all([
+      PartnerLedger.deleteMany({ partnership_id: partnership._id }),
+      Partnership.deleteOne({ _id: partnership._id }),
+      CropCycle.deleteOne({ _id: cycle._id }),
+      Plot.deleteOne({ _id: plot._id })
+    ]);
+  });
+
+  it('returns 429 once repeated GET /api/v1/auth/webauthn/credentials trips the WebAuthn limiter', async () => {
+    const pinHash = await bcrypt.hash('6942', 10);
+    const limiterUser = await User.create({
+      farm_id: farmAId,
+      name: 'WebAuthn Limit User',
+      phone: `9888${tag.slice(-6)}`,
+      role: 'worker',
+      pin_hash: pinHash,
+      is_active: true
+    });
+
+    try {
+      const loginRes = await postJson(baseUrl, '/auth/login', {
+        phone: limiterUser.phone,
+        pin: '6942',
+        farmSlug: farmASlug
+      });
+      expect(loginRes.status).toBe(200);
+      const token = String(loginRes.body.data?.token ?? '');
+
+      for (let i = 0; i < 20; i += 1) {
+        const res = await fetch(`${baseUrl}/auth/webauthn/credentials`, {
+          headers: { Authorization: `Bearer ${token}` }
+        });
+        expect(res.status).toBe(200);
+      }
+
+      const throttled = await fetch(`${baseUrl}/auth/webauthn/credentials`, {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      expect(throttled.status).toBe(429);
+      const body = (await throttled.json()) as ApiJsonResponse;
+      expect(body.error?.code).toBe('RATE_LIMITED');
+    } finally {
+      await User.deleteOne({ _id: limiterUser._id });
+    }
   });
 });

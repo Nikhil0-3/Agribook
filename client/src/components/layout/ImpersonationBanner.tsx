@@ -59,6 +59,14 @@ export function ImpersonationBanner() {
         <span className="truncate">
           {t('adminApp.impersonationBanner', { farm: impersonation.farmName })}
         </span>
+        {impersonation.reason ? (
+          <span
+            data-testid="impersonation-reason-text"
+            className="truncate rounded bg-surface/20 px-2 py-0.5 text-xs"
+          >
+            {impersonation.reason}
+          </span>
+        ) : null}
         {remainingMs !== null ? (
           <span className="inline-flex items-center gap-1 rounded bg-surface/20 px-2 py-0.5 text-xs tabular-nums">
             <Clock className="w-3 h-3" aria-hidden="true" />

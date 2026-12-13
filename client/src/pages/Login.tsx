@@ -60,13 +60,30 @@ export default function Login({ adminOnly = false }: { adminOnly?: boolean } = {
   const [inviteCodeError, setInviteCodeError] = useState('');
   const [pinError, setPinError] = useState('');
   const [passwordError, setPasswordError] = useState('');
+  const [lockoutSeconds, setLockoutSeconds] = useState(0);
 
   useEffect(() => {
     setMode(adminOnly ? 'password' : 'pin');
     setPhoneError('');
     setPinError('');
     setPasswordError('');
+    setLockoutSeconds(0);
   }, [adminOnly]);
+
+  useEffect(() => {
+    if (lockoutSeconds <= 0) return;
+    const timer = window.setInterval(() => {
+      setLockoutSeconds((prev) => {
+        if (prev <= 1) {
+          setPinError('');
+          setPasswordError('');
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [lockoutSeconds]);
 
   useEffect(() => {
     if (!user && !adminOnly && biometricDevice?.credentialId) {
@@ -102,6 +119,17 @@ export default function Login({ adminOnly = false }: { adminOnly?: boolean } = {
 
   const applyApiErrors = (err: unknown, fallbackTarget: 'pin' | 'password') => {
     if (err instanceof ApiClientError) {
+      if (err.code === 'RATE_LIMITED' || err.fields.retry_after_seconds || err.fields.unlock_at) {
+        const retrySec = Number(err.fields.retry_after_seconds ?? 0);
+        const unlockMs = err.fields.unlock_at ? new Date(err.fields.unlock_at).getTime() : NaN;
+        const computedSec =
+          Number.isFinite(retrySec) && retrySec > 0
+            ? Math.ceil(retrySec)
+            : Number.isFinite(unlockMs)
+              ? Math.max(1, Math.ceil((unlockMs - Date.now()) / 1000))
+              : 60;
+        setLockoutSeconds(computedSec);
+      }
       if (err.fields.phone) setPhoneError(err.fields.phone);
       if (err.fields.invite_code) setInviteCodeError(err.fields.invite_code);
       if (err.fields.pin) setPinError(err.fields.pin);
@@ -357,6 +385,11 @@ export default function Login({ adminOnly = false }: { adminOnly?: boolean } = {
     navigate(getFirstAccessibleRoute(activeCaps, activeUser?.role), { replace: true });
   };
 
+  const lockoutFormatted =
+    lockoutSeconds > 0
+      ? `${String(Math.floor(lockoutSeconds / 60)).padStart(2, '0')}:${String(lockoutSeconds % 60).padStart(2, '0')}`
+      : '';
+
   const biometricRegisteredDate = biometricDevice
     ? formatBiometricShortDate(biometricDevice.registeredAt, i18n.language)
     : '';
@@ -556,11 +589,19 @@ export default function Login({ adminOnly = false }: { adminOnly?: boolean } = {
                   ))}
                 </div>
 
-                {pinError && (
+                {lockoutSeconds > 0 ? (
+                  <p
+                    role="alert"
+                    data-testid="login-lockout-countdown"
+                    className="mt-2 rounded-[10px] border border-amber-600/30 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-800 tabular-nums"
+                  >
+                    {t('auth.lockoutCountdown', { time: lockoutFormatted })}
+                  </p>
+                ) : pinError ? (
                   <p className="mt-1.5 text-sm font-medium text-red-600" role="alert">
                     {pinError}
                   </p>
-                )}
+                ) : null}
                 {(mode === 'setPin' || mode === 'acceptInvite') && (
                   <p className="mt-1.5 text-xs text-ink-500">{t('auth.weakPinHint')}</p>
                 )}
@@ -613,7 +654,7 @@ export default function Login({ adminOnly = false }: { adminOnly?: boolean } = {
 
               <button
                 type="submit"
-                disabled={submitting}
+                disabled={submitting || lockoutSeconds > 0}
                 className="w-full min-h-[48px] rounded-[14px] bg-brand-700 hover:bg-brand-800 active:bg-brand-900 text-surface font-semibold text-base shadow-cta disabled:opacity-60 transition-colors cursor-pointer"
               >
                 {submitting
@@ -696,7 +737,7 @@ export default function Login({ adminOnly = false }: { adminOnly?: boolean } = {
 
               <button
                 type="submit"
-                disabled={submitting}
+                disabled={submitting || lockoutSeconds > 0}
                 className="w-full min-h-[48px] rounded-[14px] bg-brand-700 hover:bg-brand-800 active:bg-brand-900 text-surface font-semibold text-base shadow-cta disabled:opacity-60 transition-colors cursor-pointer"
               >
                 {submitting ? t('auth.signingIn') : t('auth.signIn')}

@@ -13,6 +13,7 @@ export interface RequestScope {
   plotIds: string[];
   workerId: string | null;
   impersonatedBy?: string | null;
+  impersonationReason?: string | null;
   sessionId?: string | null;
 }
 
@@ -26,6 +27,7 @@ export interface AuthTokenPayload {
   worker_id: string | null;
   sid?: string;
   impersonated_by?: string | null;
+  impersonation_reason?: string;
   impersonation_expires_at?: number;
 }
 

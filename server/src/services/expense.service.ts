@@ -1521,9 +1521,25 @@ export async function commitExpenseCsvImport(
   try {
     session.startTransaction();
     const createdIds: string[] = [];
+    const seenKeys = new Set<string>();
+    let skippedDuplicates = 0;
+    let importedTotalPaise = 0;
 
     for (const row of preview.rows) {
       if (!row.parsed) continue;
+      const dedupeKey = [
+        row.parsed.expense_date,
+        row.parsed.category_id,
+        row.parsed.amount_paise,
+        row.parsed.paid_by_user_id,
+        row.parsed.description.trim()
+      ].join('|');
+      if (seenKeys.has(dedupeKey)) {
+        skippedDuplicates += 1;
+        continue;
+      }
+      seenKeys.add(dedupeKey);
+
       const created = await createExpenseInsideSession(
         {
           cycle_id: cycleId,
@@ -1554,6 +1570,7 @@ export async function commitExpenseCsvImport(
         session
       );
       createdIds.push(created.expense.id);
+      importedTotalPaise += row.parsed.amount_paise;
     }
 
     await session.commitTransaction();
@@ -1567,7 +1584,8 @@ export async function commitExpenseCsvImport(
       after: {
         cycle_id: cycleId,
         imported_count: createdIds.length,
-        total_paise: preview.total_paise,
+        skipped_duplicates: skippedDuplicates,
+        total_paise: importedTotalPaise,
         expense_ids: createdIds
       },
       source: actor.source ?? 'farmer',
@@ -1577,7 +1595,8 @@ export async function commitExpenseCsvImport(
 
     return {
       imported_count: createdIds.length,
-      total_paise: preview.total_paise,
+      skipped_duplicates: skippedDuplicates,
+      total_paise: importedTotalPaise,
       expense_ids: createdIds
     };
   } catch (err) {

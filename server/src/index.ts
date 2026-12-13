@@ -71,18 +71,22 @@ export function createApp() {
           styleSrc: ["'self'", "'unsafe-inline'"],
           imgSrc: ["'self'", 'data:', 'blob:'],
           fontSrc: ["'self'", 'data:'],
-          connectSrc: ["'self'", ...env.allowedOrigins],
-          objectSrc: ["'none'"],
+          connectSrc: ["'self'"],
+          frameSrc: ["'self'", 'blob:', 'data:'],
+          objectSrc: ["'self'", 'blob:'],
           frameAncestors: ["'none'"],
           baseUri: ["'self'"],
           formAction: ["'self'"]
         }
       },
-      hsts: {
-        maxAge: 31536000,
-        includeSubDomains: true,
-        preload: true
-      }
+      hsts:
+        env.NODE_ENV === 'production'
+          ? {
+              maxAge: 31536000,
+              includeSubDomains: true,
+              preload: true
+            }
+          : false
     })
   );
   app.use(

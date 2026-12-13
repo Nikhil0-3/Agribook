@@ -706,6 +706,9 @@ async function performCredentialReset(
   pin_reset?: boolean;
   password_reset?: boolean;
   must_change_pin: boolean;
+  push_delivered?: boolean;
+  manual_notification_required?: boolean;
+  reset_at?: string;
   last_reset: LastResetInfo;
 }> {
   if (!mongoose.Types.ObjectId.isValid(targetUserId)) {
@@ -757,11 +760,47 @@ async function performCredentialReset(
 
   const action = kind === 'pin' ? 'RESET_PIN' : 'RESET_PASSWORD';
   const effectiveActorId = actorScope.impersonatedBy ?? actorScope.userId;
+  const resetAt = new Date();
+  const actorDoc = await User.findById(effectiveActorId).select('name role').lean();
+
+  let pushDelivered = false;
+  let manualNotificationRequired = false;
+
+  // Hostile-owner defense: silent PIN resets on another account are never allowed.
+  if (kind === 'pin' && targetId !== actorScope.userId) {
+    const actorLabel = actorDoc?.name ? `${actorDoc.name} (${actorScope.role})` : actorScope.role;
+    const resetTimeStr = new Intl.DateTimeFormat('en-IN', {
+      dateStyle: 'medium',
+      timeStyle: 'short',
+      timeZone: 'Asia/Kolkata'
+    }).format(resetAt);
+    const alertTitle = 'Security alert: Your PIN was reset';
+    const alertBody = `Your AgriBook PIN was reset by ${actorLabel} at ${resetTimeStr} IST. Sign in and choose your own new PIN immediately.`;
+    await notify(targetId, {
+      farmId: targetFarmId,
+      type: 'pin_reset_alert',
+      title: alertTitle,
+      body: alertBody,
+      link: '/change-pin'
+    });
+    const pushSubCount = await PushSubscription.countDocuments({ user_id: targetId });
+    if (pushSubCount > 0) {
+      const pushRes = await sendPushAlertToUser(targetId, {
+        title: alertTitle,
+        body: alertBody,
+        url: '/change-pin',
+        tag: `pin-reset-${targetId}`
+      });
+      pushDelivered = pushRes.sent > 0;
+    }
+    manualNotificationRequired = !pushDelivered;
+  }
 
   await recordAudit({
     farmId: targetFarmId,
     userId: actorScope.userId,
     impersonatedBy: actorScope.impersonatedBy ?? null,
+    impersonationReason: actorScope.impersonationReason ?? null,
     action,
     entity: 'users',
     entityId: targetId,
@@ -772,45 +811,34 @@ async function performCredentialReset(
       target_farm_id: targetFarmId,
       actor_id: actorScope.userId,
       actor_role: actorScope.role,
-      must_change_pin: Boolean(target.must_change_pin)
+      must_change_pin: Boolean(target.must_change_pin),
+      reset_at: resetAt.toISOString(),
+      ...(kind === 'pin' && targetId !== actorScope.userId
+        ? {
+            push_delivered: pushDelivered,
+            manual_notification: manualNotificationRequired,
+            notification_delivery: pushDelivered ? 'in_app_and_push' : 'manual_whatsapp'
+          }
+        : {})
     },
     source: actorScope.role,
     ip: meta.ip,
     userAgent: meta.userAgent
   });
 
-  const actorDoc = await User.findById(effectiveActorId).select('name role').lean();
-
-  // Hostile-owner defense: silent PIN resets on another account are never allowed.
-  if (kind === 'pin' && targetId !== actorScope.userId) {
-    const actorLabel = actorDoc?.name ? `${actorDoc.name} (${actorScope.role})` : actorScope.role;
-    const alertTitle = 'Security alert: Your PIN was reset';
-    const alertBody = `Your AgriBook PIN was reset by ${actorLabel}. Sign in and choose your own new PIN immediately.`;
-    await notify(targetId, {
-      farmId: targetFarmId,
-      type: 'pin_reset_alert',
-      title: alertTitle,
-      body: alertBody,
-      link: '/change-pin'
-    });
-    await sendPushAlertToUser(targetId, {
-      title: alertTitle,
-      body: alertBody,
-      url: '/change-pin',
-      tag: `pin-reset-${targetId}`
-    });
-  }
-
   return {
     id: targetId,
     ...(kind === 'pin' ? { pin_reset: true } : { password_reset: true }),
     must_change_pin: Boolean(target.must_change_pin),
+    push_delivered: pushDelivered,
+    manual_notification_required: manualNotificationRequired,
+    reset_at: resetAt.toISOString(),
     last_reset: {
       action,
       actor_id: effectiveActorId,
       actor_name: actorDoc?.name ?? null,
       actor_role: String(actorDoc?.role ?? actorScope.role),
-      at: new Date().toISOString()
+      at: resetAt.toISOString()
     }
   };
 }

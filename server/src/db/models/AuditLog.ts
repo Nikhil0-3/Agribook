@@ -5,6 +5,7 @@ const auditLogSchema = new Schema(
     farm_id: { type: Schema.Types.ObjectId, ref: 'Farm', default: null, index: true },
     user_id: { type: Schema.Types.ObjectId, ref: 'User', default: null },
     impersonated_by: { type: Schema.Types.ObjectId, ref: 'User', default: null },
+    impersonation_reason: { type: String, default: '' },
     action: { type: String, required: true, trim: true },
     entity: { type: String, required: true, trim: true },
     entity_id: { type: String, default: null },

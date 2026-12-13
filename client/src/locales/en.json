@@ -39,7 +39,8 @@
     "choosePinLabel": "Choose Your 4-Digit PIN",
     "weakPinHint": "Avoid 1234, 0000, repeated digits, sequences, or your birth year.",
     "activateAndSignIn": "Activate & Sign In",
-    "inviteActivatedToast": "Your private PIN is saved"
+    "inviteActivatedToast": "Your private PIN is saved",
+    "lockoutCountdown": "Too many attempts. Locked for {{time}} — unlocks automatically."
   },
   "nav": {
     "dashboard": "Dashboard",
@@ -1822,6 +1823,7 @@
     "revealedPinHint": "Shown once. Share this new PIN with {{name}} — they will be asked to change it on next login.",
     "revealedSelfPinHint": "Your PIN has been updated. All other sessions have been signed out.",
     "revealedPasswordHint": "Shown once. Share this new password securely with {{name}}.",
+    "manualShareRequired": "{{name}} does not have push notifications enabled on their device. Send this reset update on WhatsApp now (logged as manual notification).",
     "copyBtn": "Copy",
     "copiedMsg": "Copied to clipboard",
     "whatsappShareBtn": "Share on WhatsApp",

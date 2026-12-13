@@ -9,6 +9,7 @@ import {
   toLocaleDigits
 } from '../utils/localeFormat.js';
 import { pickLocalizedName } from '../utils/localizedNames.js';
+import { amountToIndianWords } from '../utils/moneyToWords.js';
 import { buildStatementVerifyUrl, generateQrPngBuffer } from '../utils/qr.js';
 import type {
   BankIncomeReport,
@@ -50,6 +51,28 @@ export function formatPdfDate(
   englishNumerals = false
 ): string {
   return formatLocaleDate(value, lang, englishNumerals);
+}
+
+export function formatPdfDateTime(
+  value: Date | string | null | undefined,
+  lang: ReportLang = 'en',
+  englishNumerals = false
+): string {
+  if (!value) return '';
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return '';
+  const formatted = new Intl.DateTimeFormat('en-IN', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: true,
+    timeZone: 'Asia/Kolkata'
+  }).format(d);
+  return lang === 'mr' || lang === 'hi'
+    ? toLocaleDigits(formatted, lang, englishNumerals)
+    : formatted;
 }
 
 export function formatPdfDigits(
@@ -668,12 +691,14 @@ export async function generatePartnerStatementPdfBuffer(
   const isNegative = report.balance_paise < 0;
   doc.rect(MARGIN_PT, y, CONTENT_WIDTH - 80, 62).fill(isNegative ? '#FDF1EE' : '#F4EFE6');
   const closingText = lang === 'mr' ? report.summary_sentence_mr : report.summary_sentence;
+  const ownerAtLabel = formatPdfDateTime(report.partnership.owner_attested_at, lang);
+  const partnerAtLabel = formatPdfDateTime(report.partnership.partner_attested_at, lang);
   const methodSummaryParts = [
     report.partnership.owner_attested_method
-      ? `${labels.farmerShareLabel}: ${report.partnership.owner_attested_method}`
+      ? `${labels.farmerShareLabel}: ${report.partnership.owner_attested_method}${ownerAtLabel ? ` (${ownerAtLabel})` : ''}`
       : '',
     report.partnership.partner_attested_method
-      ? `${labels.partnerShareLabel}: ${report.partnership.partner_attested_method}`
+      ? `${labels.partnerShareLabel}: ${report.partnership.partner_attested_method}${partnerAtLabel ? ` (${partnerAtLabel})` : ''}`
       : ''
   ].filter(Boolean);
   const methodSuffix = methodSummaryParts.length > 0 ? ` (${methodSummaryParts.join(' | ')})` : '';
@@ -695,8 +720,8 @@ export async function generatePartnerStatementPdfBuffer(
     color: isNegative ? '#A8492B' : '#10201A',
     width: CONTENT_WIDTH - 100
   });
-  drawMixedText(doc, attestationLine, MARGIN_PT + 10, y + 40, {
-    size: 8.5,
+  drawMixedText(doc, attestationLine, MARGIN_PT + 10, y + 38, {
+    size: 7.8,
     bold: true,
     color: report.partnership.settlement_status === 'attested' ? '#1F5B3A' : '#A8492B',
     width: CONTENT_WIDTH - 100
@@ -1235,7 +1260,8 @@ export async function generateSettlementReceiptPdfBuffer(
     color: isReversedDir ? '#A8492B' : '#10201A',
     width: CONTENT_WIDTH - 24
   });
-  drawMixedText(doc, `${labels.amountWordsLabel}: ${receipt.amount_words}`, MARGIN_PT + 12, y + 46, {
+  const amountWords = amountToIndianWords(receipt.amount_paise, lang);
+  drawMixedText(doc, `${labels.amountWordsLabel}: ${amountWords}`, MARGIN_PT + 12, y + 46, {
     size: 9.5,
     bold: true,
     color: '#10201A',
@@ -1255,12 +1281,14 @@ export async function generateSettlementReceiptPdfBuffer(
       ? `${receipt.partner_name} -> ${receipt.farmer_name}`
       : `${receipt.farmer_name} -> ${receipt.partner_name}`;
 
+  const ownerReceiptAt = formatPdfDateTime(receipt.owner_attested_at, lang);
+  const partnerReceiptAt = formatPdfDateTime(receipt.partner_attested_at, lang);
   const methodParts = [
     receipt.owner_attested_method
-      ? `${labels.farmerShareLabel}: ${receipt.owner_attested_method}`
+      ? `${labels.farmerShareLabel}: ${receipt.owner_attested_method}${ownerReceiptAt ? ` (${ownerReceiptAt})` : ''}`
       : '',
     receipt.partner_attested_method
-      ? `${labels.partnerShareLabel}: ${receipt.partner_attested_method}`
+      ? `${labels.partnerShareLabel}: ${receipt.partner_attested_method}${partnerReceiptAt ? ` (${partnerReceiptAt})` : ''}`
       : 'pending'
   ].filter(Boolean);
   const attestationMethodText = methodParts.join(' | ') || 'session';

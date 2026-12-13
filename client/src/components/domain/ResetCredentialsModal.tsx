@@ -91,6 +91,7 @@ export function ResetCredentialsModal({
   const [secretValue, setSecretValue] = useState('');
   const [ackText, setAckText] = useState('');
   const [revealedSecret, setRevealedSecret] = useState<string | null>(null);
+  const [manualShareRequired, setManualShareRequired] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
 
   useEffect(() => {
@@ -98,11 +99,13 @@ export function ResetCredentialsModal({
       setSecretValue(mode === 'pin' ? generateRandomPin() : generateRandomPassword());
       setAckText('');
       setRevealedSecret(null);
+      setManualShareRequired(false);
       setErrorMsg('');
     } else {
       setSecretValue('');
       setAckText('');
       setRevealedSecret(null);
+      setManualShareRequired(false);
       setErrorMsg('');
     }
   }, [open, mode, target?.id]);
@@ -122,12 +125,15 @@ export function ResetCredentialsModal({
     try {
       if (mode === 'password') {
         await resetAdminPassword.mutateAsync({ userId: target.id, password: secretValue });
+        setManualShareRequired(false);
         notify.success(t('resetCredentials.passwordSuccessMsg'));
       } else if (endpointMode === 'admin') {
-        await resetAdminPin.mutateAsync({ userId: target.id, pin: trimmedSecret });
+        const res = await resetAdminPin.mutateAsync({ userId: target.id, pin: trimmedSecret });
+        setManualShareRequired(Boolean(res.manual_notification_required));
         notify.success(t('resetCredentials.pinSuccessMsg'));
       } else {
-        await resetAuthPin.mutateAsync({ userId: target.id, pin: trimmedSecret });
+        const res = await resetAuthPin.mutateAsync({ userId: target.id, pin: trimmedSecret });
+        setManualShareRequired(Boolean(res.manual_notification_required));
         notify.success(t('resetCredentials.pinSuccessMsg'));
       }
       setRevealedSecret(mode === 'pin' ? trimmedSecret : secretValue);
@@ -206,6 +212,16 @@ export function ResetCredentialsModal({
               {revealedSecret}
             </div>
           </div>
+
+          {manualShareRequired && !isSelf ? (
+            <div
+              role="status"
+              className="flex items-start gap-2 rounded-[12px] border border-amber-600/30 bg-amber-50 p-3 text-xs text-ink-800"
+            >
+              <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" aria-hidden="true" />
+              <span>{t('resetCredentials.manualShareRequired', { name: target.name })}</span>
+            </div>
+          ) : null}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
             <Button

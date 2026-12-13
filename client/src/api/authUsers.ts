@@ -22,6 +22,9 @@ export interface ResetCredentialResponse {
   pin_reset?: boolean;
   password_reset?: boolean;
   must_change_pin: boolean;
+  push_delivered?: boolean;
+  manual_notification_required?: boolean;
+  reset_at?: string;
   last_reset: LastResetSummary;
 }
 

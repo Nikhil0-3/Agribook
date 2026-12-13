@@ -3,8 +3,9 @@ import { resolveReportLabels, type ReportLang, type ReportLabels } from '../conf
 import { getBrandLogoDataUri } from '../utils/brandAssets.js';
 import { formatLocaleNumber, toLocaleDigits } from '../utils/localeFormat.js';
 import { pickLocalizedName } from '../utils/localizedNames.js';
+import { amountToIndianWords } from '../utils/moneyToWords.js';
 import { buildStatementVerifyUrl, generateQrSvgString } from '../utils/qr.js';
-import { formatPdfDate, formatPdfMoney } from './pdf.service.js';
+import { formatPdfDate, formatPdfDateTime, formatPdfMoney } from './pdf.service.js';
 import type {
   BankIncomeReport,
   BulkAllCyclesReport,
@@ -132,9 +133,6 @@ function wrapPrintDocument(options: {
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>${escapeHtml(options.title)}</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&family=Noto+Sans+Devanagari:wght@400;600;700&display=swap" rel="stylesheet" />
   <style>
     @page { size: A4; margin: 12mm; }
     * { box-sizing: border-box; }
@@ -391,12 +389,14 @@ export async function renderPartnerStatementPrintHtml(
         ? report.summary_sentence_hi
         : report.summary_sentence;
   const closingText = toLocaleDigits(rawClosingText, lang, englishNumerals);
+  const ownerAtLabel = formatPdfDateTime(report.partnership.owner_attested_at, lang, englishNumerals);
+  const partnerAtLabel = formatPdfDateTime(report.partnership.partner_attested_at, lang, englishNumerals);
   const methodSummaryParts = [
     report.partnership.owner_attested_method
-      ? `${labels.farmerShareLabel}: ${report.partnership.owner_attested_method}`
+      ? `${labels.farmerShareLabel}: ${report.partnership.owner_attested_method}${ownerAtLabel ? ` (${ownerAtLabel})` : ''}`
       : '',
     report.partnership.partner_attested_method
-      ? `${labels.partnerShareLabel}: ${report.partnership.partner_attested_method}`
+      ? `${labels.partnerShareLabel}: ${report.partnership.partner_attested_method}${partnerAtLabel ? ` (${partnerAtLabel})` : ''}`
       : ''
   ].filter(Boolean);
   const methodSuffix = methodSummaryParts.length > 0 ? ` (${methodSummaryParts.join(' | ')})` : '';
@@ -1049,6 +1049,8 @@ export function renderSettlementReceiptPrintHtml(
   ].filter(Boolean);
   const attestationMethodText = methodParts.join(' | ') || 'session';
 
+  const amountWords = amountToIndianWords(receipt.amount_paise, lang);
+
   const bodyHtml = [
     renderBannerHtml({
       farmName: receipt.farm?.name ?? APP_NAME,
@@ -1063,7 +1065,7 @@ export function renderSettlementReceiptPrintHtml(
       <div style="font-size:20px;font-weight:700;">${escapeHtml(
         formatPdfMoney(receipt.amount_paise, lang, englishNumerals)
       )}</div>
-      <div style="font-size:12px;margin-top:4px;">${escapeHtml(labels.amountWordsLabel)}: ${escapeHtml(receipt.amount_words)}</div>
+      <div style="font-size:12px;margin-top:4px;">${escapeHtml(labels.amountWordsLabel)}: ${escapeHtml(amountWords)}</div>
       <div style="font-size:12px;margin-top:4px;">${escapeHtml(directionText)}</div>
     </div>`,
     renderTableHtml(

@@ -234,6 +234,7 @@ function getWebAuthnRequestMeta(req: {
 router.get(
   '/webauthn/credentials',
   authenticate,
+  webAuthnLimiter,
   asyncHandler(async (req, res) => {
     const scope = getScope(req);
     const credentials = await listUserWebAuthnCredentials(scope.userId);

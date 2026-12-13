@@ -79,6 +79,10 @@ export const authenticate = asyncHandler(
       typeof decoded.impersonated_by === 'string' && decoded.impersonated_by
         ? decoded.impersonated_by
         : null;
+    const impersonationReason =
+      impersonatedBy && typeof decoded.impersonation_reason === 'string'
+        ? decoded.impersonation_reason
+        : null;
 
     if (impersonatedBy) {
       const impExp =
@@ -162,12 +166,17 @@ export const authenticate = asyncHandler(
       plotIds,
       workerId: role === 'worker' ? userId : null,
       impersonatedBy,
+      impersonationReason,
       sessionId
     };
 
-    runWithAuditContext(impersonatedBy, () => {
-      next();
-    });
+    runWithAuditContext(
+      impersonatedBy,
+      () => {
+        next();
+      },
+      impersonationReason
+    );
   }
 );
 
