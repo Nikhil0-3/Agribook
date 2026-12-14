@@ -834,6 +834,7 @@
     "receivablesEmptyHint": "सभी दर्ज बिक्रियों का पूरा भुगतान हो चुका है।",
     "totalOutstanding": "कुल बकाया",
     "daysOld": "{{days}} दिन पुराना",
+    "reminderMessageLabel": "रिमाइंडर संदेश",
     "whatsappReminder": "WhatsApp याद दिलाना भेजें",
     "age0_15": "०-१५ दिन",
     "age16_30": "१६-३० दिन",
@@ -2241,5 +2242,21 @@
     "speakNowHint": "विवरण और राशि बोलें…",
     "permissionDenied": "आवाज़ से प्रविष्टि के लिए माइक्रोफ़ोन की अनुमति आवश्यक है",
     "retryBtn": "पुनः प्रयास करें"
+  },
+  "assistant": {
+    "askButton": "पूछें",
+    "sheetTitle": "खेत के हिसाब के बारे में पूछें",
+    "sheetSubtitle": "सभी उत्तर आपके दर्ज बहीखाते, फसल चक्र, खर्च और मंडी भाव से दिए जाते हैं।",
+    "suggestionsLabel": "सुझाए गए सवाल",
+    "suggestion1": "रमेश को कितना देना है?",
+    "suggestion2": "फसल का मुनाफा कितना है?",
+    "suggestion3": "पिछले 30 दिनों में कितना खर्च हुआ?",
+    "questionLabel": "आपका सवाल",
+    "questionPlaceholder": "साझेदार बकाया, फसल मुनाफा, खर्च या मंडी भाव के बारे में पूछें...",
+    "submitBtn": "पूछें",
+    "stopBtn": "रोकें",
+    "thinkingLabel": "आपके खेत के रिकॉर्ड जाँच रहा है...",
+    "checkingTool": "खेत के रिकॉर्ड पढ़ रहा है…",
+    "answerLabel": "उत्तर"
   }
 }

@@ -69,6 +69,7 @@ export function VoiceMicButton({
       language: i18n.language,
       onInterim: (text) => setInterimText(text),
       onFinal: (text) => {
+        if (!text.trim()) return;
         onTranscriptFinalRef.current(text);
       },
       onPermissionDenied: () => {

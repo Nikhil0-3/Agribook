@@ -53,6 +53,7 @@ import {
   Sheet,
   SwipeableRow,
   Textarea,
+  VoiceMicButton,
   notify
 } from '../ui';
 import { SyncStatusBadge } from './SyncStatusBadge';
@@ -916,17 +917,29 @@ export function CycleExpensesSection({
           </div>
         }
       >
-        <Input
-          label={t('expensesPage.voidReasonLabel')}
-          placeholder={t('expensesPage.voidReasonPlaceholder')}
-          value={voidReason}
-          onChange={(e) => {
-            setVoidReason(e.target.value);
-            setVoidReasonError('');
-          }}
-          error={voidReasonError}
-          required
-        />
+        <div className="space-y-1.5">
+          <Input
+            label={t('expensesPage.voidReasonLabel')}
+            placeholder={t('expensesPage.voidReasonPlaceholder')}
+            value={voidReason}
+            onChange={(e) => {
+              setVoidReason(e.target.value);
+              setVoidReasonError('');
+            }}
+            error={voidReasonError}
+            required
+          />
+          <VoiceMicButton
+            active={Boolean(voidTarget)}
+            testId="expense-void-reason-voice-mic-btn"
+            onTranscriptFinal={(transcript) => {
+              const trimmed = transcript.trim();
+              if (!trimmed) return;
+              setVoidReason(trimmed);
+              setVoidReasonError('');
+            }}
+          />
+        </div>
       </Modal>
 
       {/* Bill Photo Lightbox Modal */}
@@ -1116,12 +1129,23 @@ export function CycleExpensesSection({
               <strong className="tabular-nums">{formatINR(reverseTarget.amount_paise)}</strong>
             </div>
           ) : null}
-          <Input
-            label={t('expensesPage.reverseReasonLabel')}
-            value={reverseReason}
-            onChange={(e) => setReverseReason(e.target.value)}
-            required
-          />
+          <div className="space-y-1.5">
+            <Input
+              label={t('expensesPage.reverseReasonLabel')}
+              value={reverseReason}
+              onChange={(e) => setReverseReason(e.target.value)}
+              required
+            />
+            <VoiceMicButton
+              active={Boolean(reverseTarget)}
+              testId="expense-reverse-reason-voice-mic-btn"
+              onTranscriptFinal={(transcript) => {
+                const trimmed = transcript.trim();
+                if (!trimmed) return;
+                setReverseReason(trimmed);
+              }}
+            />
+          </div>
         </div>
       </Modal>
 
@@ -1146,12 +1170,23 @@ export function CycleExpensesSection({
           </div>
         }
       >
-        <Input
-          label={t('expensesPage.voidReasonLabel')}
-          value={rejectReason}
-          onChange={(e) => setRejectReason(e.target.value)}
-          required
-        />
+        <div className="space-y-1.5">
+          <Input
+            label={t('expensesPage.voidReasonLabel')}
+            value={rejectReason}
+            onChange={(e) => setRejectReason(e.target.value)}
+            required
+          />
+          <VoiceMicButton
+            active={Boolean(rejectTarget)}
+            testId="expense-reject-reason-voice-mic-btn"
+            onTranscriptFinal={(transcript) => {
+              const trimmed = transcript.trim();
+              if (!trimmed) return;
+              setRejectReason(trimmed);
+            }}
+          />
+        </div>
       </Modal>
 
       {/* Dismiss Expense Anomaly Modal */}

@@ -538,6 +538,7 @@ All `/api/v1/market/*` mandi endpoints return `503 MARKET_NOT_CONFIGURED` when `
 - `GET /api/v1/expenses` & `GET /api/v1/expenses/:id` include any persisted `anomaly` (`status: 'active'`) without on-request computation, and `GET /api/v1/dashboard` returns `attention.unusual_expenses_count`.
 - `GET /api/v1/market/forecast?commodity=&market=` (`authenticated`)
   - Reads persisted 7-day `price_forecasts` and history depth (`days_of_history`, `confidence`). Returns `status: "insufficient_data"` with an empty forecast list when fewer than 60 distinct arrival dates exist.
-  - Attaches a missing `bill_photo_url` + `bill_photo_key` to an existing (including posted) expense on the caller's farm.
+- `POST /api/v1/assistant/ask` (`owner | partner`, 20 req/hr/user, hidden 404 when `ASSISTANT_API_KEY` is empty)
+  - Provider-agnostic farm record Q&A (`ASSISTANT_PROVIDER`: `openai | anthropic | gemini`, `ASSISTANT_API_KEY`) using strictly 5 farm-scoped read-only tools (`getPartnerBalance`, `getCycleProfit`, `getRecentExpenses`, `getMandiPrice`, `getReceivables`), code-verified numeric grounding, expert-consultation refusal on advice questions, `< 3` sentence limit, 15s hard timeout, SSE streaming (`text/event-stream`), and `ASSISTANT_ASK` audit rows (logging question and tools called without full answers).
 - Full Zod schema-derived endpoint & payload catalog: see [docs/api.generated.md](./api.generated.md) (`npm run docs:api`).
 

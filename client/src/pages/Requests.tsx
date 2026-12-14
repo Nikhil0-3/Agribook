@@ -24,6 +24,7 @@ import {
   Modal,
   Select,
   Tabs,
+  VoiceMicButton,
   notify,
   type TabItem
 } from '../components/ui';
@@ -327,12 +328,23 @@ export default function Requests() {
           </>
         }
       >
-        <Input
-          label={t('requests.rejectNoteLabel')}
-          value={rejectNote}
-          onChange={(e) => setRejectNote(e.target.value)}
-          placeholder={t('requests.rejectNotePlaceholder')}
-        />
+        <div className="space-y-1.5">
+          <Input
+            label={t('requests.rejectNoteLabel')}
+            value={rejectNote}
+            onChange={(e) => setRejectNote(e.target.value)}
+            placeholder={t('requests.rejectNotePlaceholder')}
+          />
+          <VoiceMicButton
+            active={Boolean(rejectTarget)}
+            testId="request-reason-voice-mic-btn"
+            onTranscriptFinal={(transcript) => {
+              const trimmed = transcript.trim();
+              if (!trimmed) return;
+              setRejectNote(trimmed);
+            }}
+          />
+        </div>
       </Modal>
 
       <ConfirmDialog

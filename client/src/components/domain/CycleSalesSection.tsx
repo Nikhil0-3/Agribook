@@ -23,6 +23,7 @@ import {
   MoneyInput,
   SectionCard,
   Select,
+  VoiceMicButton,
   notify
 } from '../ui';
 import { SaleEntrySheet } from './SaleEntrySheet';
@@ -397,11 +398,22 @@ export function CycleSalesSection({
               onChange={setReceiptDate}
             />
           </div>
-          <Input
-            label={t('salesPage.receiptRef')}
-            value={receiptRef}
-            onChange={(e) => setReceiptRef(e.target.value)}
-          />
+          <div className="space-y-1.5">
+            <Input
+              label={t('salesPage.receiptRef')}
+              value={receiptRef}
+              onChange={(e) => setReceiptRef(e.target.value)}
+            />
+            <VoiceMicButton
+              active={Boolean(receiptTarget)}
+              testId="cycle-sale-receipt-ref-voice-mic-btn"
+              onTranscriptFinal={(transcript) => {
+                const trimmed = transcript.trim();
+                if (!trimmed) return;
+                setReceiptRef(trimmed);
+              }}
+            />
+          </div>
         </div>
       </Modal>
 
@@ -426,12 +438,23 @@ export function CycleSalesSection({
           </div>
         }
       >
-        <Input
-          label={t('salesPage.voidReason')}
-          value={voidReason}
-          onChange={(e) => setVoidReason(e.target.value)}
-          required
-        />
+        <div className="space-y-1.5">
+          <Input
+            label={t('salesPage.voidReason')}
+            value={voidReason}
+            onChange={(e) => setVoidReason(e.target.value)}
+            required
+          />
+          <VoiceMicButton
+            active={Boolean(voidTarget)}
+            testId="cycle-sale-void-reason-voice-mic-btn"
+            onTranscriptFinal={(transcript) => {
+              const trimmed = transcript.trim();
+              if (!trimmed) return;
+              setVoidReason(trimmed);
+            }}
+          />
+        </div>
       </Modal>
 
       <Modal
@@ -462,12 +485,23 @@ export function CycleSalesSection({
               <strong className="tabular-nums">{formatINR(reverseTarget.net_paise)}</strong>
             </div>
           ) : null}
-          <Input
-            label={t('salesPage.reverseReasonLabel')}
-            value={reverseReason}
-            onChange={(e) => setReverseReason(e.target.value)}
-            required
-          />
+          <div className="space-y-1.5">
+            <Input
+              label={t('salesPage.reverseReasonLabel')}
+              value={reverseReason}
+              onChange={(e) => setReverseReason(e.target.value)}
+              required
+            />
+            <VoiceMicButton
+              active={Boolean(reverseTarget)}
+              testId="cycle-sale-reverse-reason-voice-mic-btn"
+              onTranscriptFinal={(transcript) => {
+                const trimmed = transcript.trim();
+                if (!trimmed) return;
+                setReverseReason(trimmed);
+              }}
+            />
+          </div>
         </div>
       </Modal>
     </div>

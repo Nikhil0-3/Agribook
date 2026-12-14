@@ -41,6 +41,7 @@ import uploadRoutes, { serveFarmScopedUpload } from './routes/uploads.js';
 import { authenticate } from './middleware/auth.js';
 import jobRoutes from './routes/jobs.js';
 import sprayRoutes from './routes/sprays.js';
+import assistantRoutes from './routes/assistant.js';
 import { startExpireRequestsJob, stopExpireRequestsJob } from './jobs/expireRequests.job.js';
 import {
   startOverdueReceivablesJob,
@@ -147,6 +148,7 @@ export function createApp() {
   v1.use('/uploads', uploadRoutes);
   v1.use('/jobs', jobRoutes);
   v1.use('/sprays', sprayRoutes);
+  v1.use('/assistant', assistantRoutes);
   v1.get(
     '/verify/:hash',
     asyncHandler(async (req, res) => {

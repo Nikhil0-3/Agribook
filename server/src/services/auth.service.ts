@@ -2,7 +2,7 @@ import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import mongoose from 'mongoose';
-import { env } from '../config/env.js';
+import { env, getAssistantEnvConfig } from '../config/env.js';
 import { logger } from '../config/logger.js';
 import AuthSession from '../db/models/AuthSession.js';
 import ChangeRequest from '../db/models/ChangeRequest.js';
@@ -81,6 +81,7 @@ export interface SessionResponse {
   pending_requests_count: number;
   market_enabled: boolean;
   weather_api_enabled: boolean;
+  assistant_enabled: boolean;
 }
 
 async function countPendingRequestsForUser(
@@ -257,7 +258,9 @@ export async function issueSessionForUser(
     capabilities,
     pending_requests_count: pendingRequestsCount,
     market_enabled: Boolean(env.APMC_API_KEY && env.APMC_API_KEY.trim()),
-    weather_api_enabled: Boolean(env.WEATHER_API_KEY && env.WEATHER_API_KEY.trim())
+    weather_api_enabled: Boolean(env.WEATHER_API_KEY && env.WEATHER_API_KEY.trim()),
+    assistant_enabled:
+      getAssistantEnvConfig().enabled && (role === 'owner' || role === 'partner')
   };
 }
 
@@ -895,7 +898,9 @@ export async function getAuthContext(userId: string) {
     capabilities,
     pending_requests_count: pendingRequestsCount,
     market_enabled: Boolean(env.APMC_API_KEY && env.APMC_API_KEY.trim()),
-    weather_api_enabled: Boolean(env.WEATHER_API_KEY && env.WEATHER_API_KEY.trim())
+    weather_api_enabled: Boolean(env.WEATHER_API_KEY && env.WEATHER_API_KEY.trim()),
+    assistant_enabled:
+      getAssistantEnvConfig().enabled && (role === 'owner' || role === 'partner')
   };
 }
 

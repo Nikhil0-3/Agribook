@@ -65,6 +65,7 @@ export interface SessionPayload {
   capabilities: Capability[];
   pending_requests_count?: number;
   market_enabled?: boolean;
+  assistant_enabled?: boolean;
 }
 
 export interface ApiErrorShape {
@@ -201,6 +202,7 @@ export interface AuthState {
   needsPin: boolean;
   pendingRequestsCount: number;
   marketEnabled: boolean;
+  assistantEnabled: boolean;
   impersonation: ImpersonationSessionInfo | null;
   farmSuspendedMessage: string | null;
   loading: boolean;
@@ -281,6 +283,7 @@ function applySession(
     needsPin: session.needs_pin,
     pendingRequestsCount: session.pending_requests_count ?? 0,
     marketEnabled: session.market_enabled ?? false,
+    assistantEnabled: session.assistant_enabled ?? false,
     farmSuspendedMessage: null,
     loading: false,
     reconnecting: false,
@@ -307,6 +310,7 @@ function clearSession(set: (partial: Partial<AuthState>) => void): void {
     needsPin: false,
     pendingRequestsCount: 0,
     marketEnabled: false,
+    assistantEnabled: false,
     impersonation: null,
     farmSuspendedMessage: null,
     loading: false,
@@ -327,6 +331,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   needsPin: false,
   pendingRequestsCount: 0,
   marketEnabled: false,
+  assistantEnabled: false,
   impersonation: null,
   farmSuspendedMessage: null,
   loading: Boolean(readStoredRefreshToken()),
@@ -523,6 +528,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
           capabilities: Capability[];
           pending_requests_count?: number;
           market_enabled?: boolean;
+          assistant_enabled?: boolean;
         };
       }>('/auth/me', { headers: { Authorization: `Bearer ${token}` } });
       syncUserLanguage(res.data.data.user);
@@ -531,7 +537,8 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         farm: res.data.data.farm ?? null,
         capabilities: res.data.data.capabilities,
         pendingRequestsCount: res.data.data.pending_requests_count ?? 0,
-        marketEnabled: res.data.data.market_enabled ?? false
+        marketEnabled: res.data.data.market_enabled ?? false,
+        assistantEnabled: res.data.data.assistant_enabled ?? false
       });
     } catch {
       // Ignore background refresh errors

@@ -80,7 +80,14 @@ const envSchema = z.object({
   VAPID_PUBLIC_KEY: z.string().trim().optional().default(''),
   VAPID_PRIVATE_KEY: z.string().trim().optional().default(''),
   VAPID_SUBJECT: z.string().trim().optional().default(`mailto:${APP_SUPPORT_EMAIL}`),
-  WEBAUTHN_RP_ID: z.string().trim().optional().default('')
+  WEBAUTHN_RP_ID: z.string().trim().optional().default(''),
+  ASSISTANT_API_KEY: z.string().trim().optional().default(''),
+  ASSISTANT_PROVIDER: z
+    .enum(['openai', 'anthropic', 'gemini'])
+    .optional()
+    .default('openai'),
+  ASSISTANT_MODEL: z.string().trim().optional().default(''),
+  ASSISTANT_BASE_URL: z.string().trim().optional().default('')
 });
 
 function parseEnv() {
@@ -211,3 +218,49 @@ function parseEnv() {
 
 export const env = parseEnv();
 export type EnvConfig = typeof env;
+
+export type AssistantProvider = 'openai' | 'anthropic' | 'gemini';
+
+export function getAssistantEnvConfig(): {
+  enabled: boolean;
+  apiKey: string;
+  provider: AssistantProvider;
+  model: string;
+  baseUrl: string;
+} {
+  const rawKey =
+    env.NODE_ENV === 'test'
+      ? (process.env.ASSISTANT_API_KEY ?? env.ASSISTANT_API_KEY)
+      : env.ASSISTANT_API_KEY;
+  const apiKey = rawKey.trim();
+
+  const rawProvider = (
+    env.NODE_ENV === 'test'
+      ? (process.env.ASSISTANT_PROVIDER ?? env.ASSISTANT_PROVIDER)
+      : env.ASSISTANT_PROVIDER
+  )
+    .trim()
+    .toLowerCase();
+  const provider: AssistantProvider =
+    rawProvider === 'anthropic' || rawProvider === 'gemini' ? rawProvider : 'openai';
+
+  const model = (
+    env.NODE_ENV === 'test'
+      ? (process.env.ASSISTANT_MODEL ?? env.ASSISTANT_MODEL)
+      : env.ASSISTANT_MODEL
+  ).trim();
+
+  const baseUrl = (
+    env.NODE_ENV === 'test'
+      ? (process.env.ASSISTANT_BASE_URL ?? env.ASSISTANT_BASE_URL)
+      : env.ASSISTANT_BASE_URL
+  ).trim();
+
+  return {
+    enabled: apiKey.length > 0,
+    apiKey,
+    provider,
+    model,
+    baseUrl
+  };
+}

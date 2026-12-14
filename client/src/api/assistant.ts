@@ -1,0 +1,89 @@
+import { ApiClientError, useAuthStore } from '../stores/authStore';
+import { apiClient } from './client';
+
+export type AssistantStreamCallbackEvent =
+  | { type: 'tool'; name: string; args: Record<string, unknown> }
+  | { type: 'delta'; text: string }
+  | { type: 'done'; tools_called: string[]; outcome: string }
+  | { type: 'error'; code: string; message: string };
+
+export async function askAssistantStream(params: {
+  question: string;
+  signal: AbortSignal;
+  onEvent: (event: AssistantStreamCallbackEvent) => void;
+}): Promise<void> {
+  const token = useAuthStore.getState().accessToken;
+  const baseUrl = String(apiClient.defaults.baseURL || '/api/v1').replace(/\/+$/, '');
+  const url = `${baseUrl}/assistant/ask`;
+
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {})
+    },
+    body: JSON.stringify({ question: params.question }),
+    signal: params.signal
+  });
+
+  if (!response.ok) {
+    let code = 'ASSISTANT_ERROR';
+    let message = 'Unable to reach assistant.';
+    let fields: Record<string, string> = {};
+    try {
+      const payload = (await response.json()) as {
+        error?: { code?: string; message?: string; fields?: Record<string, string> };
+      };
+      if (payload?.error?.code) code = payload.error.code;
+      if (payload?.error?.message) message = payload.error.message;
+      if (payload?.error?.fields) fields = payload.error.fields;
+    } catch {
+      // ignore invalid JSON error payload
+    }
+    throw new ApiClientError(code, message, fields, response.status);
+  }
+
+  if (!response.body) {
+    return;
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+
+  const dispatchBlock = (block: string) => {
+    const lines = block.split(/\r?\n/);
+    const dataLines: string[] = [];
+    for (const line of lines) {
+      if (line.startsWith('data:')) {
+        dataLines.push(line.slice(5).trimStart());
+      }
+    }
+    if (dataLines.length === 0) return;
+    try {
+      const parsed = JSON.parse(dataLines.join('\n')) as AssistantStreamCallbackEvent;
+      params.onEvent(parsed);
+    } catch {
+      // Ignore malformed SSE frames
+    }
+  };
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let separatorIndex = buffer.indexOf('\n\n');
+    while (separatorIndex !== -1) {
+      const frame = buffer.slice(0, separatorIndex);
+      buffer = buffer.slice(separatorIndex + 2);
+      if (frame.trim()) {
+        dispatchBlock(frame);
+      }
+      separatorIndex = buffer.indexOf('\n\n');
+    }
+  }
+
+  if (buffer.trim()) {
+    dispatchBlock(buffer);
+  }
+}

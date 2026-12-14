@@ -21,6 +21,7 @@ import {
   Select,
   Stepper,
   Textarea,
+  VoiceMicButton,
   notify
 } from '../components/ui';
 import { cn } from '../lib/cn';
@@ -362,11 +363,21 @@ export default function CreateCycle() {
             />
           </div>
 
-          <Textarea
-            label={t('createCycle.notesLabel')}
-            value={notes}
-            onChange={(e) => setNotes(e.target.value)}
-          />
+          <div className="space-y-1.5">
+            <Textarea
+              label={t('createCycle.notesLabel')}
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+            />
+            <VoiceMicButton
+              testId="cycle-notes-voice-mic-btn"
+              onTranscriptFinal={(transcript) => {
+                const trimmed = transcript.trim();
+                if (!trimmed) return;
+                setNotes(trimmed);
+              }}
+            />
+          </div>
 
           <div className="flex justify-between pt-2">
             <Button variant="secondary" onClick={() => setStep(0)}>

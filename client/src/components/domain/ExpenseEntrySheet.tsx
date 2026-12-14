@@ -957,8 +957,12 @@ export function ExpenseEntrySheet({
             active={open}
             testId="expense-voice-mic-btn"
             onTranscriptFinal={(transcript) => {
-              const parsed = parseSpokenExpenseTranscript(transcript);
-              setDescription(parsed.note);
+              const trimmed = transcript.trim();
+              if (!trimmed) return;
+              const parsed = parseSpokenExpenseTranscript(trimmed);
+              if (parsed.note) {
+                setDescription(parsed.note);
+              }
               if (parsed.amountRupees !== null) {
                 setAmountText(String(parsed.amountRupees));
               }

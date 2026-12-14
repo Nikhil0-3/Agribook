@@ -1,8 +1,9 @@
-import React from 'react';
-import { ArrowRight, Clock, Plus, Sprout, Wallet } from 'lucide-react';
+import React, { useState } from 'react';
+import { ArrowRight, Clock, MessageSquare, Plus, Sprout, Wallet } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { usePartnerMineOverview, useRequests } from '../api/requests';
+import { AssistantSheet } from '../components/domain/AssistantSheet';
 import { PageHeader } from '../components/layout/PageHeader';
 import { Badge, Button, Card, EmptyState, SectionCard, StatCard, UpdatingBadge } from '../components/ui';
 import { formatINR } from '../lib/money';
@@ -12,6 +13,10 @@ export default function PartnerHome() {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const user = useAuthStore((s) => s.user);
+  const assistantEnabled = useAuthStore((s) => s.assistantEnabled);
+  const canShowAssistant =
+    assistantEnabled && (user?.role === 'owner' || user?.role === 'partner');
+  const [assistantOpen, setAssistantOpen] = useState(false);
   const {
     data: overview,
     isLoading,
@@ -39,6 +44,19 @@ export default function PartnerHome() {
       <PageHeader
         title={t('partnerApp.homeTitle', { name: user?.name ?? '' })}
         subtitle={t('partnerApp.homeSubtitle')}
+        action={
+          canShowAssistant ? (
+            <Button
+              variant="secondary"
+              size="sm"
+              data-testid="dashboard-ask-btn"
+              leftIcon={<MessageSquare className="w-4 h-4 text-brand-700" aria-hidden="true" />}
+              onClick={() => setAssistantOpen(true)}
+            >
+              {t('assistant.askButton')}
+            </Button>
+          ) : undefined
+        }
       />
 
       {isLoading || (!overview && isFetching) ? (
@@ -261,6 +279,9 @@ export default function PartnerHome() {
           </SectionCard>
         </>
       )}
+      {canShowAssistant ? (
+        <AssistantSheet open={assistantOpen} onClose={() => setAssistantOpen(false)} />
+      ) : null}
     </div>
   );
 }

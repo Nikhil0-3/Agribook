@@ -342,12 +342,23 @@ export function SaleEntrySheet({
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <Input
-            label={t('salesPage.buyerName')}
-            placeholder={t('salesPage.buyerPlaceholder')}
-            value={buyerName}
-            onChange={(e) => setBuyerName(e.target.value)}
-          />
+          <div className="space-y-1.5">
+            <Input
+              label={t('salesPage.buyerName')}
+              placeholder={t('salesPage.buyerPlaceholder')}
+              value={buyerName}
+              onChange={(e) => setBuyerName(e.target.value)}
+            />
+            <VoiceMicButton
+              active={open}
+              testId="sale-buyer-voice-mic-btn"
+              onTranscriptFinal={(transcript) => {
+                const trimmed = transcript.trim();
+                if (!trimmed) return;
+                setBuyerName(trimmed);
+              }}
+            />
+          </div>
           <Select
             label={t('salesPage.buyerType')}
             value={buyerType}
@@ -475,8 +486,10 @@ export function SaleEntrySheet({
                   active={open}
                   testId={`sale-voice-mic-btn-${idx}`}
                   onTranscriptFinal={(transcript) => {
+                    const trimmed = transcript.trim();
+                    if (!trimmed) return;
                     setDeductions((prev) =>
-                      prev.map((d, i) => (i === idx ? { ...d, note: transcript } : d))
+                      prev.map((d, i) => (i === idx ? { ...d, note: trimmed } : d))
                     );
                   }}
                 />

@@ -12,6 +12,7 @@ import {
   Modal,
   MoneyInput,
   Select,
+  VoiceMicButton,
   notify
 } from '../ui';
 
@@ -204,11 +205,22 @@ export function PayWorkerSheet({ open, onClose, worker }: PayWorkerSheetProps) {
             />
           </div>
 
-          <Input
-            label={t('workersPage.payNotes')}
-            value={notes}
-            onChange={(e) => setNotes(e.target.value)}
-          />
+          <div className="space-y-1.5">
+            <Input
+              label={t('workersPage.payNotes')}
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+            />
+            <VoiceMicButton
+              active={open && receiptPaidPaise === null}
+              testId="pay-worker-notes-voice-mic-btn"
+              onTranscriptFinal={(transcript) => {
+                const trimmed = transcript.trim();
+                if (!trimmed) return;
+                setNotes(trimmed);
+              }}
+            />
+          </div>
         </form>
       )}
     </Modal>

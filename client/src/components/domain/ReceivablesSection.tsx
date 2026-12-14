@@ -19,7 +19,9 @@ import {
   Modal,
   MoneyInput,
   Select,
+  Textarea,
   UpdatingBadge,
+  VoiceMicButton,
   notify
 } from '../ui';
 
@@ -51,6 +53,7 @@ export function ReceivablesSection() {
   const [mode, setMode] = useState<'cash' | 'upi' | 'bank'>('cash');
   const [receivedOn, setReceivedOn] = useState(todayYmd);
   const [refNote, setRefNote] = useState('');
+  const [reminderOverrides, setReminderOverrides] = useState<Record<string, string>>({});
 
   const handleSave = async () => {
     if (!receiptSale || !amountPaise || amountPaise <= 0) return;
@@ -169,10 +172,11 @@ export function ReceivablesSection() {
       </Card>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        {data.buyers.map((buyer) => {
-          const reminderText = `नमस्कार ${buyer.buyer_name}, कृषी मालाचे ${formatINR(
+        {data.buyers.map((buyer, buyerIdx) => {
+          const defaultReminderText = `नमस्कार ${buyer.buyer_name}, कृषी मालाचे ${formatINR(
             buyer.outstanding_paise
           )} रुपये येणे बाकी आहेत (${buyer.oldest_age_days} दिवसांपासून). कृपया पेमेंट करावे.`;
+          const reminderText = reminderOverrides[buyer.buyer_name] ?? defaultReminderText;
           const waUrl = `https://wa.me/?text=${encodeURIComponent(reminderText)}`;
 
           return (
@@ -234,15 +238,41 @@ export function ReceivablesSection() {
                 ))}
               </div>
 
-              <a href={waUrl} target="_blank" rel="noreferrer" className="block">
-                <Button
-                  variant="secondary"
-                  fullWidth
-                  leftIcon={<MessageCircle className="w-4 h-4 text-brand-700" aria-hidden="true" />}
-                >
-                  {t('salesPage.whatsappReminder')}
-                </Button>
-              </a>
+              <div className="space-y-2 pt-2 border-t border-sand-200">
+                <div className="space-y-1.5">
+                  <Textarea
+                    label={t('salesPage.reminderMessageLabel')}
+                    rows={2}
+                    value={reminderText}
+                    onChange={(e) =>
+                      setReminderOverrides((prev) => ({
+                        ...prev,
+                        [buyer.buyer_name]: e.target.value
+                      }))
+                    }
+                  />
+                  <VoiceMicButton
+                    testId={`receivable-reminder-voice-mic-btn-${buyerIdx}`}
+                    onTranscriptFinal={(transcript) => {
+                      const trimmed = transcript.trim();
+                      if (!trimmed) return;
+                      setReminderOverrides((prev) => ({
+                        ...prev,
+                        [buyer.buyer_name]: trimmed
+                      }));
+                    }}
+                  />
+                </div>
+                <a href={waUrl} target="_blank" rel="noreferrer" className="block">
+                  <Button
+                    variant="secondary"
+                    fullWidth
+                    leftIcon={<MessageCircle className="w-4 h-4 text-brand-700" aria-hidden="true" />}
+                  >
+                    {t('salesPage.whatsappReminder')}
+                  </Button>
+                </a>
+              </div>
             </Card>
           );
         })}
@@ -298,11 +328,22 @@ export function ReceivablesSection() {
               onChange={setReceivedOn}
             />
           </div>
-          <Input
-            label={t('salesPage.receiptRef')}
-            value={refNote}
-            onChange={(e) => setRefNote(e.target.value)}
-          />
+          <div className="space-y-1.5">
+            <Input
+              label={t('salesPage.receiptRef')}
+              value={refNote}
+              onChange={(e) => setRefNote(e.target.value)}
+            />
+            <VoiceMicButton
+              active={Boolean(receiptSale)}
+              testId="receivable-ref-voice-mic-btn"
+              onTranscriptFinal={(transcript) => {
+                const trimmed = transcript.trim();
+                if (!trimmed) return;
+                setRefNote(trimmed);
+              }}
+            />
+          </div>
         </div>
       </Modal>
     </div>

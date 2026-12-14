@@ -834,6 +834,7 @@
     "receivablesEmptyHint": "सर्व नोंदवलेल्या विक्रीचे पैसे पूर्ण जमा झाले आहेत.",
     "totalOutstanding": "एकूण येणे बाकी",
     "daysOld": "{{days}} दिवस थकीत",
+    "reminderMessageLabel": "आठवणीचा संदेश",
     "whatsappReminder": "WhatsApp आठवण पाठवा",
     "age0_15": "०-१५ दि",
     "age16_30": "१६-३० दि",
@@ -2241,5 +2242,21 @@
     "speakNowHint": "तपशील आणि रक्कम बोला…",
     "permissionDenied": "आवाजाने नोंदणीसाठी मायक्रोफोनची परवानगी आवश्यक आहे",
     "retryBtn": "पुन्हा प्रयत्न करा"
+  },
+  "assistant": {
+    "askButton": "विचारा",
+    "sheetTitle": "शेताचा हिशोब विचारा",
+    "sheetSubtitle": "सर्व उत्तरे तुमच्या शेतातील खातेवही, पीक हंगाम, खर्च आणि बाजारभावावरून दिली जातात.",
+    "suggestionsLabel": "सुचवलेले प्रश्न",
+    "suggestion1": "रमेशला किती द्यायचे?",
+    "suggestion2": "पीक नफा किती?",
+    "suggestion3": "मागील ३० दिवसांत किती खर्च झाला?",
+    "questionLabel": "तुमचा प्रश्न",
+    "questionPlaceholder": "भागीदार हिशोब, पीक नफा, खर्च किंवा बाजारभावाबद्दल विचारा...",
+    "submitBtn": "विचारा",
+    "stopBtn": "थांबवा",
+    "thinkingLabel": "तुमच्या शेतातील नोंदी तपासत आहे...",
+    "checkingTool": "शेताच्या नोंदी वाचत आहे…",
+    "answerLabel": "उत्तर"
   }
 }

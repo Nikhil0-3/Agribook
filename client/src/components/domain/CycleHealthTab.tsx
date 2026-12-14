@@ -13,6 +13,7 @@ import {
   Input,
   Modal,
   SectionCard,
+  VoiceMicButton,
   notify
 } from '../ui';
 
@@ -277,13 +278,24 @@ export function CycleHealthTab({ cycleId, plotId = null, isSettled = false }: Cy
           <div className="text-xs text-brand-700 font-medium">
             {t('cropHealth.safeDatePreview', { date: previewSafeDate })}
           </div>
-          <Input
-            label={t('cropHealth.chemicalLabel')}
-            placeholder={t('cropHealth.chemicalPlaceholder')}
-            value={chemicalName}
-            onChange={(e) => setChemicalName(e.target.value)}
-            required
-          />
+          <div className="space-y-1.5">
+            <Input
+              label={t('cropHealth.chemicalLabel')}
+              placeholder={t('cropHealth.chemicalPlaceholder')}
+              value={chemicalName}
+              onChange={(e) => setChemicalName(e.target.value)}
+              required
+            />
+            <VoiceMicButton
+              active={createOpen}
+              testId="spray-chemical-voice-mic-btn"
+              onTranscriptFinal={(transcript) => {
+                const trimmed = transcript.trim();
+                if (!trimmed) return;
+                setChemicalName(trimmed);
+              }}
+            />
+          </div>
           <div className="grid grid-cols-3 gap-2">
             <Input
               label={t('cropHealth.doseLabel')}
@@ -311,11 +323,22 @@ export function CycleHealthTab({ cycleId, plotId = null, isSettled = false }: Cy
             value={appliedBy}
             onChange={(e) => setAppliedBy(e.target.value)}
           />
-          <Input
-            label={t('cropHealth.notesLabel')}
-            value={notes}
-            onChange={(e) => setNotes(e.target.value)}
-          />
+          <div className="space-y-1.5">
+            <Input
+              label={t('cropHealth.notesLabel')}
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+            />
+            <VoiceMicButton
+              active={createOpen}
+              testId="spray-notes-voice-mic-btn"
+              onTranscriptFinal={(transcript) => {
+                const trimmed = transcript.trim();
+                if (!trimmed) return;
+                setNotes(trimmed);
+              }}
+            />
+          </div>
           <div className="flex justify-end gap-2">
             <Button variant="ghost" onClick={() => setCreateOpen(false)}>
               {t('ui.cancel')}

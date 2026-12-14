@@ -7,6 +7,7 @@ const FIFTEEN_MINUTES_MS = 15 * 60 * 1000;
 const ONE_HOUR_MS = 60 * 60 * 1000;
 const RESET_MAX_PER_HOUR = 10;
 const WEBAUTHN_MAX_PER_WINDOW = 20;
+const ASSISTANT_MAX_PER_HOUR = 20;
 
 function computeRemainingSeconds(req: Request, fallbackMs: number): number {
   const resetTime = (req as Request & { rateLimit?: { resetTime?: Date } }).rateLimit?.resetTime;
@@ -109,6 +110,29 @@ export const resetLimiter = rateLimit({
       429,
       'RATE_LIMITED',
       `Too many credential reset attempts. Please try again in ${waitMinutes} minute${waitMinutes === 1 ? '' : 's'}.`,
+      { retry_after_seconds: String(remainingSeconds) }
+    );
+  }
+});
+
+export const assistantLimiter = rateLimit({
+  windowMs: ONE_HOUR_MS,
+  limit: ASSISTANT_MAX_PER_HOUR,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  keyGenerator: (req: Request) => {
+    const actorId = req.scope?.userId?.trim();
+    if (actorId) return `assistant:${actorId}`;
+    return `assistant:ip:${ipKeyGenerator(req.ip ?? 'unknown')}`;
+  },
+  handler: (req: Request, res: Response) => {
+    const remainingSeconds = computeRemainingSeconds(req, ONE_HOUR_MS);
+    res.setHeader('Retry-After', String(remainingSeconds));
+    fail(
+      res,
+      429,
+      'RATE_LIMITED',
+      `Assistant rate limit reached (20 questions per hour). Please try again in ${remainingSeconds} seconds.`,
       { retry_after_seconds: String(remainingSeconds) }
     );
   }

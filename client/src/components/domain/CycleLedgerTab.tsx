@@ -38,6 +38,7 @@ import {
   StatCard,
   Table,
   UpdatingBadge,
+  VoiceMicButton,
   notify,
   type TableColumn
 } from '../ui';
@@ -585,11 +586,22 @@ function PartnershipLedgerView({ statement, cycleId, isSettled }: PartnershipLed
               onChange={setAdvDate}
             />
           </div>
-          <Input
-            label={t('ledger.advanceNoteLabel')}
-            value={advNote}
-            onChange={(e) => setAdvNote(e.target.value)}
-          />
+          <div className="space-y-1.5">
+            <Input
+              label={t('ledger.advanceNoteLabel')}
+              value={advNote}
+              onChange={(e) => setAdvNote(e.target.value)}
+            />
+            <VoiceMicButton
+              active={advanceOpen}
+              testId="partner-advance-note-voice-mic-btn"
+              onTranscriptFinal={(transcript) => {
+                const trimmed = transcript.trim();
+                if (!trimmed) return;
+                setAdvNote(trimmed);
+              }}
+            />
+          </div>
         </div>
       </Modal>
 
@@ -712,11 +724,22 @@ function PartnershipLedgerView({ statement, cycleId, isSettled }: PartnershipLed
               onChange={setSettleDate}
             />
           </div>
-          <Input
-            label={t('ledger.settleNoteLabel')}
-            value={settleNote}
-            onChange={(e) => setSettleNote(e.target.value)}
-          />
+          <div className="space-y-1.5">
+            <Input
+              label={t('ledger.settleNoteLabel')}
+              value={settleNote}
+              onChange={(e) => setSettleNote(e.target.value)}
+            />
+            <VoiceMicButton
+              active={settleOpen}
+              testId="partner-settle-note-voice-mic-btn"
+              onTranscriptFinal={(transcript) => {
+                const trimmed = transcript.trim();
+                if (!trimmed) return;
+                setSettleNote(trimmed);
+              }}
+            />
+          </div>
           {typedSettlePaise > 0 ? (
             <Input
               label={t('ledger.settleTypeAmountLabel', { amount: expectedSettleRupees })}
