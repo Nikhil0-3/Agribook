@@ -73,6 +73,7 @@ export interface DashboardPhiBlockItem {
 export interface DashboardAttention {
   pending_requests_count: number;
   draft_attendance_count: number;
+  unusual_expenses_count: number;
   phi_blocks: DashboardPhiBlockItem[];
   market_status: {
     is_configured: boolean;
@@ -282,6 +283,7 @@ function validateDashboardPayload(raw: unknown): DashboardData {
     attention: {
       pending_requests_count: Number(rawAttention.pending_requests_count ?? 0),
       draft_attendance_count: Number(rawAttention.draft_attendance_count ?? 0),
+      unusual_expenses_count: Number(rawAttention.unusual_expenses_count ?? 0),
       phi_blocks: phiBlocks,
       market_status: {
         is_configured: Boolean(rawMarketStatus.is_configured),

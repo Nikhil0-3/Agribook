@@ -462,9 +462,9 @@ All `/api/v1/market/*` mandi endpoints return `503 MARKET_NOT_CONFIGURED` when `
 ## Uploads, Jobs & Health Probes
 
 - `POST /api/v1/uploads` (`authenticated`)
-  - Uploads a bill, receipt, or crop photo (`multipart/form-data` `file` or JSON `{ data_url, kind }`) to the configured `UPLOAD_DRIVER` (`local` or `s3`-compatible R2/B2/S3) and returns `{ url, key, driver, content_type, size_bytes }`. Always stores and returns a reachable `http(s)://` public URL (never a local filesystem path).
+  - Uploads a bill, receipt, or crop photo (`multipart/form-data` `file` or JSON `{ data_url, kind }`) to the configured `UPLOAD_DRIVER` (`local` or `s3`-compatible R2/B2/S3) and returns `{ url, key, driver, content_type, size_bytes }`. Returns relative `/api/v1/uploads/<farmId>/<kind>/<filename>` when `UPLOAD_PUBLIC_BASE_URL` is empty, or an absolute URL when `UPLOAD_PUBLIC_BASE_URL` / S3 is configured (never a local filesystem path).
 - `POST /api/v1/jobs/run/:job` (`x-job-secret: <JOB_SECRET>` or `Authorization: Bearer <JOB_SECRET>`)
-  - Enqueues a background maintenance job (`mandi-sync`, `mandi-retention`, `expire-requests`, `overdue-receivables`, `monthly-summary`, `daily-expense-reminder`, `balance-assert`) with an atomic MongoDB lock and returns `202` `{ run_id, job, accepted_at }` immediately. Concurrent runs of the same job return `409 JOB_ALREADY_RUNNING` with the active `run_id`; locks older than 30 minutes automatically expire (`status: "failed"`, `error: "stale lock expired"`).
+  - Enqueues a background maintenance job (`mandi-sync`, `mandi-retention`, `expire-requests`, `overdue-receivables`, `monthly-summary`, `daily-expense-reminder`, `balance-assert`, `anomaly-scan`) with an atomic MongoDB lock and returns `202` `{ run_id, job, accepted_at }` immediately. Concurrent runs of the same job return `409 JOB_ALREADY_RUNNING` with the active `run_id`; locks older than 30 minutes automatically expire (`status: "failed"`, `error: "stale lock expired"`).
 - `GET /api/v1/jobs/runs/:id` & `GET /api/v1/jobs/runs?limit=20` (`x-job-secret` or `Authorization: Bearer`)
   - Returns job run status (`queued | running | succeeded | failed`), timestamps (`accepted_at`, `started_at`, `finished_at`, `duration_ms`), and `summary` or `error`.
 - `npm run storage:check`
@@ -521,7 +521,7 @@ All `/api/v1/market/*` mandi endpoints return `503 MARKET_NOT_CONFIGURED` when `
 - `GET /api/v1/notifications/preferences` & `PATCH /api/v1/notifications/preferences` (`authenticated`)
   - Reads and updates per-channel (`in_app`, `push`, `whatsapp_share`) and per-event (`partner_requests`, `settlements`, `daily_reminder`, `overdue_receivables`, `mandi_alerts`) notification settings.
 - `GET /api/v1/farms/current/operations/jobs` & `GET /api/v1/jobs/status` (`owner | superadmin`)
-  - Returns last status, run timestamps, duration (`duration_ms`), summary, and errors across all seven `SUPPORTED_JOBS`.
+  - Returns last status, run timestamps, duration (`duration_ms`), summary, and errors across all eight `SUPPORTED_JOBS`.
 - `GET /api/v1/farms/current/operations/health` (`owner | superadmin`)
   - Returns MongoDB connectivity & ping latency (`db_latency_ms`), server uptime, version, all 7 job status summaries, 30-day rotating log retention stats, and recent errors.
 - Reference data endpoints (`/api/v1/crops/master`, `/api/v1/partnerships/template`, `/api/v1/market/commodities`, `/api/v1/market/commodities-master`, `/api/v1/market/districts`) include `Cache-Control: private, max-age=1800`.
@@ -530,5 +530,12 @@ All `/api/v1/market/*` mandi endpoints return `503 MARKET_NOT_CONFIGURED` when `
 
 - `GET /api/v1/farms/current/research-export` (`owner | superadmin`)
   - Exports an anonymised JSON dataset (`cycles`, `expenses`, `sales`, `attendance`, `worker_payments`, `operations_log`) with all names, phones, buyer names, vehicle numbers, notes, IPs, and user agents removed and identifiers replaced with salted SHA-256 hashes; logs `RESEARCH_EXPORT` in `audit_logs`.
+- `POST /api/v1/uploads` & `GET /api/v1/uploads/:farmId/:kind/:filename` (`authenticated`)
+  - Uploads bill/receipt/crop photos (`multipart` or `data_url`) and serves them only to users of the owning farm (cross-farm requests return HTTP `404`).
+- `POST /api/v1/expenses/:id/photo` (`expense.write`)
+- `POST /api/v1/expenses/:id/anomaly/dismiss` (`owner | superadmin`)
+  - Dismisses an active statistical anomaly flag on an expense with `{ reason }` (`DISMISS_EXPENSE_ANOMALY` audit row). Dismissed expenses are never flagged again by `anomaly-scan`.
+- `GET /api/v1/expenses` & `GET /api/v1/expenses/:id` include any persisted `anomaly` (`status: 'active'`) without on-request computation, and `GET /api/v1/dashboard` returns `attention.unusual_expenses_count`.
+  - Attaches a missing `bill_photo_url` + `bill_photo_key` to an existing (including posted) expense on the caller's farm.
 - Full Zod schema-derived endpoint & payload catalog: see [docs/api.generated.md](./api.generated.md) (`npm run docs:api`).
 

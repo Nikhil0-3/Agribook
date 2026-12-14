@@ -219,6 +219,7 @@ export default function Dashboard() {
 
   const pendingCount = Math.max(authMe.pending_requests_count, attention.pending_requests_count);
   const draftAttendanceCount = attention.draft_attendance_count;
+  const unusualExpensesCount = attention.unusual_expenses_count ?? 0;
   const phiBlocks = attention.phi_blocks;
   const noPricesSynced = attention.market_status.no_prices_synced_today;
 
@@ -325,6 +326,19 @@ export default function Dashboard() {
       label: t('dashboardPage.draftAttendanceTitle', { count: draftAttendanceCount }),
       detail: t('dashboardPage.reviewAttendanceBtn'),
       to: withSeason('/attendance')
+    });
+  }
+
+  if (unusualExpensesCount > 0) {
+    attentionItems.push({
+      key: 'unusual-expenses',
+      tone: 'warning',
+      label:
+        unusualExpensesCount === 1
+          ? t('dashboardPage.unusualExpensesTitleSingle')
+          : t('dashboardPage.unusualExpensesTitle', { count: unusualExpensesCount }),
+      detail: t('dashboardPage.unusualExpensesAction'),
+      to: withSeason('/expenses')
     });
   }
 

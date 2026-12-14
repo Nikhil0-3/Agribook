@@ -263,6 +263,7 @@ Generated from Mongoose models in `server/src/db/models/`. Every collection uses
 | `payment_ref` | String | default: "" |
 | `bill_no` | String | default: "" |
 | `bill_photo_url` | String | default: "" |
+| `bill_photo_key` | String | default: "" |
 | `expense_date` | Date | required |
 | `crop_year` | Number | optional; computed from `expense_date` and farm `orchard_year_start_month` |
 | `is_labour` | Boolean | default: false |
@@ -1018,3 +1019,33 @@ Generated from Mongoose models in `server/src/db/models/`. Every collection uses
 **Indexes:**
 - `{"user_id":1,"created_at":-1}` ({"background":true})
 - `{"created_at":1}` ({"expireAfterSeconds":31536000,"background":true})
+
+## 36. `expense_anomalies`
+
+**Purpose:** Advisory statistical anomaly flags computed by the nightly `anomaly-scan` job from settled crop-cycle IQR distributions per `(crop, expense_category, area_unit)`. Never blocks writes or recomputes on read.
+
+| Field | Type | Constraints / Default |
+| --- | --- | --- |
+| `farm_id` | ObjectId | required; ref: Farm; indexed |
+| `expense_id` | ObjectId | required; ref: Expense |
+| `cycle_id` | ObjectId | required; ref: CropCycle |
+| `category_id` | ObjectId | required; ref: ExpenseCategory |
+| `crop_key` | String | required |
+| `area_unit` | String | required; enum: [guntha, acre, hectare] |
+| `direction` | String | required; enum: [high, low] |
+| `reason` | String | required |
+| `expected_range_paise` | Object | `{ min: Number, max: Number }` |
+| `actual_paise` | Number | required |
+| `closed_cycles_count` | Number | required (>= 6) |
+| `status` | String | enum: [active, dismissed]; default: "active" |
+| `computed_at` | Date | required |
+| `dismissed_at` | Date | default: null |
+| `dismissed_by` | ObjectId | ref: User; default: null |
+| `dismissal_reason` | String | default: "" |
+| `_id` | ObjectId | - |
+| `created_at` | Date | - |
+| `updated_at` | Date | - |
+
+**Indexes:**
+- `{"farm_id":1,"expense_id":1}` ({"unique":true,"background":true})
+- `{"farm_id":1,"status":1,"computed_at":-1}` ({"background":true})

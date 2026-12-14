@@ -41,6 +41,19 @@ export interface DuplicateWarningInfo {
   message: string;
 }
 
+export interface ExpenseAnomalyInfo {
+  id: string;
+  expense_id: string;
+  cycle_id: string;
+  direction: 'high' | 'low';
+  reason: string;
+  expected_range_paise: { min: number; max: number };
+  actual_paise: number;
+  closed_cycles_count: number;
+  status: 'active' | 'dismissed';
+  computed_at: string;
+}
+
 export interface ExpenseItem {
   id: string;
   farm_id: string;
@@ -59,6 +72,7 @@ export interface ExpenseItem {
   paid_from: 'cash' | 'bank' | 'upi' | 'credit';
   bill_no: string;
   bill_photo_url: string;
+  bill_photo_key?: string;
   expense_date: string;
   is_labour: boolean;
   replaces_expense_id: string | null;
@@ -83,6 +97,7 @@ export interface ExpenseItem {
   reversed_by_id?: string | null;
   reversal_reason?: string;
   duplicate_warning?: DuplicateWarningInfo | null;
+  anomaly?: ExpenseAnomalyInfo | null;
   allocations: ExpenseAllocationItem[];
 }
 
@@ -107,6 +122,7 @@ export interface CreateExpensePayload {
   paid_from?: 'cash' | 'bank' | 'upi' | 'credit';
   bill_no?: string;
   bill_photo_url?: string;
+  bill_photo_key?: string;
   expense_date: string;
 }
 
@@ -289,6 +305,48 @@ export interface UpdateExpensePatch extends Partial<CreateExpensePayload> {
   expected_updated_at?: string;
   force_overwrite?: boolean;
   conflict_loser_snapshot?: Record<string, unknown>;
+}
+
+export function useAttachExpensePhoto() {
+  const queryClient = useQueryClient();
+  const refreshAuthContext = useAuthStore((s) => s.refreshAuthContext);
+  return useMutation({
+    mutationFn: async (params: {
+      expenseId: string;
+      cycleId?: string;
+      bill_photo_url: string;
+      bill_photo_key?: string;
+    }) => {
+      const res = await apiClient.post<ApiEnvelope<ExpenseItem>>(
+        `/expenses/${params.expenseId}/photo`,
+        {
+          bill_photo_url: params.bill_photo_url,
+          bill_photo_key: params.bill_photo_key ?? ''
+        }
+      );
+      return res.data.data;
+    },
+    onSuccess: async (_data, variables) => {
+      await invalidateExpenseAndLedgerQueries(queryClient, refreshAuthContext, variables.cycleId);
+    }
+  });
+}
+
+export function useDismissExpenseAnomaly() {
+  const queryClient = useQueryClient();
+  const refreshAuthContext = useAuthStore((s) => s.refreshAuthContext);
+  return useMutation({
+    mutationFn: async (params: { expenseId: string; cycleId?: string; reason: string }) => {
+      const res = await apiClient.post<ApiEnvelope<ExpenseAnomalyInfo>>(
+        `/expenses/${params.expenseId}/anomaly/dismiss`,
+        { reason: params.reason }
+      );
+      return res.data.data;
+    },
+    onSuccess: async (_data, variables) => {
+      await invalidateExpenseAndLedgerQueries(queryClient, refreshAuthContext, variables.cycleId);
+    }
+  });
 }
 
 export function useUpdateExpense() {

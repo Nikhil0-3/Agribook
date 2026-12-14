@@ -5,6 +5,7 @@ import ChangeRequest from '../db/models/ChangeRequest.js';
 import Crop from '../db/models/Crop.js';
 import CropCycle from '../db/models/CropCycle.js';
 import Expense from '../db/models/Expense.js';
+import ExpenseAnomaly from '../db/models/ExpenseAnomaly.js';
 import MandiPrice from '../db/models/MandiPrice.js';
 import MarketSyncRun from '../db/models/MarketSyncRun.js';
 import PartnerLedger from '../db/models/PartnerLedger.js';
@@ -165,7 +166,8 @@ export async function getDashboardSummary(req: Request) {
     activeSprayDocs,
     latestSyncRun,
     latestSyncedAt,
-    latestPriceDoc
+    latestPriceDoc,
+    unusualExpensesCount
   ] = await Promise.all([
     ownOnly(req, scoped(Plot, req).where({ is_active: { $ne: false } }), 'plot').countDocuments(),
     scoped(User, req).where({ role: 'worker', is_active: true }).countDocuments(),
@@ -294,7 +296,8 @@ export async function getDashboardSummary(req: Request) {
       .lean(),
     MarketSyncRun.findOne().sort({ started_at: -1 }).lean(),
     getLatestSucceededSyncAt(),
-    MandiPrice.findOne().sort({ arrival_date: -1 }).select('arrival_date').lean()
+    MandiPrice.findOne().sort({ arrival_date: -1 }).select('arrival_date').lean(),
+    ExpenseAnomaly.countDocuments({ ...farmMatch, ...cycleMatch, status: 'active' })
   ]);
 
   const expenseFacet = expenseFacetRows[0] ?? {
@@ -533,6 +536,7 @@ export async function getDashboardSummary(req: Request) {
     attention: {
       pending_requests_count: pendingRequestsCount,
       draft_attendance_count: draftAttendanceCount,
+      unusual_expenses_count: unusualExpensesCount,
       phi_blocks: phiBlocks,
       market_status: {
         is_configured: marketConfigured,

@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   CheckCircle2,
   Edit3,
   FileSpreadsheet,
@@ -13,8 +14,10 @@ import {
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import {
+  useAttachExpensePhoto,
   useCommitExpenseCsvImport,
   useConfirmPendingExpense,
+  useDismissExpenseAnomaly,
   useExpenses,
   usePreviewExpenseCsvImport,
   useRejectPendingExpense,
@@ -24,6 +27,7 @@ import {
   type ExpenseFilterParams,
   type ExpenseItem
 } from '../../api/expensesAndLedger';
+import { uploadCompressedPhotoAsset } from '../../api/uploads';
 import { useSplitRuleTemplate } from '../../api/partnerships';
 import { useCycles } from '../../api/plotsAndCycles';
 import { useCapability } from '../../hooks/useCapability';
@@ -32,8 +36,9 @@ import { pickLocalizedName } from '../../lib/localizedNames';
 import { formatINR } from '../../lib/money';
 import { useSeasonFilter } from '../../lib/season';
 import { useAuthStore } from '../../stores/authStore';
-import { useOfflineStore } from '../../stores/offlineStore';
+import { useOfflineStore, type FailedPhotoUpload } from '../../stores/offlineStore';
 import {
+  AuthImage,
   Badge,
   Button,
   Card,
@@ -115,10 +120,61 @@ export function CycleExpensesSection({
   const rejectMutation = useRejectPendingExpense();
   const previewCsvMutation = usePreviewExpenseCsvImport();
   const commitCsvMutation = useCommitExpenseCsvImport();
+  const attachPhotoMutation = useAttachExpensePhoto();
+  const dismissAnomalyMutation = useDismissExpenseAnomaly();
   const outboxItems = useOfflineStore((s) => s.outboxItems);
+  const failedPhotoUploads = useOfflineStore((s) => s.failedPhotoUploads);
+  const clearFailedPhotoUpload = useOfflineStore((s) => s.clearFailedPhotoUpload);
 
   const [pendingDeleteIds, setPendingDeleteIds] = useState<string[]>([]);
   const [photoPreviewUrl, setPhotoPreviewUrl] = useState<string | null>(null);
+  const [detailTarget, setDetailTarget] = useState<ExpenseItem | null>(null);
+  const [retryingPhotoId, setRetryingPhotoId] = useState<string | null>(null);
+  const [openAnomalyTooltipId, setOpenAnomalyTooltipId] = useState<string | null>(null);
+  const [hoveredAnomalyTooltipId, setHoveredAnomalyTooltipId] = useState<string | null>(null);
+  const [dismissTarget, setDismissTarget] = useState<ExpenseItem | null>(null);
+  const [dismissReason, setDismissReason] = useState('');
+  const isOwnerOrAdmin = currentUser?.role === 'owner' || currentUser?.role === 'superadmin';
+
+  const findFailedPhoto = (exp: ExpenseItem): FailedPhotoUpload | null => {
+    if (failedPhotoUploads[exp.id]) return failedPhotoUploads[exp.id]!;
+    if (exp.client_uuid) {
+      for (const entry of Object.values(failedPhotoUploads)) {
+        if (entry.clientUuid === exp.client_uuid) return entry;
+      }
+    }
+    return null;
+  };
+
+  const handleRetryFailedPhoto = async (exp: ExpenseItem, failed: FailedPhotoUpload) => {
+    setRetryingPhotoId(exp.id);
+    try {
+      const uploaded = await uploadCompressedPhotoAsset(failed.dataUrl, 'bill', {
+        requireOnline: true
+      });
+      await attachPhotoMutation.mutateAsync({
+        expenseId: exp.id,
+        cycleId: exp.cycle_id,
+        bill_photo_url: uploaded.url,
+        bill_photo_key: uploaded.key
+      });
+      clearFailedPhotoUpload(exp.id, exp.client_uuid ?? undefined);
+      setDetailTarget((prev) =>
+        prev && prev.id === exp.id
+          ? { ...prev, bill_photo_url: uploaded.url, bill_photo_key: uploaded.key }
+          : prev
+      );
+      notify.success(t('expensesPage.photoRetrySuccess'));
+    } catch (err) {
+      const msg =
+        err && typeof err === 'object' && 'message' in err
+          ? String((err as { message: unknown }).message)
+          : t('plots.loadError');
+      notify.error(msg);
+    } finally {
+      setRetryingPhotoId(null);
+    }
+  };
 
   const offlineQueuedExpenses = useMemo(() => {
     const existingClientUuids = new Set((expenses ?? []).map((e) => e.client_uuid).filter(Boolean));
@@ -204,6 +260,30 @@ export function CycleExpensesSection({
       notify.success(t('expensesPage.reversedMsg'));
       setReverseTarget(null);
       setReverseReason('');
+    } catch (err) {
+      const msg =
+        err && typeof err === 'object' && 'message' in err
+          ? String((err as { message: unknown }).message)
+          : t('plots.loadError');
+      notify.error(msg);
+    }
+  };
+
+  const handleDismissAnomaly = async () => {
+    if (!dismissTarget || !dismissReason.trim()) return;
+    try {
+      await dismissAnomalyMutation.mutateAsync({
+        expenseId: dismissTarget.id,
+        cycleId: dismissTarget.cycle_id,
+        reason: dismissReason.trim()
+      });
+      notify.success(t('expensesPage.dismissAnomalySuccess'));
+      if (detailTarget?.id === dismissTarget.id) {
+        setDetailTarget({ ...detailTarget, anomaly: null });
+      }
+      setDismissTarget(null);
+      setDismissReason('');
+      setOpenAnomalyTooltipId(null);
     } catch (err) {
       const msg =
         err && typeof err === 'object' && 'message' in err
@@ -457,6 +537,7 @@ export function CycleExpensesSection({
                   const canEditDraft = canWrite && exp.status === 'draft' && !isSettled;
                   const canDeleteDraft = canVoid && exp.status === 'draft' && !isSettled;
                   const canReversePosted = canVoid && isPosted && !exp.is_reversal && !isSettled;
+                  const failedPhoto = findFailedPhoto(exp);
 
                   return (
                     <SwipeableRow
@@ -488,13 +569,15 @@ export function CycleExpensesSection({
                     <div className="py-3 first:pt-0 last:pb-0 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
                       <div className="min-w-0 space-y-0.5">
                         <div className="flex items-center gap-2 flex-wrap">
-                          <span
-                            className={`text-sm font-semibold ${
+                          <button
+                            type="button"
+                            onClick={() => setDetailTarget(exp)}
+                            className={`text-left text-sm font-semibold hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 rounded ${
                               isVoid || isReversed ? 'line-through text-ink-500' : 'text-ink-900'
                             }`}
                           >
                             {exp.description || catLabel}
-                          </span>
+                          </button>
                           <Badge tone="neutral">{catLabel}</Badge>
                           <SyncStatusBadge recordId={exp.id} clientUuid={exp.client_uuid} compact />
                           {isPendingConfirm ? (
@@ -508,6 +591,73 @@ export function CycleExpensesSection({
                           ) : null}
                           {isVoid ? (
                             <Badge tone="danger">{t('expensesPage.voidBadge')}</Badge>
+                          ) : null}
+                          {exp.anomaly ? (
+                            <div
+                              className="inline-flex flex-col items-start max-w-full"
+                              onMouseLeave={() =>
+                                setHoveredAnomalyTooltipId((prev) => (prev === exp.id ? null : prev))
+                              }
+                            >
+                              <button
+                                type="button"
+                                data-testid={`anomaly-badge-${exp.id}`}
+                                onClick={() => {
+                                  if (openAnomalyTooltipId === exp.id) {
+                                    setOpenAnomalyTooltipId(null);
+                                    setHoveredAnomalyTooltipId(null);
+                                  } else {
+                                    setOpenAnomalyTooltipId(exp.id);
+                                  }
+                                }}
+                                onMouseEnter={() => setHoveredAnomalyTooltipId(exp.id)}
+                                aria-expanded={
+                                  openAnomalyTooltipId === exp.id ||
+                                  hoveredAnomalyTooltipId === exp.id
+                                }
+                                aria-describedby={`anomaly-tip-${exp.id}`}
+                                className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-100 px-2.5 py-0.5 text-xs font-semibold text-amber-900 hover:bg-amber-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 min-h-[32px]"
+                              >
+                                <AlertTriangle
+                                  className="w-3.5 h-3.5 text-amber-700 shrink-0"
+                                  aria-hidden="true"
+                                />
+                                <span>{t('expensesPage.unusualAmountBadge')}</span>
+                              </button>
+                              {openAnomalyTooltipId === exp.id ||
+                              hoveredAnomalyTooltipId === exp.id ? (
+                                <div
+                                  id={`anomaly-tip-${exp.id}`}
+                                  role="tooltip"
+                                  className="mt-1.5 w-64 max-w-full rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-ink-900 shadow-lg space-y-1.5"
+                                >
+                                  <div className="font-semibold text-amber-900">
+                                    {t('expensesPage.unusualAmountTooltipTitle', {
+                                      min: formatINR(exp.anomaly.expected_range_paise.min),
+                                      max: formatINR(exp.anomaly.expected_range_paise.max)
+                                    })}
+                                  </div>
+                                  <div className="text-ink-700">
+                                    {t('expensesPage.unusualAmountBasis', {
+                                      count: exp.anomaly.closed_cycles_count
+                                    })}
+                                  </div>
+                                  {isOwnerOrAdmin ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setOpenAnomalyTooltipId(null);
+                                        setDismissTarget(exp);
+                                        setDismissReason('');
+                                      }}
+                                      className="mt-1 inline-flex items-center justify-center rounded-md border border-amber-400 bg-surface px-2.5 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100 min-h-[44px] w-full"
+                                    >
+                                      {t('expensesPage.dismissAnomalyBtn')}
+                                    </button>
+                                  ) : null}
+                                </div>
+                              ) : null}
+                            </div>
                           ) : null}
                         </div>
                         <div className="text-caption text-ink-500 flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -525,14 +675,28 @@ export function CycleExpensesSection({
                             <button
                               type="button"
                               onClick={() => setPhotoPreviewUrl(exp.bill_photo_url)}
-                              className="inline-flex items-center gap-1 text-brand-700 hover:underline font-medium min-h-[28px]"
+                              className="inline-flex items-center gap-1.5 text-brand-700 hover:underline font-medium min-h-[28px]"
                             >
-                              <img
+                              <AuthImage
                                 src={exp.bill_photo_url}
                                 alt={t('expensesPage.billPhotoLabel')}
-                                className="w-5 h-5 rounded object-cover border border-sand-200"
+                                className="w-6 h-6 rounded object-cover border border-sand-200"
                               />
                               <span>{t('expensesPage.viewBillPhoto')}</span>
+                            </button>
+                          ) : failedPhoto ? (
+                            <button
+                              type="button"
+                              disabled={retryingPhotoId === exp.id}
+                              onClick={() => void handleRetryFailedPhoto(exp, failedPhoto)}
+                              className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-xs font-semibold bg-amber-100 text-amber-900 border border-amber-300 hover:bg-amber-200 disabled:opacity-60"
+                            >
+                              <RotateCcw className="w-3 h-3" aria-hidden="true" />
+                              <span>
+                                {retryingPhotoId === exp.id
+                                  ? t('expensesPage.photoRetrying')
+                                  : t('expensesPage.photoFailedRetry')}
+                              </span>
                             </button>
                           ) : null}
                           {exp.reversal_reason ? <span>({exp.reversal_reason})</span> : null}
@@ -772,11 +936,147 @@ export function CycleExpensesSection({
         }
       >
         {photoPreviewUrl ? (
-          <img
+          <AuthImage
             src={photoPreviewUrl}
             alt={t('expensesPage.billPhotoLabel')}
             className="w-full max-h-[65vh] object-contain rounded-card border border-sand-200 bg-sand-50"
           />
+        ) : null}
+      </Modal>
+
+      {/* Expense Detail Modal */}
+      <Modal
+        open={Boolean(detailTarget)}
+        onClose={() => setDetailTarget(null)}
+        title={t('expensesPage.detailTitle')}
+        footer={
+          <div className="flex justify-end">
+            <Button variant="primary" onClick={() => setDetailTarget(null)}>
+              {t('common.close')}
+            </Button>
+          </div>
+        }
+      >
+        {detailTarget ? (
+          <div className="space-y-4 text-sm">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <div className="font-semibold text-base text-ink-900">
+                  {detailTarget.description ||
+                    pickLocalizedName(
+                      detailTarget.category_names,
+                      i18n.language,
+                      detailTarget.category_name ?? 'Expense'
+                    )}
+                </div>
+                <div className="text-xs text-ink-500 mt-0.5">
+                  {formatDate(detailTarget.expense_date, {
+                    day: '2-digit',
+                    month: 'short',
+                    year: 'numeric'
+                  })}{' '}
+                  •{' '}
+                  {pickLocalizedName(
+                    detailTarget.category_names,
+                    i18n.language,
+                    detailTarget.category_name ?? 'Expense'
+                  )}
+                </div>
+              </div>
+              <div className="text-lg font-bold tabular-nums text-ink-900">
+                {formatINR(detailTarget.amount_paise)}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3 rounded-lg border border-sand-200 bg-sand-50 p-3 text-xs">
+              <div>
+                <div className="text-ink-500">{t('expensesPage.whoPaidLabel')}</div>
+                <div className="font-medium text-ink-900 mt-0.5">
+                  {detailTarget.payer_name ?? '—'} ({detailTarget.paid_from})
+                </div>
+              </div>
+              {detailTarget.bill_no ? (
+                <div>
+                  <div className="text-ink-500">Bill #</div>
+                  <div className="font-medium text-ink-900 mt-0.5">{detailTarget.bill_no}</div>
+                </div>
+              ) : null}
+              {detailTarget.applied_split_label ? (
+                <div className="col-span-2">
+                  <div className="text-ink-500">Split</div>
+                  <div className="font-medium text-brand-700 mt-0.5">
+                    {t('expensesPage.appliedRuleLabel', {
+                      version: detailTarget.applied_split_rule_version ?? 1,
+                      label: detailTarget.applied_split_label
+                    })}
+                  </div>
+                </div>
+              ) : null}
+            </div>
+
+            {detailTarget.anomaly ? (
+              <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 space-y-2 text-xs">
+                <div className="flex items-center gap-1.5 font-semibold text-amber-900">
+                  <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0" aria-hidden="true" />
+                  <span>{t('expensesPage.unusualAmountBadge')}</span>
+                </div>
+                <div className="text-ink-900 font-medium">
+                  {t('expensesPage.unusualAmountTooltipTitle', {
+                    min: formatINR(detailTarget.anomaly.expected_range_paise.min),
+                    max: formatINR(detailTarget.anomaly.expected_range_paise.max)
+                  })}
+                </div>
+                <div className="text-ink-700">
+                  {t('expensesPage.unusualAmountBasis', {
+                    count: detailTarget.anomaly.closed_cycles_count
+                  })}
+                </div>
+                {isOwnerOrAdmin ? (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => {
+                      setDismissTarget(detailTarget);
+                      setDismissReason('');
+                    }}
+                  >
+                    {t('expensesPage.dismissAnomalyBtn')}
+                  </Button>
+                ) : null}
+              </div>
+            ) : null}
+
+            {detailTarget.bill_photo_url ? (
+              <div className="space-y-1.5">
+                <div className="text-xs font-medium text-ink-700">
+                  {t('expensesPage.billPhotoLabel')}
+                </div>
+                <AuthImage
+                  src={detailTarget.bill_photo_url}
+                  alt={t('expensesPage.billPhotoLabel')}
+                  className="w-full max-h-[50vh] object-contain rounded-card border border-sand-200 bg-sand-50"
+                />
+              </div>
+            ) : (() => {
+                const failed = findFailedPhoto(detailTarget);
+                if (!failed) return null;
+                return (
+                  <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 flex items-center justify-between gap-3">
+                    <span className="text-xs font-medium text-amber-900">
+                      {t('expensesPage.photoUploadFailedNotice')}
+                    </span>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      loading={retryingPhotoId === detailTarget.id}
+                      onClick={() => void handleRetryFailedPhoto(detailTarget, failed)}
+                    >
+                      {t('expensesPage.photoFailedRetry')}
+                    </Button>
+                  </div>
+                );
+              })()}
+          </div>
         ) : null}
       </Modal>
 
@@ -845,6 +1145,52 @@ export function CycleExpensesSection({
           onChange={(e) => setRejectReason(e.target.value)}
           required
         />
+      </Modal>
+
+      {/* Dismiss Expense Anomaly Modal */}
+      <Modal
+        open={Boolean(dismissTarget)}
+        onClose={() => setDismissTarget(null)}
+        title={t('expensesPage.dismissAnomalyTitle')}
+        description={t('expensesPage.dismissAnomalyHint')}
+        footer={
+          <div className="flex justify-end gap-2">
+            <Button variant="ghost" onClick={() => setDismissTarget(null)}>
+              {t('common.cancel')}
+            </Button>
+            <Button
+              variant="primary"
+              loading={dismissAnomalyMutation.isPending}
+              disabled={dismissReason.trim().length < 2}
+              onClick={() => void handleDismissAnomaly()}
+            >
+              {t('expensesPage.dismissAnomalyBtn')}
+            </Button>
+          </div>
+        }
+      >
+        <div className="space-y-3">
+          {dismissTarget?.anomaly ? (
+            <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs space-y-1">
+              <div className="font-semibold text-amber-900">
+                {dismissTarget.description || dismissTarget.category_name} —{' '}
+                {formatINR(dismissTarget.amount_paise)}
+              </div>
+              <div className="text-ink-700">
+                {t('expensesPage.unusualAmountTooltipTitle', {
+                  min: formatINR(dismissTarget.anomaly.expected_range_paise.min),
+                  max: formatINR(dismissTarget.anomaly.expected_range_paise.max)
+                })}
+              </div>
+            </div>
+          ) : null}
+          <Input
+            label={t('expensesPage.dismissAnomalyReasonLabel')}
+            value={dismissReason}
+            onChange={(e) => setDismissReason(e.target.value)}
+            required
+          />
+        </div>
       </Modal>
 
       {/* Bulk CSV Import Modal */}

@@ -17,6 +17,7 @@ const expenseSchema = new Schema(
     payment_ref: { type: String, default: '', trim: true },
     bill_no: { type: String, default: '', trim: true },
     bill_photo_url: { type: String, default: '' },
+    bill_photo_key: { type: String, default: '' },
     expense_date: { type: Date, required: true, default: Date.now },
     crop_year: { type: Number, default: null },
     is_labour: { type: Boolean, default: false },

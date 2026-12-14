@@ -1,3 +1,4 @@
+export { AuthImage, type AuthImageProps } from './AuthImage';
 export { Avatar, type AvatarProps } from './Avatar';
 export { Badge, type BadgeProps, type BadgeTone } from './Badge';
 export { BalanceChip, type BalanceChipProps } from './BalanceChip';

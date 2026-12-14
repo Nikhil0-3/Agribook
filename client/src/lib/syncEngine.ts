@@ -1,7 +1,7 @@
 import axios from 'axios';
 import type { QueryClient } from '@tanstack/react-query';
 import { apiClient } from '../api/client';
-import { uploadCompressedPhoto, type UploadPhotoKind } from '../api/uploads';
+import { uploadCompressedPhotoAsset, type UploadPhotoKind } from '../api/uploads';
 import {
   listOutboxItems,
   removeOutboxItem,
@@ -19,26 +19,51 @@ const PHOTO_FIELDS: Array<{ field: string; kind: UploadPhotoKind }> = [
   { field: 'crop_photo_url', kind: 'crop' }
 ];
 
+interface DeferredPhotoFailure {
+  dataUrl: string;
+  error: string;
+}
+
 async function resolveQueuedPhotoFields(
-  body: Record<string, unknown> | null
-): Promise<{ nextBody: Record<string, unknown> | null; changed: boolean }> {
+  body: Record<string, unknown> | null,
+  allowDeferExpensePhoto = false
+): Promise<{
+  nextBody: Record<string, unknown> | null;
+  changed: boolean;
+  deferredExpensePhoto: DeferredPhotoFailure | null;
+}> {
   if (!body || typeof body !== 'object') {
-    return { nextBody: body, changed: false };
+    return { nextBody: body, changed: false, deferredExpensePhoto: null };
   }
   let changed = false;
+  let deferredExpensePhoto: DeferredPhotoFailure | null = null;
   const copy: Record<string, unknown> = { ...body };
   for (const { field, kind } of PHOTO_FIELDS) {
     const val = copy[field];
     if (typeof val === 'string' && val.startsWith('data:image/')) {
-      const uploadedUrl = await uploadCompressedPhoto(val, kind, {
-        requireOnline: true,
-        headers: { 'X-Sync-Replay': '1' }
-      });
-      copy[field] = uploadedUrl;
-      changed = true;
+      try {
+        const uploaded = await uploadCompressedPhotoAsset(val, kind, {
+          requireOnline: true,
+          headers: { 'X-Sync-Replay': '1' }
+        });
+        copy[field] = uploaded.url;
+        if (field === 'bill_photo_url') {
+          copy.bill_photo_key = uploaded.key;
+        }
+        changed = true;
+      } catch (err) {
+        if (allowDeferExpensePhoto && field === 'bill_photo_url') {
+          const reason = err instanceof Error ? err.message : 'Photo upload failed';
+          deferredExpensePhoto = { dataUrl: val, error: reason };
+          copy.bill_photo_url = '';
+          copy.bill_photo_key = '';
+          continue;
+        }
+        throw err;
+      }
     }
   }
-  return { nextBody: copy, changed };
+  return { nextBody: copy, changed, deferredExpensePhoto };
 }
 
 const SYNC_INTERVAL_MS = 60_000;
@@ -165,15 +190,19 @@ export async function replayOutbox(
       }
 
       try {
-        const { nextBody, changed } = await resolveQueuedPhotoFields(item.body);
-        if (changed) {
+        const isExpenseMutation = item.url.includes('/expenses');
+        const { nextBody, changed, deferredExpensePhoto } = await resolveQueuedPhotoFields(
+          item.body,
+          isExpenseMutation
+        );
+        if (changed && !deferredExpensePhoto) {
           await updateOutboxItem({
             ...item,
             body: nextBody
           });
         }
 
-        await apiClient.request({
+        const resp = await apiClient.request<{ data?: { id?: string; cycle_id?: string } }>({
           method: item.method,
           url: item.url,
           data: nextBody,
@@ -181,6 +210,21 @@ export async function replayOutbox(
             'X-Sync-Replay': '1'
           }
         });
+
+        if (deferredExpensePhoto) {
+          const createdId = resp.data?.data?.id || item.client_uuid;
+          const cycleIdVal =
+            resp.data?.data?.cycle_id ||
+            (typeof nextBody?.cycle_id === 'string' ? nextBody.cycle_id : undefined);
+          store.setFailedPhotoUpload({
+            expenseId: createdId,
+            clientUuid: item.client_uuid,
+            cycleId: cycleIdVal,
+            dataUrl: deferredExpensePhoto.dataUrl,
+            error: deferredExpensePhoto.error,
+            failedAt: new Date().toISOString()
+          });
+        }
 
         await removeOutboxItem(item.id);
         synced += 1;

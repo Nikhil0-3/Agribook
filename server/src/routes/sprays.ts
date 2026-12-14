@@ -36,17 +36,13 @@ const voidRequiredSchema = z.object({
 function buildActor(req: Parameters<typeof getScope>[0]): ServiceActor {
   const scope = getScope(req);
   const farmId = resolveWriteFarmId(req);
-  const proto = req.protocol || 'http';
-  const host = req.get('host');
-  const requestOrigin = host ? `${proto}://${host}` : undefined;
   return {
     farmId,
     userId: scope.userId,
     role: scope.role,
     source: scope.role === 'partner' ? 'partner' : 'farmer',
     ip: req.ip,
-    userAgent: req.get('user-agent') ?? '',
-    requestOrigin
+    userAgent: req.get('user-agent') ?? ''
   };
 }
 

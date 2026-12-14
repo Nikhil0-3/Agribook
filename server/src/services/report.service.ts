@@ -93,6 +93,16 @@ export interface CyclePnlPartnerSplit {
   farmer_net_paise: number;
 }
 
+export interface CyclePnlExpenseRow {
+  id: string;
+  expense_date: Date;
+  category_name: string;
+  names: { en?: string; mr?: string; hi?: string } | null;
+  description: string;
+  amount_paise: number;
+  has_bill_photo: boolean;
+}
+
 export interface CyclePnlReport {
   cycle: {
     id: string;
@@ -130,6 +140,7 @@ export interface CyclePnlReport {
   has_sales: boolean;
   expenses_by_group: CyclePnlGroupRow[];
   expenses_by_category: CyclePnlCategoryRow[];
+  expense_rows: CyclePnlExpenseRow[];
   partner_split: CyclePnlPartnerSplit | null;
 }
 
@@ -256,6 +267,10 @@ interface CyclePnlAggDoc {
   expenses: Array<{
     _id: mongoose.Types.ObjectId;
     category_id: mongoose.Types.ObjectId;
+    expense_date?: Date;
+    description?: string;
+    bill_photo_url?: string;
+    bill_photo_key?: string;
     amount_paise: number;
     cat: Array<{
       _id: mongoose.Types.ObjectId;
@@ -353,8 +368,15 @@ export async function cyclePnl(req: Request, cycleId: string): Promise<CyclePnlR
             }
           },
           {
+            $sort: { expense_date: 1, created_at: 1, _id: 1 }
+          },
+          {
             $project: {
               category_id: 1,
+              expense_date: 1,
+              description: 1,
+              bill_photo_url: 1,
+              bill_photo_key: 1,
               amount_paise: 1,
               cat: { _id: 1, name: 1, names: 1, group: 1 },
               allocations: { party_type: 1, amount_paise: 1 }
@@ -427,10 +449,21 @@ export async function cyclePnl(req: Request, cycleId: string): Promise<CyclePnlR
     }
   >();
 
+  const expenseRows: CyclePnlExpenseRow[] = [];
+
   for (const exp of doc.expenses) {
     totalCostPaise += exp.amount_paise;
     const catDoc = exp.cat[0];
     const groupKey = catDoc?.group ?? 'other';
+    expenseRows.push({
+      id: exp._id.toString(),
+      expense_date: exp.expense_date ?? doc.planting_date,
+      category_name: catDoc?.name ?? 'Other',
+      names: catDoc?.names ?? { en: catDoc?.name ?? 'Other', mr: '', hi: '' },
+      description: (exp.description ?? '').trim(),
+      amount_paise: exp.amount_paise,
+      has_bill_photo: Boolean((exp.bill_photo_url ?? '').trim() || (exp.bill_photo_key ?? '').trim())
+    });
     const existingGroup = groupMap.get(groupKey) ?? { group: groupKey, total_paise: 0, count: 0 };
     existingGroup.total_paise += exp.amount_paise;
     existingGroup.count += 1;
@@ -510,7 +543,8 @@ export async function cyclePnl(req: Request, cycleId: string): Promise<CyclePnlR
           district: farmDoc.district ?? ''
         }
       : null,
-    ...metrics
+    ...metrics,
+    expense_rows: expenseRows
   };
 }
 
@@ -563,6 +597,7 @@ export interface PartnerStatementReport {
     credit_paise: number;
     running_balance_paise: number;
     is_reversal: boolean;
+    has_bill_photo?: boolean;
   }>;
   total_debit_paise: number;
   total_credit_paise: number;
@@ -602,6 +637,8 @@ interface PartnerStmtAggDoc {
     _id: mongoose.Types.ObjectId;
     entry_date: Date;
     type: string;
+    ref_type?: string;
+    ref_id?: mongoose.Types.ObjectId | null;
     narration: string;
     debit_paise: number;
     credit_paise: number;
@@ -695,6 +732,8 @@ export async function partnerStatement(
             $project: {
               entry_date: 1,
               type: 1,
+              ref_type: 1,
+              ref_id: 1,
               narration: 1,
               debit_paise: 1,
               credit_paise: 1,
@@ -716,6 +755,21 @@ export async function partnerStatement(
   const openingRow = doc.opening[0];
   const openingBalancePaise = openingRow ? openingRow.credit - openingRow.debit : 0;
 
+  const expenseRefIds = doc.lines
+    .filter((row) => row.ref_type === 'expense' && row.ref_id)
+    .map((row) => row.ref_id!);
+  const photoExpenses =
+    expenseRefIds.length > 0
+      ? await Expense.find({
+          farm_id: doc.farm_id,
+          _id: { $in: expenseRefIds },
+          $or: [{ bill_photo_url: { $ne: '' } }, { bill_photo_key: { $ne: '' } }]
+        })
+          .select('_id')
+          .lean()
+      : [];
+  const expenseIdsWithPhoto = new Set(photoExpenses.map((e) => e._id.toString()));
+
   let running = openingBalancePaise;
   let totalDebitPaise = 0;
   let totalCreditPaise = 0;
@@ -732,7 +786,8 @@ export async function partnerStatement(
       debit_paise: row.debit_paise,
       credit_paise: row.credit_paise,
       running_balance_paise: running,
-      is_reversal: Boolean(row.is_reversal)
+      is_reversal: Boolean(row.is_reversal),
+      has_bill_photo: Boolean(row.ref_id && expenseIdsWithPhoto.has(row.ref_id.toString()))
     };
   });
 

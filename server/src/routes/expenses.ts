@@ -12,15 +12,19 @@ import {
 } from '../db/scope.js';
 import {
   authenticate,
+  authorize,
   requireCapability,
   requireCapabilityOrPartner
 } from '../middleware/auth.js';
 import {
+  attachExpensePhoto,
   commitExpenseCsvImport,
   confirmPendingExpense,
   createExpense,
   createSharedAreaExpenses,
+  dismissExpenseAnomaly,
   findDuplicateExpenseMatches,
+  loadActiveAnomaliesByExpenseIds,
   previewAreaSplitForFarm,
   previewExpenseCsvImport,
   rejectPendingExpense,
@@ -129,16 +133,12 @@ function serializeExpense(e: Record<string, unknown>) {
 function buildActor(req: Parameters<typeof getScope>[0]): ServiceActor {
   const scope = getScope(req);
   const farmId = resolveWriteFarmId(req);
-  const host = req.get('x-forwarded-host') || req.get('host');
-  const proto = req.get('x-forwarded-proto') || req.protocol || 'http';
-  const requestOrigin = host ? `${proto.split(',')[0]!.trim()}://${host.split(',')[0]!.trim()}` : '';
   return {
     farmId,
     userId: scope.userId,
     role: scope.role,
     ip: req.ip,
-    userAgent: req.get('user-agent') ?? '',
-    requestOrigin
+    userAgent: req.get('user-agent') ?? ''
   };
 }
 
@@ -206,10 +206,12 @@ router.get(
     ]);
 
     const expenseIds = expenses.map((e) => e._id);
-    const allocs =
+    const [allocs, anomaliesByExp] = await Promise.all([
       expenseIds.length > 0
-        ? await ExpenseAllocation.find({ expense_id: { $in: expenseIds } }).lean()
-        : [];
+        ? ExpenseAllocation.find({ expense_id: { $in: expenseIds } }).lean()
+        : Promise.resolve([]),
+      loadActiveAnomaliesByExpenseIds(expenseIds, getScope(req).farmId)
+    ]);
     const allocsByExp = new Map<string, Array<Record<string, unknown>>>();
     for (const a of allocs) {
       const key = a.expense_id.toString();
@@ -222,7 +224,8 @@ router.get(
       res,
       expenses.map((e) => ({
         ...serializeExpense(e as unknown as Record<string, unknown>),
-        allocations: allocsByExp.get(e._id.toString()) ?? []
+        allocations: allocsByExp.get(e._id.toString()) ?? [],
+        anomaly: anomaliesByExp.get(e._id.toString()) ?? null
       })),
       buildMeta(page, limit, total)
     );
@@ -353,14 +356,18 @@ router.get(
       throw new AppError(404, 'NOT_FOUND', 'Expense not found');
     }
 
-    const allocations = await ExpenseAllocation.find({
-      farm_id: expense.farm_id,
-      expense_id: expense._id
-    }).lean();
+    const [allocations, anomaliesByExp] = await Promise.all([
+      ExpenseAllocation.find({
+        farm_id: expense.farm_id,
+        expense_id: expense._id
+      }).lean(),
+      loadActiveAnomaliesByExpenseIds([expense._id], expense.farm_id.toString())
+    ]);
 
     ok(res, {
       ...serializeExpense(expense as unknown as Record<string, unknown>),
-      allocations: allocations.map((a) => ({ ...a, id: a._id.toString() }))
+      allocations: allocations.map((a) => ({ ...a, id: a._id.toString() })),
+      anomaly: anomaliesByExp.get(expense._id.toString()) ?? null
     });
   })
 );
@@ -494,6 +501,22 @@ router.post(
   })
 );
 
+const attachPhotoSchema = z.object({
+  bill_photo_url: z.string().trim().optional().default(''),
+  bill_photo_key: z.string().trim().optional().default('')
+});
+
+router.post(
+  '/:id/photo',
+  requireCapabilityOrPartner('expense.write'),
+  asyncHandler(async (req, res) => {
+    const actor = buildActor(req);
+    const body = attachPhotoSchema.parse(req.body ?? {});
+    const updated = await attachExpensePhoto(String(req.params.id ?? ''), body, actor);
+    ok(res, updated);
+  })
+);
+
 router.post(
   '/:id/conflict-resolve',
   requireCapabilityOrPartner('expense.write'),
@@ -501,6 +524,21 @@ router.post(
     const actor = buildActor(req);
     const result = await resolveExpenseConflict(String(req.params.id ?? ''), req.body ?? {}, actor);
     ok(res, result);
+  })
+);
+
+const dismissAnomalySchema = z.object({
+  reason: z.string().trim().min(1, 'Dismissal reason is required')
+});
+
+router.post(
+  '/:id/anomaly/dismiss',
+  authorize('owner', 'superadmin'),
+  asyncHandler(async (req, res) => {
+    const actor = buildActor(req);
+    const { reason } = dismissAnomalySchema.parse(req.body ?? {});
+    const dismissed = await dismissExpenseAnomaly(String(req.params.id ?? ''), reason, actor);
+    ok(res, dismissed);
   })
 );
 

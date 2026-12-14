@@ -5,6 +5,7 @@ import Attendance from '../db/models/Attendance.js';
 import CropCycle from '../db/models/CropCycle.js';
 import Expense from '../db/models/Expense.js';
 import ExpenseAllocation from '../db/models/ExpenseAllocation.js';
+import ExpenseAnomaly from '../db/models/ExpenseAnomaly.js';
 import ExpenseCategory from '../db/models/ExpenseCategory.js';
 import Farm from '../db/models/Farm.js';
 import PartnerLedger from '../db/models/PartnerLedger.js';
@@ -32,7 +33,7 @@ import {
   type EffectiveSplitRule,
   type SplitBearer
 } from './split.service.js';
-import { normalizeStoredPhotoUrl } from './storage.service.js';
+import { normalizeStoredPhotoUpload } from './storage.service.js';
 import { recordPushInteraction } from './push.service.js';
 
 export interface ServiceActor {
@@ -64,6 +65,7 @@ export const createExpenseInputSchema = z.object({
   payment_ref: z.string().optional().default(''),
   bill_no: z.string().optional().default(''),
   bill_photo_url: z.string().optional().default(''),
+  bill_photo_key: z.string().optional().default(''),
   expense_date: z.string().trim().min(1, 'Expense date is required'),
   attendance_ids: z.array(z.string().trim()).optional().default([]),
   source: z.enum(['manual', 'attendance', 'import']).optional().default('manual'),
@@ -186,7 +188,7 @@ export async function findDuplicateExpenseMatches(params: {
 }
 
 async function createExpenseInsideSession(
-  body: CreateExpenseInput,
+  body: Omit<CreateExpenseInput, 'bill_photo_key'> & { bill_photo_key?: string },
   actor: ServiceActor,
   session: ClientSession
 ) {
@@ -307,6 +309,7 @@ async function createExpenseInsideSession(
     payment_ref: body.payment_ref,
     bill_no: body.bill_no,
     bill_photo_url: body.bill_photo_url,
+    bill_photo_key: body.bill_photo_key ?? '',
     expense_date: expenseDate,
     crop_year: cropYear,
     is_labour: isLabour,
@@ -508,12 +511,17 @@ export async function createExpenseWithSession(
 
 export async function createExpense(rawInput: unknown, actor: ServiceActor) {
   const parsed = createExpenseInputSchema.parse(rawInput);
-  const billPhotoUrl = await normalizeStoredPhotoUrl(parsed.bill_photo_url, {
+  const storedPhoto = await normalizeStoredPhotoUpload(parsed.bill_photo_url, {
+    rawKey: parsed.bill_photo_key,
     kind: 'bill',
     farmId: actor.farmId,
     requestOrigin: actor.requestOrigin
   });
-  const body = { ...parsed, bill_photo_url: billPhotoUrl };
+  const body = {
+    ...parsed,
+    bill_photo_url: storedPhoto.url,
+    bill_photo_key: storedPhoto.key
+  };
 
   const session = await mongoose.startSession();
   try {
@@ -665,17 +673,20 @@ export async function voidExpense(id: string, reason: string, actor: ServiceActo
 
 export async function updateExpense(id: string, rawPatch: unknown, actor: ServiceActor) {
   const parsedPatch = updateExpenseInputSchema.parse(rawPatch);
-  const patch =
-    parsedPatch.bill_photo_url !== undefined
-      ? {
-          ...parsedPatch,
-          bill_photo_url: await normalizeStoredPhotoUrl(parsedPatch.bill_photo_url, {
-            kind: 'bill',
-            farmId: actor.farmId,
-            requestOrigin: actor.requestOrigin
-          })
-        }
-      : parsedPatch;
+  let patch: UpdateExpenseInput = parsedPatch;
+  if (parsedPatch.bill_photo_url !== undefined) {
+    const storedPhoto = await normalizeStoredPhotoUpload(parsedPatch.bill_photo_url, {
+      rawKey: parsedPatch.bill_photo_key,
+      kind: 'bill',
+      farmId: actor.farmId,
+      requestOrigin: actor.requestOrigin
+    });
+    patch = {
+      ...parsedPatch,
+      bill_photo_url: storedPhoto.url,
+      bill_photo_key: storedPhoto.key
+    };
+  }
 
   if (!mongoose.Types.ObjectId.isValid(id)) {
     throw new AppError(404, 'NOT_FOUND', 'Expense not found');
@@ -766,6 +777,7 @@ export async function updateExpense(id: string, rawPatch: unknown, actor: Servic
         payment_ref: patch.payment_ref ?? existing.payment_ref,
         bill_no: patch.bill_no ?? existing.bill_no,
         bill_photo_url: patch.bill_photo_url ?? existing.bill_photo_url,
+        bill_photo_key: patch.bill_photo_key ?? existing.bill_photo_key ?? '',
         expense_date:
           patch.expense_date ?? existing.expense_date.toISOString().slice(0, 10),
         attendance_ids:
@@ -818,6 +830,7 @@ export async function updateExpense(id: string, rawPatch: unknown, actor: Servic
     if (patch.vendor_name !== undefined) existing.vendor_name = patch.vendor_name;
     if (patch.bill_no !== undefined) existing.bill_no = patch.bill_no;
     if (patch.bill_photo_url !== undefined) existing.bill_photo_url = patch.bill_photo_url;
+    if (patch.bill_photo_key !== undefined) existing.bill_photo_key = patch.bill_photo_key;
     if (patch.payment_ref !== undefined) existing.payment_ref = patch.payment_ref;
     if (patch.paid_from !== undefined) existing.paid_from = patch.paid_from;
     if (patch.quantity !== undefined) existing.quantity = patch.quantity;
@@ -1774,4 +1787,172 @@ export async function createSharedAreaExpenses(
 
 export async function getSharedPlotCount(farmId: string) {
   return Plot.countDocuments({ farm_id: farmId, is_active: { $ne: false } });
+}
+
+export async function attachExpensePhoto(
+  id: string,
+  input: { bill_photo_url?: string; bill_photo_key?: string },
+  actor: ServiceActor
+) {
+  if (!mongoose.Types.ObjectId.isValid(id)) {
+    throw new AppError(404, 'NOT_FOUND', 'Expense not found');
+  }
+  const stored = await normalizeStoredPhotoUpload(input.bill_photo_url, {
+    rawKey: input.bill_photo_key,
+    kind: 'bill',
+    farmId: actor.farmId,
+    requestOrigin: actor.requestOrigin
+  });
+  if (!stored.url) {
+    throw new AppError(400, 'VALIDATION_FAILED', 'Bill photo URL or data_url is required');
+  }
+
+  const expense = await Expense.findOne({ _id: id, farm_id: actor.farmId });
+  if (!expense) {
+    throw new AppError(404, 'NOT_FOUND', 'Expense not found');
+  }
+  if (expense.status === 'void') {
+    throw new AppError(409, 'ALREADY_VOID', 'Cannot attach photo to a voided expense');
+  }
+  const cycle = await CropCycle.findOne({ _id: expense.cycle_id, farm_id: actor.farmId })
+    .select('status')
+    .lean();
+  if (cycle?.status === 'settled') {
+    throw new AppError(409, 'CYCLE_SETTLED', 'A settled cycle is read-only');
+  }
+
+  const before = expense.toObject();
+  expense.bill_photo_url = stored.url;
+  expense.bill_photo_key = stored.key;
+  await expense.save();
+
+  await recordAudit({
+    farmId: actor.farmId,
+    userId: actor.userId,
+    action: 'ATTACH_EXPENSE_PHOTO',
+    entity: 'expenses',
+    entityId: expense._id.toString(),
+    before,
+    after: { bill_photo_url: stored.url, bill_photo_key: stored.key },
+    source: actor.source ?? (actor.role === 'partner' ? 'partner' : 'farmer'),
+    ip: actor.ip,
+    userAgent: actor.userAgent
+  });
+
+  return { ...expense.toObject(), id: expense._id.toString() };
+}
+
+export interface SerializedExpenseAnomaly {
+  id: string;
+  expense_id: string;
+  cycle_id: string;
+  direction: 'high' | 'low';
+  reason: string;
+  expected_range_paise: { min: number; max: number };
+  actual_paise: number;
+  closed_cycles_count: number;
+  status: 'active' | 'dismissed';
+  computed_at: Date;
+}
+
+export async function loadActiveAnomaliesByExpenseIds(
+  expenseIds: mongoose.Types.ObjectId[],
+  farmId?: string | null
+): Promise<Map<string, SerializedExpenseAnomaly>> {
+  if (expenseIds.length === 0) return new Map();
+
+  const filter: Record<string, unknown> = {
+    expense_id: { $in: expenseIds },
+    status: 'active'
+  };
+  if (farmId) {
+    filter.farm_id = farmId;
+  }
+
+  const rows = await ExpenseAnomaly.find(filter).lean();
+  const map = new Map<string, SerializedExpenseAnomaly>();
+  for (const row of rows) {
+    map.set(row.expense_id.toString(), {
+      id: row._id.toString(),
+      expense_id: row.expense_id.toString(),
+      cycle_id: row.cycle_id.toString(),
+      direction: row.direction as 'high' | 'low',
+      reason: row.reason,
+      expected_range_paise: {
+        min: row.expected_range_paise?.min ?? 0,
+        max: row.expected_range_paise?.max ?? 0
+      },
+      actual_paise: row.actual_paise,
+      closed_cycles_count: row.closed_cycles_count,
+      status: row.status as 'active' | 'dismissed',
+      computed_at: row.computed_at
+    });
+  }
+  return map;
+}
+
+export async function dismissExpenseAnomaly(
+  expenseId: string,
+  reason: string,
+  actor: ServiceActor
+) {
+  if (actor.role !== 'owner' && actor.role !== 'superadmin') {
+    throw new AppError(403, 'FORBIDDEN', 'Only the farm owner can dismiss anomaly flags');
+  }
+  if (!mongoose.Types.ObjectId.isValid(expenseId)) {
+    throw new AppError(404, 'NOT_FOUND', 'Expense not found');
+  }
+  const cleanReason = String(reason ?? '').trim();
+  if (!cleanReason) {
+    throw new AppError(400, 'VALIDATION_FAILED', 'Dismissal reason is required');
+  }
+
+  const expense = await Expense.findOne({ _id: expenseId, farm_id: actor.farmId }).lean();
+  if (!expense) {
+    throw new AppError(404, 'NOT_FOUND', 'Expense not found');
+  }
+
+  const anomaly = await ExpenseAnomaly.findOne({
+    farm_id: actor.farmId,
+    expense_id: expense._id
+  });
+  if (!anomaly) {
+    throw new AppError(404, 'NOT_FOUND', 'Anomaly flag not found for this expense');
+  }
+  if (anomaly.status === 'dismissed') {
+    throw new AppError(409, 'ALREADY_DISMISSED', 'Anomaly flag has already been dismissed');
+  }
+
+  const before = anomaly.toObject();
+  anomaly.status = 'dismissed';
+  anomaly.dismissed_at = new Date();
+  anomaly.dismissed_by = new mongoose.Types.ObjectId(actor.userId);
+  anomaly.dismissal_reason = cleanReason;
+  await anomaly.save();
+
+  await recordAudit({
+    farmId: actor.farmId,
+    userId: actor.userId,
+    action: 'DISMISS_EXPENSE_ANOMALY',
+    entity: 'expense_anomalies',
+    entityId: anomaly._id.toString(),
+    before,
+    after: {
+      expense_id: expense._id.toString(),
+      status: 'dismissed',
+      dismissed_by: actor.userId,
+      dismissed_at: anomaly.dismissed_at,
+      dismissal_reason: cleanReason
+    },
+    source: actor.source ?? 'farmer',
+    ip: actor.ip,
+    userAgent: actor.userAgent
+  });
+
+  return {
+    ...anomaly.toObject(),
+    id: anomaly._id.toString(),
+    expense_id: anomaly.expense_id.toString(),
+    cycle_id: anomaly.cycle_id.toString()
+  };
 }

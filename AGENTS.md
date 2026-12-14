@@ -24,7 +24,9 @@ Four apps share one API: farmer (owner), partner, worker, super admin.
 - Server: Node 20, Express 4, TypeScript (strict), MongoDB with Mongoose 8, Zod, JWT, pino, pdfkit, node-cron, axios
 - Client: React 18, Vite, JavaScript (.jsx) with checkJs and JSDoc types, Tailwind 3.4, React Router 6, TanStack Query 5, Zustand, react-hook-form with Zod, Recharts, lucide-react, sonner, i18next
 - Tests: Vitest and Supertest against a separate test database
-- Deploy: server on Fly or Render, client on Vercel, MongoDB Atlas
+- Deploy: server on Fly or Render, client on Vercel, MongoDB Atlas. Note: on the deployed Render environment `UPLOAD_DRIVER` defaults to `local` (ephemeral container filesystem), so uploaded bill/receipt photos are lost on redeploy until `UPLOAD_DRIVER=s3` (S3/R2/B2) is configured.
+- `UPLOAD_PUBLIC_BASE_URL` empty (default): stores relative upload URLs (`/api/v1/uploads/<farmId>/<kind>/<filename>`) resolved client-side against the API base.
+- `UPLOAD_PUBLIC_BASE_URL` set (S3/CDN custom origin): stores absolute upload URLs prefixed with `UPLOAD_PUBLIC_BASE_URL` (`<UPLOAD_PUBLIC_BASE_URL>/uploads/<farmId>/<kind>/<filename>`).
 
 ## Structure
 

@@ -1,5 +1,4 @@
 import http from 'http';
-import path from 'path';
 import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
@@ -38,7 +37,8 @@ import weatherRoutes from './routes/weather.js';
 import placesRoutes from './routes/places.js';
 import notificationRoutes from './routes/notifications.js';
 import syncRoutes from './routes/sync.js';
-import uploadRoutes from './routes/uploads.js';
+import uploadRoutes, { serveFarmScopedUpload } from './routes/uploads.js';
+import { authenticate } from './middleware/auth.js';
 import jobRoutes from './routes/jobs.js';
 import sprayRoutes from './routes/sprays.js';
 import { startExpireRequestsJob, stopExpireRequestsJob } from './jobs/expireRequests.job.js';
@@ -53,6 +53,7 @@ import {
   stopDailyExpenseReminderJob
 } from './jobs/dailyExpenseReminder.job.js';
 import { startBalanceAssertJob, stopBalanceAssertJob } from './jobs/balanceAssert.job.js';
+import { startAnomalyScanJob, stopAnomalyScanJob } from './jobs/anomalyScan.job.js';
 
 export function createApp() {
   const app = express();
@@ -107,7 +108,10 @@ export function createApp() {
   app.use(globalLimiter);
   app.use(auditLogger);
 
-  app.use('/uploads', express.static(path.resolve(env.UPLOAD_DIR)));
+  app.get('/uploads/:farmId/:kind/:filename', authenticate, serveFarmScopedUpload);
+  app.use('/uploads', authenticate, (_req, res) => {
+    fail(res, 404, 'NOT_FOUND', 'File not found');
+  });
   app.use('/health', healthRoutes);
 
   const v1 = express.Router();
@@ -190,6 +194,7 @@ async function start(): Promise<void> {
     startOverdueReceivablesJob();
     startDailyExpenseReminderJob();
     startBalanceAssertJob();
+    startAnomalyScanJob();
   }
 }
 
@@ -202,6 +207,7 @@ async function shutdown(signal: string): Promise<void> {
   stopOverdueReceivablesJob();
   stopDailyExpenseReminderJob();
   stopBalanceAssertJob();
+  stopAnomalyScanJob();
 
   if (server) {
     await new Promise<void>((resolve, reject) => {

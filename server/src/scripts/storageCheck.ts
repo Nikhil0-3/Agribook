@@ -44,17 +44,17 @@ async function main() {
   const driver = getActiveStorageDriver();
   const key = `storage-check/${Date.now()}-probe.jpg`;
   let ephemeralServer: http.Server | null = null;
-  let requestOrigin: string | undefined;
+  let localBaseUrl = '';
 
   if (driver.name === 'local' && !env.UPLOAD_PUBLIC_BASE_URL) {
     const app = express();
-    app.use('/uploads', express.static(path.resolve(env.UPLOAD_DIR)));
+    app.use('/api/v1/uploads', express.static(path.resolve(env.UPLOAD_DIR)));
     ephemeralServer = await new Promise<http.Server>((resolve) => {
       const srv = app.listen(0, '127.0.0.1', () => resolve(srv));
     });
     const addr = ephemeralServer.address();
     const port = typeof addr === 'object' && addr ? addr.port : env.PORT;
-    requestOrigin = `http://127.0.0.1:${port}`;
+    localBaseUrl = `http://127.0.0.1:${port}`;
   }
 
   let uploadedKey: string | null = null;
@@ -64,16 +64,18 @@ async function main() {
     const putRes = await driver.putObject({
       key,
       body: TINY_JPEG_BYTES,
-      contentType: 'image/jpeg',
-      requestOrigin
+      contentType: 'image/jpeg'
     });
     uploadedKey = putRes.key;
+    const probeUrl = /^https?:\/\//i.test(putRes.url)
+      ? putRes.url
+      : `${localBaseUrl}${putRes.url.startsWith('/') ? '' : '/'}${putRes.url}`;
     logger.info(
       { key: putRes.key, bytes: putRes.size_bytes, url: putRes.url },
       '1. Storage PUT succeeded'
     );
 
-    const headRes = await axios.head(putRes.url, { timeout: 15000 });
+    const headRes = await axios.head(probeUrl, { timeout: 15000 });
     logger.info(
       {
         status: headRes.status,
@@ -83,7 +85,7 @@ async function main() {
       '2. Storage HEAD succeeded'
     );
 
-    const getRes = await axios.get<ArrayBuffer>(putRes.url, {
+    const getRes = await axios.get<ArrayBuffer>(probeUrl, {
       responseType: 'arraybuffer',
       timeout: 15000
     });
@@ -104,7 +106,7 @@ async function main() {
 
     let postDeleteStatus: number | string = 'ERR';
     try {
-      const checkAfterDelete = await axios.head(putRes.url, { timeout: 15000 });
+      const checkAfterDelete = await axios.head(probeUrl, { timeout: 15000 });
       postDeleteStatus = checkAfterDelete.status;
     } catch (err) {
       postDeleteStatus = axios.isAxiosError(err) ? (err.response?.status ?? 'ERR') : 'ERR';

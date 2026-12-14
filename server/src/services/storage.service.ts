@@ -42,6 +42,69 @@ export function isDataImageUrl(value: string): boolean {
   return /^data:image\/(jpeg|jpg|png|webp|gif);base64,/i.test(value.trim());
 }
 
+export function isProtectedUploadPath(value: string): boolean {
+  const trimmed = value.trim();
+  return /^\/(?:api\/v1\/)?uploads\/[a-zA-Z0-9_-]+\/(?:bill|receipt|crop|general)\/[a-zA-Z0-9._-]+$/i.test(
+    trimmed
+  );
+}
+
+export function extractUploadKeyFromUrl(value: string): string {
+  const trimmed = (value ?? '').trim();
+  if (!trimmed) return '';
+  const match = /\/(?:api\/v1\/)?uploads\/([a-zA-Z0-9_-]+\/(?:bill|receipt|crop|general)\/[a-zA-Z0-9._-]+)(?:[?#]|$)/i.exec(
+    trimmed
+  );
+  return match?.[1] ?? '';
+}
+
+const VALID_UPLOAD_KINDS = new Set<string>(['bill', 'receipt', 'crop', 'general']);
+const SAFE_SEGMENT_RE = /^[a-zA-Z0-9._-]+$/;
+
+export async function resolveLocalUploadFile(params: {
+  farmId: string;
+  kind: string;
+  filename: string;
+  callerFarmId: string | null;
+  callerRole: string;
+  uploadDir?: string;
+}): Promise<{ filePath: string; key: string }> {
+  const farmId = params.farmId.trim();
+  const kind = params.kind.trim();
+  const filename = params.filename.trim();
+
+  if (
+    !SAFE_SEGMENT_RE.test(farmId) ||
+    !VALID_UPLOAD_KINDS.has(kind) ||
+    !SAFE_SEGMENT_RE.test(filename) ||
+    filename.includes('..')
+  ) {
+    throw new AppError(404, 'NOT_FOUND', 'File not found');
+  }
+
+  if (params.callerRole !== 'superadmin' && (!params.callerFarmId || farmId !== params.callerFarmId)) {
+    throw new AppError(404, 'NOT_FOUND', 'File not found');
+  }
+
+  const baseDir = path.resolve(params.uploadDir ?? (process.env.UPLOAD_DIR?.trim() || env.UPLOAD_DIR));
+  const key = `${farmId}/${kind}/${filename}`;
+  const targetPath = path.resolve(baseDir, farmId, kind, filename);
+  if (!targetPath.startsWith(baseDir + path.sep)) {
+    throw new AppError(404, 'NOT_FOUND', 'File not found');
+  }
+
+  try {
+    const stat = await fs.promises.stat(targetPath);
+    if (!stat.isFile()) {
+      throw new AppError(404, 'NOT_FOUND', 'File not found');
+    }
+  } catch {
+    throw new AppError(404, 'NOT_FOUND', 'File not found');
+  }
+
+  return { filePath: targetPath, key };
+}
+
 export function isLocalUploadPath(value: string): boolean {
   const trimmed = value.trim();
   if (!trimmed || isHttpUrl(trimmed) || isDataImageUrl(trimmed)) {
@@ -66,10 +129,16 @@ function sha256Hex(data: Buffer | string): string {
   return crypto.createHash('sha256').update(data).digest('hex');
 }
 
-export function createLocalStorageDriver(uploadDir = env.UPLOAD_DIR, publicBase = env.UPLOAD_PUBLIC_BASE_URL): StorageDriver {
+export const DEFAULT_RELATIVE_UPLOAD_PREFIX = '/api/v1/uploads';
+
+export function createLocalStorageDriver(
+  uploadDir = env.UPLOAD_DIR,
+  publicBase = env.UPLOAD_PUBLIC_BASE_URL,
+  routePrefix = DEFAULT_RELATIVE_UPLOAD_PREFIX
+): StorageDriver {
   return {
     name: 'local',
-    async putObject({ key, body, contentType, requestOrigin }) {
+    async putObject({ key, body, contentType }) {
       const baseDir = path.resolve(uploadDir);
       const safeKey = key.replace(/^\/+/, '').replace(/\\/g, '/');
       const targetPath = path.resolve(baseDir, safeKey);
@@ -80,16 +149,23 @@ export function createLocalStorageDriver(uploadDir = env.UPLOAD_DIR, publicBase 
       await fs.promises.mkdir(path.dirname(targetPath), { recursive: true });
       await fs.promises.writeFile(targetPath, body);
 
-      const baseUrl = (
-        publicBase ||
-        requestOrigin ||
-        `http://localhost:${env.PORT}`
-      ).replace(/\/+$/, '');
-      const normalizedBase = baseUrl.endsWith('/uploads') ? baseUrl : `${baseUrl}/uploads`;
+      let url: string;
+      const trimmedPublicBase = publicBase.trim();
+      if (trimmedPublicBase) {
+        const cleanPublic = trimmedPublicBase.replace(/\/+$/, '');
+        const normalizedBase = cleanPublic.endsWith('/uploads')
+          ? cleanPublic
+          : `${cleanPublic}/uploads`;
+        url = `${normalizedBase}/${safeKey}`;
+      } else {
+        const cleanPrefix = routePrefix.startsWith('/') ? routePrefix : `/${routePrefix}`;
+        const normalizedPrefix = cleanPrefix.replace(/\/+$/, '') || DEFAULT_RELATIVE_UPLOAD_PREFIX;
+        url = `${normalizedPrefix}/${safeKey}`;
+      }
 
       return {
         key: safeKey,
-        url: `${normalizedBase}/${safeKey}`,
+        url,
         driver: 'local',
         content_type: contentType,
         size_bytes: body.byteLength
@@ -287,14 +363,14 @@ export function createS3StorageDriver(config: S3DriverConfig = getS3ConfigFromEn
   };
 }
 
-export function getActiveStorageDriver(): StorageDriver {
+export function getActiveStorageDriver(routePrefix = DEFAULT_RELATIVE_UPLOAD_PREFIX): StorageDriver {
   const rawDriver = (process.env.UPLOAD_DRIVER ?? env.uploadDriver).trim().toLowerCase();
   if (rawDriver === 's3' || rawDriver === 's3-compatible') {
     return createS3StorageDriver(getS3ConfigFromEnv());
   }
   const uploadDir = process.env.UPLOAD_DIR?.trim() || env.UPLOAD_DIR;
   const publicBase = process.env.UPLOAD_PUBLIC_BASE_URL?.trim() || env.UPLOAD_PUBLIC_BASE_URL;
-  return createLocalStorageDriver(uploadDir, publicBase);
+  return createLocalStorageDriver(uploadDir, publicBase, routePrefix);
 }
 
 export async function uploadPhotoBuffer(params: {
@@ -304,6 +380,7 @@ export async function uploadPhotoBuffer(params: {
   kind?: UploadKind;
   farmId?: string | null;
   requestOrigin?: string;
+  routePrefix?: string;
 }): Promise<StoragePutResult> {
   const maxBytes = 10 * 1024 * 1024;
   if (params.buffer.byteLength <= 0 || params.buffer.byteLength > maxBytes) {
@@ -318,7 +395,7 @@ export async function uploadPhotoBuffer(params: {
   const scopePrefix = params.farmId ? params.farmId.replace(/[^a-zA-Z0-9_-]/g, '') : 'shared';
   const key = `${scopePrefix}/${kind}/${Date.now()}-${crypto.randomBytes(6).toString('hex')}.${ext}`;
 
-  const driver = getActiveStorageDriver();
+  const driver = getActiveStorageDriver(params.routePrefix);
   return driver.putObject({
     key,
     body: params.buffer,
@@ -327,21 +404,37 @@ export async function uploadPhotoBuffer(params: {
   });
 }
 
-export async function normalizeStoredPhotoUrl(
+export async function normalizeStoredPhotoUpload(
   rawValue: string | undefined,
   opts: {
+    rawKey?: string;
     kind: UploadKind;
     farmId?: string | null;
     requestOrigin?: string;
+    routePrefix?: string;
   }
-): Promise<string> {
+): Promise<{
+  url: string;
+  key: string;
+  driver?: 'local' | 's3';
+  content_type?: string;
+  size_bytes?: number;
+}> {
   const trimmed = (rawValue ?? '').trim();
+  const providedKey = (opts.rawKey ?? '').trim().replace(/^\/+/, '');
   if (!trimmed) {
-    return '';
+    return { url: '', key: '' };
   }
 
-  if (isHttpUrl(trimmed)) {
-    return trimmed;
+  if (isHttpUrl(trimmed) || isProtectedUploadPath(trimmed)) {
+    const derivedKey = providedKey || extractUploadKeyFromUrl(trimmed);
+    if (derivedKey && opts.farmId && derivedKey.includes('/')) {
+      const keyFarm = derivedKey.split('/')[0] ?? '';
+      if (keyFarm && keyFarm !== 'shared' && keyFarm !== opts.farmId) {
+        throw new AppError(404, 'NOT_FOUND', 'Uploaded photo not found');
+      }
+    }
+    return { url: trimmed, key: derivedKey };
   }
 
   const dataMatch = /^data:(image\/(?:jpeg|jpg|png|webp|gif));base64,([A-Za-z0-9+/=]+)$/i.exec(
@@ -357,15 +450,29 @@ export async function normalizeStoredPhotoUrl(
       originalName: `upload.${MIME_TO_EXT[mimeType] ?? 'jpg'}`,
       kind: opts.kind,
       farmId: opts.farmId,
-      requestOrigin: opts.requestOrigin
+      requestOrigin: opts.requestOrigin,
+      routePrefix: opts.routePrefix ?? '/api/v1/uploads'
     });
-    return uploaded.url;
+    return uploaded;
   }
 
   throw new AppError(
     400,
     'VALIDATION_FAILED',
-    'Photo URL must be a public http(s) URL uploaded via /api/v1/uploads, never a local path',
-    { photo_url: 'Use POST /api/v1/uploads to obtain a public URL' }
+    'Photo URL must be an uploaded /api/v1/uploads path or public http(s) URL, never a local filesystem path',
+    { photo_url: 'Use POST /api/v1/uploads to obtain an upload URL' }
   );
+}
+
+export async function normalizeStoredPhotoUrl(
+  rawValue: string | undefined,
+  opts: {
+    kind: UploadKind;
+    farmId?: string | null;
+    requestOrigin?: string;
+    routePrefix?: string;
+  }
+): Promise<string> {
+  const result = await normalizeStoredPhotoUpload(rawValue, opts);
+  return result.url;
 }

@@ -578,6 +578,39 @@ function appendCyclePnlToDoc(
     ]
   );
 
+  const rows = report.expense_rows ?? [];
+  if (rows.length > 0) {
+    if (y + 80 > PAGE_BOTTOM_LIMIT) {
+      doc.addPage();
+      y = MARGIN_PT;
+    }
+    drawMixedText(doc, labels.expenseListingTitle, MARGIN_PT, y, {
+      size: 10.5,
+      bold: true
+    });
+    y += 16;
+
+    y = drawTable(
+      doc,
+      y,
+      [
+        { header: labels.colDate, width: CONTENT_WIDTH * 0.16 },
+        { header: labels.colCategory, width: CONTENT_WIDTH * 0.24 },
+        { header: labels.colNotes, width: CONTENT_WIDTH * 0.38 },
+        { header: labels.colAmount, width: CONTENT_WIDTH * 0.22, align: 'right' }
+      ],
+      rows.map((exp) => {
+        const noteParts = [exp.description, exp.has_bill_photo ? labels.billPhotoAttachedNote : ''].filter(Boolean);
+        return [
+          formatPdfDate(exp.expense_date),
+          pickLocalizedName(exp.names, lang, exp.category_name),
+          noteParts.join(' • ') || '-',
+          formatPdfMoney(exp.amount_paise, lang)
+        ];
+      })
+    );
+  }
+
   if (report.partner_split) {
     if (y + 80 > PAGE_BOTTOM_LIMIT) {
       doc.addPage();
@@ -669,7 +702,7 @@ export async function generatePartnerStatementPdfBuffer(
     ],
     report.lines.map((line) => [
       formatPdfDate(line.entry_date),
-      line.narration,
+      line.has_bill_photo ? `${line.narration} (${labels.billPhotoAttachedNote})` : line.narration,
       line.credit_paise > 0 ? formatPdfMoney(line.credit_paise, lang) : '-',
       line.debit_paise > 0 ? formatPdfMoney(line.debit_paise, lang) : '-',
       formatPdfMoney(line.running_balance_paise, lang)

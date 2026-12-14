@@ -2,10 +2,12 @@ import React, { useId } from 'react';
 import { Camera, Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { cn } from '../../lib/cn';
+import { AuthImage } from './AuthImage';
 import { Button } from './Button';
 
 export interface FileUploadProps {
   label?: string;
+  buttonLabel?: string;
   hint?: string;
   error?: string;
   accept?: string;
@@ -18,6 +20,7 @@ export interface FileUploadProps {
 
 export function FileUpload({
   label,
+  buttonLabel,
   hint,
   error,
   accept = 'image/*',
@@ -41,7 +44,7 @@ export function FileUpload({
       <div className="rounded border border-dashed border-ink-300 bg-sand-50 p-3 space-y-2">
         {previewUrl ? (
           <div className="flex items-center gap-3">
-            <img
+            <AuthImage
               src={previewUrl}
               alt={label ?? t('ui.uploadPhoto')}
               className="w-16 h-16 rounded object-cover border border-sand-200 shrink-0"
@@ -63,7 +66,7 @@ export function FileUpload({
             className="min-h-[44px] flex items-center justify-center gap-2 rounded border border-sand-200 bg-surface px-3 py-2 text-sm font-medium text-ink-900 hover:bg-sand-100 cursor-pointer transition-colors"
           >
             <Camera className="w-4 h-4 text-brand-700 shrink-0" aria-hidden="true" />
-            <span>{t('ui.uploadPhoto')}</span>
+            <span>{buttonLabel ?? t('ui.uploadPhoto')}</span>
           </label>
         )}
 

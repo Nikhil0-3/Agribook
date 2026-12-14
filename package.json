@@ -12,6 +12,7 @@
     "setup": "npm install && npm --prefix server install && npm --prefix client install",
     "seed": "npm --prefix server run seed",
     "seed:demo": "npm --prefix server run seed:demo",
+    "migrate:photo-urls": "npm --prefix server run migrate:photo-urls",
     "smoke": "npx --prefix server tsx scripts/smoke.ts",
     "check:i18n": "npx --prefix server tsx scripts/check-i18n.ts",
     "typecheck": "npm --prefix server run typecheck && npm --prefix client run typecheck",

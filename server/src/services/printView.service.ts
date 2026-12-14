@@ -436,7 +436,7 @@ export async function renderPartnerStatementPrintHtml(
       ],
       report.lines.map((line) => [
         formatPdfDate(line.entry_date, lang, englishNumerals),
-        line.narration,
+        line.has_bill_photo ? `${line.narration} (${labels.billPhotoAttachedNote})` : line.narration,
         line.credit_paise > 0 ? formatPdfMoney(line.credit_paise, lang, englishNumerals) : '-',
         line.debit_paise > 0 ? formatPdfMoney(line.debit_paise, lang, englishNumerals) : '-',
         formatPdfMoney(line.running_balance_paise, lang, englishNumerals)
@@ -646,6 +646,27 @@ export function renderCyclePnlPrintHtml(
           formatPdfMoney(report.total_cost_paise, lang, englishNumerals)
         ]
       )}`;
+
+    if ((report.expense_rows?.length ?? 0) > 0) {
+      detailsHtml += `<h2>${escapeHtml(labels.expenseListingTitle)}</h2>
+        ${renderTableHtml(
+          [
+            { label: labels.colDate },
+            { label: labels.colCategory },
+            { label: labels.colNotes },
+            { label: labels.colAmount, align: 'right' }
+          ],
+          (report.expense_rows ?? []).map((exp) => {
+            const noteParts = [exp.description, exp.has_bill_photo ? labels.billPhotoAttachedNote : ''].filter(Boolean);
+            return [
+              formatPdfDate(exp.expense_date, lang, englishNumerals),
+              pickLocalizedName(exp.names, lang, exp.category_name),
+              noteParts.join(' • ') || '-',
+              formatPdfMoney(exp.amount_paise, lang, englishNumerals)
+            ];
+          })
+        )}`;
+    }
 
     if (report.partner_split) {
       const ps = report.partner_split;
