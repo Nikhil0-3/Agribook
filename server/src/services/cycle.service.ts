@@ -54,6 +54,7 @@ export interface CycleCreateInput {
   status?: 'planned' | 'active' | 'harvested' | 'settled';
   has_partnership?: boolean;
   notes?: string;
+  damage_description?: string;
   client_uuid?: string;
 }
 
@@ -69,6 +70,7 @@ export interface CycleUpdateInput {
   status?: 'planned' | 'active' | 'harvested';
   has_partnership?: boolean;
   notes?: string;
+  damage_description?: string;
   client_uuid?: string;
 }
 
@@ -581,6 +583,7 @@ export async function getCycleDetail(req: Request, cycleId: string) {
         status: 1,
         has_partnership: 1,
         notes: 1,
+        damage_description: 1,
         created_at: 1,
         updated_at: 1,
         plot_name: { $ifNull: [{ $arrayElemAt: ['$_plot.name', 0] }, null] },
@@ -679,6 +682,7 @@ export async function getCycleDetail(req: Request, cycleId: string) {
     status: doc.status,
     has_partnership: doc.has_partnership,
     notes: doc.notes,
+    damage_description: (doc as unknown as { damage_description?: string }).damage_description ?? '',
     created_at: doc.created_at,
     updated_at: doc.updated_at,
     plot_name: doc.plot_name,
@@ -785,7 +789,8 @@ export async function createCycle(req: Request, input: CycleCreateInput) {
     area: input.area ?? plot.area ?? 0,
     status: initialStatus,
     has_partnership: input.has_partnership ?? false,
-    notes: input.notes ?? ''
+    notes: input.notes ?? '',
+    damage_description: input.damage_description ?? ''
   });
 
   await cycle.save();
@@ -836,6 +841,9 @@ export async function updateCycle(req: Request, cycleId: string, input: CycleUpd
   }
   if (input.has_partnership !== undefined) cycle.has_partnership = input.has_partnership;
   if (input.notes !== undefined) cycle.notes = input.notes;
+  if (input.damage_description !== undefined) {
+    cycle.damage_description = input.damage_description.trim();
+  }
 
   assertBatchHarvestDate(cycle.mode, cycle.expected_harvest_date ?? null);
 

@@ -1,5 +1,8 @@
+import crypto from 'node:crypto';
 import type { Request } from 'express';
 import mongoose from 'mongoose';
+import { APP_SUPPORT_CONTACT_LINE } from '../config/brand.js';
+import { CREDIT_PROFILE_DISCLAIMER } from '../config/creditProfile.config.js';
 import Attendance from '../db/models/Attendance.js';
 import CropCycle from '../db/models/CropCycle.js';
 import Expense from '../db/models/Expense.js';
@@ -8,11 +11,13 @@ import PartnerLedger from '../db/models/PartnerLedger.js';
 import Partnership from '../db/models/Partnership.js';
 import Plot from '../db/models/Plot.js';
 import Sale from '../db/models/Sale.js';
+import StatementVerification from '../db/models/StatementVerification.js';
 import User from '../db/models/User.js';
 import YieldEstimate from '../db/models/YieldEstimate.js';
 import { assertPartnerCycleAccess, getAggregateFarmMatch, getScope } from '../db/scope.js';
 import {
   buildOrchardSummaryMetrics,
+  cropYearDateRange,
   resolveCropYear,
   type OrchardSummaryMetrics
 } from '../utils/cropYear.js';
@@ -20,6 +25,7 @@ import { parseReportLang, type ReportLang } from '../config/reportLabels.js';
 import { AppError } from '../utils/errors.js';
 import { amountToIndianWords } from '../utils/moneyToWords.js';
 import { parseDateInput } from '../utils/pagination.js';
+import { getCreditProfileForFarm } from './creditProfile.service.js';
 import { getCycleYearsByScope } from './cycle.service.js';
 import {
   formatBalanceSentence,
@@ -27,6 +33,7 @@ import {
   verifyPartnerLedgerChain,
   type LedgerIntegrityReport
 } from './ledger.service.js';
+import { convertAreaToAcres, type AreaUnit } from './split.service.js';
 import {
   serializeYieldEstimateDoc,
   type SerializedYieldEstimate
@@ -2339,17 +2346,35 @@ export async function verifyStatementByHash(rawHash: string): Promise<StatementV
     .lean();
 
   if (!matchedEntry) {
+    const stmtRecord = await StatementVerification.findOne({ head_hash: hash }).lean();
+    if (!stmtRecord) {
+      return {
+        verified: false,
+        status: 'Statement hash not found in ledger records',
+        head_hash: hash,
+        entry_count: 0,
+        verified_count: 0,
+        farm_name: null,
+        crop_name: null,
+        partner_name: null,
+        settlement_status: null,
+        attested_at: null,
+        verified_at: checkedAt
+      };
+    }
+
+    const farmOnly = await Farm.findById(stmtRecord.farm_id).select('name').lean();
     return {
-      verified: false,
-      status: 'Statement hash not found in ledger records',
-      head_hash: hash,
-      entry_count: 0,
-      verified_count: 0,
-      farm_name: null,
-      crop_name: null,
-      partner_name: null,
-      settlement_status: null,
-      attested_at: null,
+      verified: true,
+      status: 'Statement verified',
+      head_hash: stmtRecord.head_hash,
+      entry_count: stmtRecord.entry_count,
+      verified_count: stmtRecord.entry_count,
+      farm_name: farmOnly?.name ?? stmtRecord.farm_name,
+      crop_name: stmtRecord.crop_name || null,
+      partner_name: stmtRecord.partner_name ?? null,
+      settlement_status: stmtRecord.settlement_status ?? null,
+      attested_at: stmtRecord.attested_at ?? null,
       verified_at: checkedAt
     };
   }
@@ -2625,8 +2650,269 @@ export async function bankIncomeStatement(
   };
 }
 
+export interface CycleBankIncomeReport {
+  crop_year: number;
+  period_covered: {
+    from: Date;
+    to: Date;
+  };
+  cycle: {
+    id: string;
+    crop_name: string;
+    crop_names: { en?: string; mr?: string; hi?: string } | null;
+    plot_name: string;
+    season_label: string;
+    status: string;
+    has_partnership: boolean;
+    area: number;
+    area_unit: string;
+    area_acres: number;
+    area_hectares: number;
+  };
+  farm: {
+    id: string;
+    name: string;
+    village: string;
+    district: string;
+    farmer_name: string;
+    farmer_phone: string;
+  };
+  gross_revenue_paise: number;
+  net_revenue_paise: number;
+  total_cost_paise: number;
+  net_profit_paise: number;
+  costs_by_category: BankIncomeCategoryRow[];
+  attestation: {
+    state: 'attested' | 'pending' | 'disputed' | 'farmer_only';
+    partner_name: string | null;
+    attested_at: Date | null;
+  };
+  yield_estimate: SerializedYieldEstimate | null;
+  credit_readiness: {
+    status: 'ready' | 'insufficient_history';
+    band_label: string;
+    band_range: string;
+    score: number | null;
+    max_score: 100;
+    message?: string;
+    disclaimer: string;
+    disclaimer_all: typeof CREDIT_PROFILE_DISCLAIMER;
+  };
+  head_hash: string;
+  support_contact: string;
+}
+
+export async function cycleBankIncomeStatement(
+  req: Request,
+  cycleId: string,
+  options: { crop_year?: number; lang?: ReportLang } = {}
+): Promise<CycleBankIncomeReport> {
+  const pnl = await cyclePnl(req, cycleId);
+  const scope = getScope(req);
+  const lang = options.lang ?? 'en';
+  const farmObjectId = scope.farmId
+    ? new mongoose.Types.ObjectId(scope.farmId)
+    : new mongoose.Types.ObjectId(pnl.farm?.id ?? '');
+
+  const [farmDoc, ownerDoc, cycleDoc, persistedYield, partnershipDoc, creditProfile] =
+    await Promise.all([
+      Farm.findById(farmObjectId).select('name village district settings.orchard_year_start_month').lean(),
+      User.findOne({ farm_id: farmObjectId, role: 'owner', is_active: true })
+        .select('name phone')
+        .lean(),
+      CropCycle.findOne({ _id: cycleId, farm_id: farmObjectId }).lean(),
+      YieldEstimate.findOne({ farm_id: farmObjectId, cycle_id: cycleId }).lean(),
+      pnl.cycle.has_partnership
+        ? Partnership.findOne({ farm_id: farmObjectId, cycle_id: cycleId })
+            .select('_id partner_name settlement_status partner_attested_at owner_attested_at')
+            .sort({ created_at: 1 })
+            .lean()
+        : null,
+      getCreditProfileForFarm(req, { lang, format: 'json' })
+    ]);
+
+  if (!cycleDoc) {
+    throw new AppError(404, 'NOT_FOUND', 'Crop cycle not found');
+  }
+
+  const plotDoc = cycleDoc.plot_id
+    ? await Plot.findById(cycleDoc.plot_id).select('name area area_unit').lean()
+    : null;
+
+  const startMonth = farmDoc?.settings?.orchard_year_start_month ?? 4;
+  const resolvedYear =
+    options.crop_year && Number.isInteger(options.crop_year)
+      ? options.crop_year
+      : resolveCropYear(cycleDoc.planting_date, startMonth);
+
+  const areaUnit = ((plotDoc?.area_unit ?? pnl.cycle.area_unit ?? 'acre') as AreaUnit);
+  const rawArea =
+    cycleDoc.area && cycleDoc.area > 0
+      ? cycleDoc.area
+      : plotDoc?.area ?? pnl.cycle.area ?? 0;
+  const areaAcres = rawArea > 0 ? convertAreaToAcres(rawArea, areaUnit) : 0;
+  const areaHectares = Number((areaAcres * 0.40468564224).toFixed(2));
+
+  const yearBounds = cropYearDateRange(resolvedYear, startMonth);
+  const periodFrom =
+    options.crop_year || cycleDoc.mode === 'orchard'
+      ? yearBounds.start
+      : cycleDoc.planting_date;
+  const periodTo =
+    options.crop_year || cycleDoc.mode === 'orchard'
+      ? new Date(yearBounds.end.getTime() - 86_400_000)
+      : cycleDoc.end_date ?? cycleDoc.expected_harvest_date ?? new Date();
+
+  let attestationState: CycleBankIncomeReport['attestation']['state'] = 'farmer_only';
+  if (pnl.cycle.has_partnership) {
+    const pStatus = partnershipDoc?.settlement_status ?? 'pending';
+    attestationState =
+      pStatus === 'attested' ? 'attested' : pStatus === 'disputed' ? 'disputed' : 'pending';
+  }
+
+  let ledgerHeadHash = '';
+  let entryCount = pnl.expenses_by_category.reduce((s, c) => s + c.count, 0);
+  if (partnershipDoc) {
+    const chain = await verifyPartnerLedgerChain(partnershipDoc._id.toString(), {
+      farmId: farmObjectId.toString()
+    });
+    if (chain.ok && chain.total_entries > 0) {
+      ledgerHeadHash = chain.head_hash;
+      entryCount = Math.max(entryCount, chain.total_entries);
+    }
+  }
+
+  const yieldEst = serializeYieldEstimateDoc(
+    persistedYield as unknown as Record<string, unknown> | null
+  );
+
+  const insufficientBandLabel =
+    lang === 'mr'
+      ? 'अपुरा इतिहास'
+      : lang === 'hi'
+        ? 'अपर्याप्त इतिहास'
+        : 'Insufficient history';
+
+  const creditReadiness: CycleBankIncomeReport['credit_readiness'] =
+    creditProfile.status === 'ready'
+      ? {
+          status: 'ready',
+          band_label: creditProfile.band.label,
+          band_range: creditProfile.band.range,
+          score: creditProfile.score,
+          max_score: creditProfile.max_score,
+          disclaimer: creditProfile.disclaimer,
+          disclaimer_all: creditProfile.disclaimer_all
+        }
+      : {
+          status: 'insufficient_history',
+          band_label: insufficientBandLabel,
+          band_range: '',
+          score: null,
+          max_score: 100,
+          message: creditProfile.guard.message,
+          disclaimer: creditProfile.disclaimer,
+          disclaimer_all: creditProfile.disclaimer_all
+        };
+
+  const headHash = crypto
+    .createHash('sha256')
+    .update(
+      JSON.stringify({
+        report_type: 'bank_income',
+        farm_id: farmObjectId.toString(),
+        cycle_id: pnl.cycle.id,
+        crop_year: resolvedYear,
+        gross_revenue_paise: pnl.gross_revenue_paise,
+        total_cost_paise: pnl.total_cost_paise,
+        net_profit_paise: pnl.net_revenue_paise - pnl.total_cost_paise,
+        attestation_state: attestationState,
+        yield_expected_kg: yieldEst?.status === 'ready' ? yieldEst.expected_kg : 0,
+        credit_band: creditReadiness.status === 'ready' ? creditProfile.status === 'ready' ? creditProfile.band.key : '' : 'insufficient_history',
+        ledger_head_hash: ledgerHeadHash
+      }),
+      'utf8'
+    )
+    .digest('hex');
+
+  const attestedAt =
+    partnershipDoc?.partner_attested_at ?? partnershipDoc?.owner_attested_at ?? null;
+  const farmName = farmDoc?.name ?? pnl.farm?.name ?? 'Farm';
+
+  await StatementVerification.findOneAndUpdate(
+    { head_hash: headHash },
+    {
+      $setOnInsert: {
+        farm_id: farmObjectId,
+        cycle_id: new mongoose.Types.ObjectId(pnl.cycle.id),
+        report_type: 'bank_income',
+        crop_year: resolvedYear,
+        head_hash: headHash,
+        farm_name: farmName,
+        crop_name: pnl.cycle.crop_name,
+        partner_name: partnershipDoc?.partner_name ?? null,
+        entry_count: Math.max(1, entryCount),
+        settlement_status: partnershipDoc?.settlement_status ?? null,
+        attested_at: attestedAt,
+        issued_at: new Date()
+      }
+    },
+    { upsert: true }
+  );
+
+  return {
+    crop_year: resolvedYear,
+    period_covered: { from: periodFrom, to: periodTo },
+    cycle: {
+      id: pnl.cycle.id,
+      crop_name: pnl.cycle.crop_name,
+      crop_names: pnl.cycle.crop_names ?? { en: pnl.cycle.crop_name, mr: '', hi: '' },
+      plot_name: pnl.cycle.plot_name ?? plotDoc?.name ?? '-',
+      season_label: pnl.cycle.season_label ?? '',
+      status: pnl.cycle.status,
+      has_partnership: pnl.cycle.has_partnership,
+      area: Number(rawArea),
+      area_unit: areaUnit,
+      area_acres: Number(areaAcres.toFixed(2)),
+      area_hectares: areaHectares
+    },
+    farm: {
+      id: farmObjectId.toString(),
+      name: farmName,
+      village: farmDoc?.village ?? pnl.farm?.village ?? '',
+      district: farmDoc?.district ?? pnl.farm?.district ?? '',
+      farmer_name: ownerDoc?.name ?? farmName,
+      farmer_phone: ownerDoc?.phone ?? ''
+    },
+    gross_revenue_paise: pnl.gross_revenue_paise,
+    net_revenue_paise: pnl.net_revenue_paise,
+    total_cost_paise: pnl.total_cost_paise,
+    net_profit_paise: pnl.net_revenue_paise - pnl.total_cost_paise,
+    costs_by_category: pnl.expenses_by_category.map((c) => ({
+      category_id: c.category_id,
+      category_name: c.category_name,
+      names: c.names,
+      group: c.group,
+      total_paise: c.total_paise,
+      share_pct: c.share_pct
+    })),
+    attestation: {
+      state: attestationState,
+      partner_name: partnershipDoc?.partner_name ?? null,
+      attested_at: attestedAt
+    },
+    yield_estimate: yieldEst,
+    credit_readiness: creditReadiness,
+    head_hash: headHash,
+    support_contact: APP_SUPPORT_CONTACT_LINE
+  };
+}
+
 export interface InsuranceClaimReport {
-  cycle: CyclePnlReport['cycle'];
+  cycle: CyclePnlReport['cycle'] & {
+    area_acres: number;
+    area_hectares: number;
+  };
   farm: {
     id: string;
     name: string;
@@ -2644,6 +2930,9 @@ export interface InsuranceClaimReport {
   estimated_loss_paise: number;
   costs_incurred_paise: number;
   expenses_by_category: CyclePnlCategoryRow[];
+  yield_estimate: SerializedYieldEstimate | null;
+  head_hash: string;
+  support_contact: string;
 }
 
 export async function insuranceClaimReport(
@@ -2658,44 +2947,119 @@ export async function insuranceClaimReport(
 ): Promise<InsuranceClaimReport> {
   const pnl = await cyclePnl(req, options.cycle_id);
   const scope = getScope(req);
-  const ownerDoc = scope.farmId
-    ? await User.findOne({ farm_id: scope.farmId, role: 'owner', is_active: true })
-        .select('name phone')
-        .lean()
+  const farmObjectId = scope.farmId
+    ? new mongoose.Types.ObjectId(scope.farmId)
+    : new mongoose.Types.ObjectId(pnl.farm?.id ?? '');
+
+  const [ownerDoc, cycleDoc, persistedYield] = await Promise.all([
+    User.findOne({ farm_id: farmObjectId, role: 'owner', is_active: true })
+      .select('name phone')
+      .lean(),
+    CropCycle.findOne({ _id: options.cycle_id, farm_id: farmObjectId })
+      .select('plot_id area damage_description')
+      .lean(),
+    YieldEstimate.findOne({ farm_id: farmObjectId, cycle_id: options.cycle_id }).lean()
+  ]);
+
+  const plotDoc = cycleDoc?.plot_id
+    ? await Plot.findById(cycleDoc.plot_id).select('area area_unit').lean()
     : null;
+  const areaUnit = ((plotDoc?.area_unit ?? pnl.cycle.area_unit ?? 'acre') as AreaUnit);
+  const rawArea =
+    cycleDoc?.area && cycleDoc.area > 0 ? cycleDoc.area : plotDoc?.area ?? pnl.cycle.area ?? 0;
+  const areaAcres = rawArea > 0 ? convertAreaToAcres(rawArea, areaUnit) : 0;
+  const areaHectares = Number((areaAcres * 0.40468564224).toFixed(2));
+
+  const yieldEst = serializeYieldEstimateDoc(
+    persistedYield as unknown as Record<string, unknown> | null
+  );
 
   const expectedYieldKg =
     options.expected_yield_kg !== undefined && Number.isFinite(options.expected_yield_kg)
       ? Math.max(0, options.expected_yield_kg)
-      : pnl.total_harvest_kg;
+      : yieldEst?.status === 'ready'
+        ? yieldEst.expected_kg
+        : pnl.total_harvest_kg;
   const expectedRevenuePaise =
     options.expected_revenue_paise !== undefined && Number.isFinite(options.expected_revenue_paise)
       ? Math.max(0, Math.round(options.expected_revenue_paise))
       : Math.max(pnl.total_cost_paise, pnl.net_revenue_paise);
   const realisedRevenuePaise = pnl.net_revenue_paise;
   const estimatedLossPaise = Math.max(0, expectedRevenuePaise - realisedRevenuePaise);
+  const damageDate = options.damage_date?.trim() || new Date().toISOString().slice(0, 10);
+  const storedDesc = (cycleDoc as unknown as { damage_description?: string } | null)
+    ?.damage_description;
+  const damageDescription =
+    options.damage_description?.trim() ||
+    storedDesc?.trim() ||
+    'Unseasonal weather / crop damage reported during standing crop stage.';
+
+  const farmName = pnl.farm?.name ?? 'Farm';
+  const entryCount = pnl.expenses_by_category.reduce((s, c) => s + c.count, 0);
+  const headHash = crypto
+    .createHash('sha256')
+    .update(
+      JSON.stringify({
+        report_type: 'insurance_claim',
+        farm_id: farmObjectId.toString(),
+        cycle_id: pnl.cycle.id,
+        damage_date: damageDate,
+        damage_description: damageDescription,
+        costs_incurred_paise: pnl.total_cost_paise,
+        expected_revenue_paise: expectedRevenuePaise,
+        realised_revenue_paise: realisedRevenuePaise
+      }),
+      'utf8'
+    )
+    .digest('hex');
+
+  await StatementVerification.findOneAndUpdate(
+    { head_hash: headHash },
+    {
+      $setOnInsert: {
+        farm_id: farmObjectId,
+        cycle_id: new mongoose.Types.ObjectId(pnl.cycle.id),
+        report_type: 'insurance_claim',
+        crop_year: null,
+        head_hash: headHash,
+        farm_name: farmName,
+        crop_name: pnl.cycle.crop_name,
+        partner_name: null,
+        entry_count: Math.max(1, entryCount),
+        settlement_status: null,
+        attested_at: null,
+        issued_at: new Date()
+      }
+    },
+    { upsert: true }
+  );
 
   return {
-    cycle: pnl.cycle,
+    cycle: {
+      ...pnl.cycle,
+      area_acres: Number(areaAcres.toFixed(2)),
+      area_hectares: areaHectares
+    },
     farm: {
-      id: pnl.farm?.id ?? scope.farmId ?? '',
-      name: pnl.farm?.name ?? 'Farm',
+      id: farmObjectId.toString(),
+      name: farmName,
       village: pnl.farm?.village ?? '',
       district: pnl.farm?.district ?? '',
-      farmer_name: ownerDoc?.name ?? pnl.farm?.name ?? 'Farmer',
+      farmer_name: ownerDoc?.name ?? farmName,
       farmer_phone: ownerDoc?.phone ?? ''
     },
-    damage_date: options.damage_date?.trim() || new Date().toISOString().slice(0, 10),
-    damage_description:
-      options.damage_description?.trim() ||
-      'Unseasonal weather / crop damage reported during standing crop stage.',
+    damage_date: damageDate,
+    damage_description: damageDescription,
     expected_yield_kg: expectedYieldKg,
     realised_yield_kg: pnl.total_harvest_kg,
     expected_revenue_paise: expectedRevenuePaise,
     realised_revenue_paise: realisedRevenuePaise,
     estimated_loss_paise: estimatedLossPaise,
     costs_incurred_paise: pnl.total_cost_paise,
-    expenses_by_category: pnl.expenses_by_category
+    expenses_by_category: pnl.expenses_by_category,
+    yield_estimate: yieldEst,
+    head_hash: headHash,
+    support_contact: APP_SUPPORT_CONTACT_LINE
   };
 }
 

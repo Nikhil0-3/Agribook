@@ -42,6 +42,7 @@ const createCycleSchema = z
     status: z.enum(['planned', 'active', 'harvested', 'settled']).optional(),
     has_partnership: z.boolean().optional().default(false),
     notes: z.string().optional().default(''),
+    damage_description: z.string().max(1000).optional().default(''),
     client_uuid: z.string().trim().min(1).optional()
   })
   .superRefine((data, ctx) => {
@@ -65,7 +66,8 @@ const updateCycleSchema = z.object({
   area: z.coerce.number().nonnegative().optional(),
   status: z.enum(['planned', 'active', 'harvested']).optional(),
   has_partnership: z.boolean().optional(),
-  notes: z.string().optional()
+  notes: z.string().optional(),
+  damage_description: z.string().max(1000).optional()
 });
 
 router.get(

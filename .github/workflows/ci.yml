@@ -20,12 +20,10 @@ jobs:
         with:
           node-version: '22.13.0'
           cache: 'npm'
-          cache-dependency-path: |
-            server/package-lock.json
-            client/package-lock.json
+          cache-dependency-path: package-lock.json
 
       - name: Install dependencies
-        run: npm install --legacy-peer-deps --include=dev
+        run: npm ci --legacy-peer-deps
 
       - name: Typecheck
         run: npm run typecheck

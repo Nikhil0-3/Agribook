@@ -768,6 +768,7 @@ async function performCredentialReset(
 
   let pushDelivered = false;
   let manualNotificationRequired = false;
+  let notificationError = '';
 
   // Hostile-owner defense: silent PIN resets on another account are never allowed.
   if (kind === 'pin' && targetId !== actorScope.userId) {
@@ -779,22 +780,35 @@ async function performCredentialReset(
     }).format(resetAt);
     const alertTitle = 'Security alert: Your PIN was reset';
     const alertBody = `Your AgriBook PIN was reset by ${actorLabel} at ${resetTimeStr} IST. Sign in and choose your own new PIN immediately.`;
-    await notify(targetId, {
-      farmId: targetFarmId,
-      type: 'pin_reset_alert',
-      title: alertTitle,
-      body: alertBody,
-      link: '/change-pin'
-    });
-    const pushSubCount = await PushSubscription.countDocuments({ user_id: targetId });
-    if (pushSubCount > 0) {
-      const pushRes = await sendPushAlertToUser(targetId, {
+    try {
+      await notify(targetId, {
+        farmId: targetFarmId,
+        type: 'pin_reset_alert',
         title: alertTitle,
         body: alertBody,
-        url: '/change-pin',
-        tag: `pin-reset-${targetId}`
+        link: '/change-pin'
       });
-      pushDelivered = pushRes.sent > 0;
+      const pushSubCount = await PushSubscription.countDocuments({ user_id: targetId });
+      if (pushSubCount > 0) {
+        const pushRes = await sendPushAlertToUser(targetId, {
+          title: alertTitle,
+          body: alertBody,
+          url: '/change-pin',
+          tag: `pin-reset-${targetId}`
+        });
+        pushDelivered = pushRes.sent > 0;
+      }
+    } catch (err) {
+      notificationError = err instanceof Error ? err.message : String(err);
+      logger.warn(
+        {
+          err,
+          target_user_id: targetId,
+          target_farm_id: targetFarmId,
+          actor_id: actorScope.userId
+        },
+        'Failed to deliver PIN reset alert notification'
+      );
     }
     manualNotificationRequired = !pushDelivered;
   }
@@ -820,7 +834,12 @@ async function performCredentialReset(
         ? {
             push_delivered: pushDelivered,
             manual_notification: manualNotificationRequired,
-            notification_delivery: pushDelivered ? 'in_app_and_push' : 'manual_whatsapp'
+            notification_delivery: notificationError
+              ? 'failed'
+              : pushDelivered
+                ? 'in_app_and_push'
+                : 'manual_whatsapp',
+            ...(notificationError ? { notification_error: notificationError } : {})
           }
         : {})
     },

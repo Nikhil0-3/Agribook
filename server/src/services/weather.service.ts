@@ -574,7 +574,18 @@ export async function ensureDefaultPlaceForUser(userId: string, farmId: string |
       const nextSource = normalizePlaceSource(p.source, p.label);
       if (p.source !== nextSource) {
         staleIds.push(p._id.toString());
-        void UserPlace.updateOne({ _id: p._id }, { $set: { source: nextSource } }).catch(() => {});
+        void UserPlace.updateOne({ _id: p._id }, { $set: { source: nextSource } }).catch((err) => {
+          logger.warn(
+            {
+              err,
+              userId,
+              place_id: p._id.toString(),
+              previous_source: p.source,
+              next_source: nextSource
+            },
+            'Failed to update UserPlace source during normalization'
+          );
+        });
       }
       return { ...p, source: nextSource, id: p._id.toString() };
     });

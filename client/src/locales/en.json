@@ -377,7 +377,11 @@
     "yieldHigh": "Optimistic",
     "yieldUnitKg": "kg",
     "yieldUnitQtl": "qtl",
-    "yieldUnitQtlPerAcre": "qtl/acre"
+    "yieldUnitQtlPerAcre": "qtl/acre",
+    "documentsTab": {
+      "saveDamageBtn": "Save Damage Description",
+      "damageSavedMsg": "Damage description saved to crop cycle"
+    }
   },
   "partnership": {
     "emptyTitle": "No partner linked to this cycle yet",
@@ -1544,6 +1548,7 @@
     "fromLabel": "From",
     "toLabel": "To",
     "allSeasons": "All Seasons",
+    "allCycles": "All Farm Cycles (Combined)",
     "openAnalysisBtn": "Open Analysis",
     "viewScreenBtn": "View Screen",
     "generateBtn": "Generate",

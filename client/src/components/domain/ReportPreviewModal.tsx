@@ -30,6 +30,7 @@ export interface ReportPreviewTarget {
   shareHeadline: string;
   from?: string;
   to?: string;
+  supportsLocalizedPdf?: boolean;
   extraParams?: Record<string, string | undefined>;
 }
 
@@ -42,7 +43,7 @@ export interface ReportPreviewModalProps {
 export function ReportPreviewModal({ open, target, onClose }: ReportPreviewModalProps) {
   const { t, i18n } = useTranslation();
   const lang: AppLocale = getActiveLanguage(i18n.language);
-  const isPrintOnly = lang === 'mr' || lang === 'hi';
+  const isPrintOnly = (lang === 'mr' || lang === 'hi') && !target?.supportsLocalizedPdf;
 
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const [blobUrl, setBlobUrl] = useState<string | null>(null);

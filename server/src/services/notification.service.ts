@@ -294,6 +294,8 @@ function sleep(ms: number): Promise<void> {
 
 async function dispatchWhatsAppWithRetries(params: {
   notificationId: string;
+  userId: string;
+  farmId: string | null;
   provider: WhatsAppProvider;
   payload: WhatsAppTemplatePayload;
 }): Promise<void> {
@@ -361,6 +363,21 @@ async function dispatchWhatsAppWithRetries(params: {
         }
       }
     );
+    await recordAudit({
+      farmId: params.farmId,
+      userId: params.userId,
+      action: 'NOTIFICATION_DISPATCH_FAILED',
+      entity: 'notifications',
+      entityId: params.notificationId,
+      after: {
+        type: params.payload.type,
+        template: params.payload.template,
+        provider: params.provider.name,
+        attempts: maxAttempts,
+        error: lastError
+      },
+      source: 'system'
+    });
   }
 }
 
@@ -444,6 +461,8 @@ export async function notify(userId: string, input: NotifyInput) {
     const taskPromise = (async () => {
       await dispatchWhatsAppWithRetries({
         notificationId: doc._id.toString(),
+        userId,
+        farmId: resolvedFarmId,
         provider,
         payload: {
           toPhone: user.phone,
@@ -458,7 +477,31 @@ export async function notify(userId: string, input: NotifyInput) {
     pendingQueueTasks.add(taskPromise);
     queueChain = queueChain
       .then(() => taskPromise)
-      .catch(() => undefined)
+      .catch(async (err) => {
+        logger.warn(
+          {
+            err,
+            notification_id: doc._id.toString(),
+            userId,
+            farmId: resolvedFarmId,
+            type: input.type
+          },
+          'Async WhatsApp notification queue dispatch failed'
+        );
+        await recordAudit({
+          farmId: resolvedFarmId,
+          userId,
+          action: 'NOTIFICATION_DISPATCH_FAILED',
+          entity: 'notifications',
+          entityId: doc._id.toString(),
+          after: {
+            type: input.type,
+            template: templateName ?? input.type,
+            error: err instanceof Error ? err.message : String(err)
+          },
+          source: 'system'
+        });
+      })
       .finally(() => {
         pendingQueueTasks.delete(taskPromise);
       });

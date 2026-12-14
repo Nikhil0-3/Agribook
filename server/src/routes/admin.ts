@@ -75,7 +75,10 @@ router.get(
 router.get(
   '/farms/:id',
   asyncHandler(async (req, res) => {
-    const data = await getAdminFarmDetail(String(req.params.id ?? ''));
+    const data = await getAdminFarmDetail(String(req.params.id ?? ''), {
+      page: typeof req.query.page === 'string' ? req.query.page : undefined,
+      limit: typeof req.query.limit === 'string' ? req.query.limit : undefined
+    });
     ok(res, data);
   })
 );

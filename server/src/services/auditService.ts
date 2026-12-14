@@ -48,6 +48,8 @@ export interface AuditInput {
   source?: string;
   ip?: string;
   userAgent?: string;
+  session?: mongoose.ClientSession | null;
+  throwOnError?: boolean;
 }
 
 function redactPayload(value: unknown): unknown {
@@ -66,7 +68,7 @@ export async function recordAudit(input: AuditInput): Promise<void> {
     const impersonationReason = impersonatedBy
       ? (input.impersonationReason ?? getActiveImpersonationReason() ?? '')
       : '';
-    await AuditLog.create({
+    const docPayload = {
       farm_id: input.farmId,
       user_id: input.userId,
       impersonated_by: impersonatedBy,
@@ -79,9 +81,17 @@ export async function recordAudit(input: AuditInput): Promise<void> {
       source: input.source ?? '',
       ip: input.ip ?? '',
       user_agent: input.userAgent ?? ''
-    });
+    };
+    if (input.session) {
+      await AuditLog.create([docPayload], { session: input.session });
+    } else {
+      await AuditLog.create(docPayload);
+    }
   } catch (err) {
     logger.error({ err }, 'Failed to write audit log');
+    if (input.throwOnError || input.session) {
+      throw err;
+    }
   }
 }
 

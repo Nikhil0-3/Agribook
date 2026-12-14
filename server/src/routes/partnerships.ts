@@ -192,7 +192,9 @@ router.get(
       typeof req.query.partnership_id === 'string' ? req.query.partnership_id : undefined;
     const data = await listPartnerAdvances(farmId, {
       partnershipId,
-      ...(scope.role === 'partner' ? { partnerUserId: scope.userId } : {})
+      ...(scope.role === 'partner' ? { partnerUserId: scope.userId } : {}),
+      page: typeof req.query.page === 'string' ? req.query.page : undefined,
+      limit: typeof req.query.limit === 'string' ? req.query.limit : undefined
     });
     ok(res, data);
   })
@@ -443,7 +445,9 @@ router.get(
     const farmId = resolveWriteFarmId(req);
     const data = await listPartnerAdvances(farmId, {
       partnershipId: String(req.params.id ?? ''),
-      ...(scope.role === 'partner' ? { partnerUserId: scope.userId } : {})
+      ...(scope.role === 'partner' ? { partnerUserId: scope.userId } : {}),
+      page: typeof req.query.page === 'string' ? req.query.page : undefined,
+      limit: typeof req.query.limit === 'string' ? req.query.limit : undefined
     });
     ok(res, data);
   })

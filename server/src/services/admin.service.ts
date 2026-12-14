@@ -219,7 +219,10 @@ export async function getFarmUsage(farmId: string) {
   };
 }
 
-export async function getAdminFarmDetail(farmId: string) {
+export async function getAdminFarmDetail(
+  farmId: string,
+  options: { page?: string; limit?: string } = {}
+) {
   if (!mongoose.Types.ObjectId.isValid(farmId)) {
     throw new AppError(404, 'NOT_FOUND', 'Farm not found');
   }
@@ -229,13 +232,23 @@ export async function getAdminFarmDetail(farmId: string) {
     throw new AppError(404, 'NOT_FOUND', 'Farm not found');
   }
 
-  const [usage, planUsage, users, rawAudits] = await Promise.all([
+  const { page, limit, skip } = parsePagination({
+    query: {
+      page: options.page,
+      limit: options.limit ?? '50'
+    }
+  } as unknown as Request);
+
+  const [usage, planUsage, users, usersTotal, rawAudits] = await Promise.all([
     getFarmUsage(farmId),
     getFarmPlanUsage(farmId),
     User.find({ farm_id: farm._id })
       .select('-pin_hash -password_hash -refresh_token_hash -otp_hash')
       .sort({ created_at: 1 })
+      .skip(skip)
+      .limit(limit)
       .lean(),
+    User.countDocuments({ farm_id: farm._id }),
     AuditLog.find({ farm_id: farm._id }).sort({ created_at: -1 }).limit(20).lean()
   ]);
 
@@ -262,6 +275,7 @@ export async function getAdminFarmDetail(farmId: string) {
         last_reset: resetMap.get(id) ?? null
       };
     }),
+    users_meta: buildMeta(page, limit, usersTotal),
     recent_audits: enrichedAudits
   };
 }

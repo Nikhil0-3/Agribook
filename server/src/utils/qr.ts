@@ -17,14 +17,14 @@ export function buildStatementVerifyUrl(headHash: string, originOverride?: strin
 /**
  * Generates a PNG buffer for embedding scannable QR codes inside PDFKit documents.
  */
-export async function generateQrPngBuffer(content: string): Promise<Buffer> {
+export async function generateQrPngBuffer(content: string, monochrome = false): Promise<Buffer> {
   return QRCode.toBuffer(content, {
     type: 'png',
     width: 144,
     margin: 1,
     errorCorrectionLevel: 'M',
     color: {
-      dark: '#10201A',
+      dark: monochrome ? '#000000' : '#10201A',
       light: '#FFFFFF'
     }
   });
@@ -33,14 +33,14 @@ export async function generateQrPngBuffer(content: string): Promise<Buffer> {
 /**
  * Generates an inline SVG markup string for crisp vector QR printing in HTML print views.
  */
-export async function generateQrSvgString(content: string): Promise<string> {
+export async function generateQrSvgString(content: string, monochrome = false): Promise<string> {
   return QRCode.toString(content, {
     type: 'svg',
     width: 96,
     margin: 1,
     errorCorrectionLevel: 'M',
     color: {
-      dark: '#10201A',
+      dark: monochrome ? '#000000' : '#10201A',
       light: '#FFFFFF'
     }
   });

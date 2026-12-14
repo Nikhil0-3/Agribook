@@ -377,7 +377,11 @@
     "yieldHigh": "कमाल",
     "yieldUnitKg": "किलो",
     "yieldUnitQtl": "क्विंटल",
-    "yieldUnitQtlPerAcre": "क्विंटल/एकर"
+    "yieldUnitQtlPerAcre": "क्विंटल/एकर",
+    "documentsTab": {
+      "saveDamageBtn": "नुकसान तपशील जतन करा",
+      "damageSavedMsg": "नुकसान तपशील पीक हंगामात जतन झाला"
+    }
   },
   "partnership": {
     "emptyTitle": "या हंगामात अद्याप भागीदार जोडलेला नाही",
@@ -1544,6 +1548,7 @@
     "fromLabel": "पासून",
     "toLabel": "पर्यंत",
     "allSeasons": "सर्व हंगाम",
+    "allCycles": "सर्व पीक हंगाम (एकत्रित)",
     "openAnalysisBtn": "तपशील पहा",
     "viewScreenBtn": "स्क्रीनवर पहा",
     "generateBtn": "तयार करा",

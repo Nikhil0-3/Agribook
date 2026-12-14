@@ -12,6 +12,7 @@ import { assertPartnerCycleAccess, getAggregateFarmMatch, getScope } from '../db
 import { resolveCropYear } from '../utils/cropYear.js';
 import { AppError } from '../utils/errors.js';
 import { parseDateInput } from '../utils/pagination.js';
+import { withTransaction } from '../utils/withTransaction.js';
 import { recordAudit } from './auditService.js';
 import type { ServiceActor } from './expense.service.js';
 import {
@@ -136,10 +137,7 @@ export async function createSaleWithLedger(rawInput: unknown, actor: ServiceActo
   });
   const body = { ...parsed, receipt_photo_url: receiptPhotoUrl };
 
-  const session = await mongoose.startSession();
-  try {
-    session.startTransaction();
-
+  const txResult = await withTransaction(async (session) => {
     if (body.client_uuid) {
       const existing = await Sale.findOne({
         farm_id: actor.farmId,
@@ -148,8 +146,10 @@ export async function createSaleWithLedger(rawInput: unknown, actor: ServiceActo
         .session(session)
         .lean();
       if (existing) {
-        await session.commitTransaction();
-        return { created: false, sale: { ...existing, id: existing._id.toString() } };
+        return {
+          created: false as const,
+          sale: { ...existing, id: existing._id.toString() }
+        };
       }
     }
 
@@ -238,28 +238,30 @@ export async function createSaleWithLedger(rawInput: unknown, actor: ServiceActo
       }
     }
 
-    await session.commitTransaction();
+    return {
+      created: true as const,
+      sale: { ...sale.toObject(), id: sale._id.toString() },
+      phi_warning: phiWarning
+    };
+  });
 
-    const serialized = { ...sale.toObject(), id: sale._id.toString() };
-    await recordAudit({
-      farmId: actor.farmId,
-      userId: actor.userId,
-      action: 'CREATE_SALE',
-      entity: 'sales',
-      entityId: serialized.id,
-      after: serialized,
-      source: actor.source ?? (actor.role === 'partner' ? 'partner' : 'farmer'),
-      ip: actor.ip,
-      userAgent: actor.userAgent
-    });
-
-    return { created: true, sale: serialized, phi_warning: phiWarning };
-  } catch (err) {
-    if (session.inTransaction()) await session.abortTransaction();
-    throw err;
-  } finally {
-    await session.endSession();
+  if (!txResult.created) {
+    return txResult;
   }
+
+  await recordAudit({
+    farmId: actor.farmId,
+    userId: actor.userId,
+    action: 'CREATE_SALE',
+    entity: 'sales',
+    entityId: txResult.sale.id,
+    after: txResult.sale,
+    source: actor.source ?? (actor.role === 'partner' ? 'partner' : 'farmer'),
+    ip: actor.ip,
+    userAgent: actor.userAgent
+  });
+
+  return txResult;
 }
 
 export async function voidSaleWithLedger(id: string, reason: string, actor: ServiceActor) {
@@ -272,10 +274,7 @@ export async function voidSaleWithLedger(id: string, reason: string, actor: Serv
     });
   }
 
-  const session = await mongoose.startSession();
-  try {
-    session.startTransaction();
-
+  const { before, saleSerialized } = await withTransaction(async (session) => {
     const sale = await Sale.findOne({ _id: id, farm_id: actor.farmId }).session(session);
     if (!sale) {
       throw new AppError(404, 'NOT_FOUND', 'Sale record not found');
@@ -284,7 +283,7 @@ export async function voidSaleWithLedger(id: string, reason: string, actor: Serv
       throw new AppError(409, 'ALREADY_VOID', 'Sale record is already voided');
     }
 
-    const before = sale.toObject();
+    const beforeSnapshot = sale.toObject();
     sale.status = 'void';
     sale.void_reason = reason.trim();
     sale.set('voided_by', actor.userId);
@@ -314,28 +313,26 @@ export async function voidSaleWithLedger(id: string, reason: string, actor: Serv
       }
     }
 
-    await session.commitTransaction();
+    return {
+      before: beforeSnapshot,
+      saleSerialized: { ...sale.toObject(), id: sale._id.toString() }
+    };
+  });
 
-    await recordAudit({
-      farmId: actor.farmId,
-      userId: actor.userId,
-      action: 'VOID_SALE',
-      entity: 'sales',
-      entityId: sale._id.toString(),
-      before,
-      after: sale.toObject(),
-      source: actor.source ?? (actor.role === 'partner' ? 'partner' : 'farmer'),
-      ip: actor.ip,
-      userAgent: actor.userAgent
-    });
+  await recordAudit({
+    farmId: actor.farmId,
+    userId: actor.userId,
+    action: 'VOID_SALE',
+    entity: 'sales',
+    entityId: saleSerialized.id,
+    before,
+    after: saleSerialized,
+    source: actor.source ?? (actor.role === 'partner' ? 'partner' : 'farmer'),
+    ip: actor.ip,
+    userAgent: actor.userAgent
+  });
 
-    return { ...sale.toObject(), id: sale._id.toString() };
-  } catch (err) {
-    if (session.inTransaction()) await session.abortTransaction();
-    throw err;
-  } finally {
-    await session.endSession();
-  }
+  return saleSerialized;
 }
 
 export async function reverseSaleWithLedger(
@@ -359,10 +356,7 @@ export async function reverseSaleWithLedger(
     ? parseDateInput(options.reversal_date)
     : new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
 
-  const session = await mongoose.startSession();
-  try {
-    session.startTransaction();
-
+  const { beforeOriginal, originalObj, reversalObj } = await withTransaction(async (session) => {
     const original = await Sale.findOne({ _id: id, farm_id: actor.farmId }).session(session);
     if (!original) {
       throw new AppError(404, 'NOT_FOUND', 'Sale record not found');
@@ -447,43 +441,42 @@ export async function reverseSaleWithLedger(
       }
     }
 
-    const beforeOriginal = original.toObject();
+    const beforeOrig = original.toObject();
     original.status = 'reversed';
     original.set('reversed_by_id', reversalSale._id);
     original.reversed_at = new Date();
     original.reversal_reason = cleanReason;
     await original.save({ session });
 
-    await session.commitTransaction();
-
-    await recordAudit({
-      farmId: actor.farmId,
-      userId: actor.userId,
-      action: 'REVERSE_SALE',
-      entity: 'sales',
-      entityId: original._id.toString(),
-      before: beforeOriginal,
-      after: {
-        original_id: original._id.toString(),
-        reversal_id: reversalSale._id.toString(),
-        net_paise: reversalSale.net_paise,
-        reason: cleanReason
-      },
-      source: actor.source ?? (actor.role === 'partner' ? 'partner' : 'farmer'),
-      ip: actor.ip,
-      userAgent: actor.userAgent
-    });
-
     return {
-      original: { ...original.toObject(), id: original._id.toString() },
-      reversal: { ...reversalSale.toObject(), id: reversalSale._id.toString() }
+      beforeOriginal: beforeOrig,
+      originalObj: { ...original.toObject(), id: original._id.toString() },
+      reversalObj: { ...reversalSale.toObject(), id: reversalSale._id.toString() }
     };
-  } catch (err) {
-    if (session.inTransaction()) await session.abortTransaction();
-    throw err;
-  } finally {
-    await session.endSession();
-  }
+  });
+
+  await recordAudit({
+    farmId: actor.farmId,
+    userId: actor.userId,
+    action: 'REVERSE_SALE',
+    entity: 'sales',
+    entityId: originalObj.id,
+    before: beforeOriginal,
+    after: {
+      original_id: originalObj.id,
+      reversal_id: reversalObj.id,
+      net_paise: reversalObj.net_paise,
+      reason: cleanReason
+    },
+    source: actor.source ?? (actor.role === 'partner' ? 'partner' : 'farmer'),
+    ip: actor.ip,
+    userAgent: actor.userAgent
+  });
+
+  return {
+    original: originalObj,
+    reversal: reversalObj
+  };
 }
 
 export async function updateSaleMetadata(id: string, rawPatch: unknown, actor: ServiceActor) {
@@ -556,10 +549,7 @@ export async function recordSaleReceipt(saleId: string, rawInput: unknown, actor
     throw new AppError(404, 'NOT_FOUND', 'Sale record not found');
   }
 
-  const session = await mongoose.startSession();
-  try {
-    session.startTransaction();
-
+  const txResult = await withTransaction(async (session) => {
     if (body.client_uuid) {
       const existingRec = await Receipt.findOne({
         farm_id: actor.farmId,
@@ -582,9 +572,8 @@ export async function recordSaleReceipt(saleId: string, rawInput: unknown, actor
           .session(session)
           .lean();
         const totalRec = allRecs.reduce((s, r) => s + r.amount_paise, 0);
-        await session.commitTransaction();
         return {
-          created: false,
+          created: false as const,
           receipt: { ...existingRec, id: existingRec._id.toString() },
           sale: { ...saleDoc, id: saleDoc._id.toString() },
           received_paise: totalRec,
@@ -644,39 +633,37 @@ export async function recordSaleReceipt(saleId: string, rawInput: unknown, actor
     sale.payment_status = outstandingAfter <= 0 ? 'paid' : 'partial';
     await sale.save({ session });
 
-    await session.commitTransaction();
-
-    const receiptSerialized = { ...receipt.toObject(), id: receipt._id.toString() };
-    await recordAudit({
-      farmId: actor.farmId,
-      userId: actor.userId,
-      action: 'CREATE_RECEIPT',
-      entity: 'receipts',
-      entityId: receiptSerialized.id,
-      after: {
-        ...receiptSerialized,
-        sale_id: sale._id.toString(),
-        payment_status: sale.payment_status,
-        outstanding_paise: outstandingAfter
-      },
-      source: actor.source ?? (actor.role === 'partner' ? 'partner' : 'farmer'),
-      ip: actor.ip,
-      userAgent: actor.userAgent
-    });
-
     return {
-      created: true,
-      receipt: receiptSerialized,
+      created: true as const,
+      receipt: { ...receipt.toObject(), id: receipt._id.toString() },
       sale: { ...sale.toObject(), id: sale._id.toString() },
       received_paise: totalReceived,
       outstanding_paise: Math.max(0, outstandingAfter)
     };
-  } catch (err) {
-    if (session.inTransaction()) await session.abortTransaction();
-    throw err;
-  } finally {
-    await session.endSession();
+  });
+
+  if (!txResult.created) {
+    return txResult;
   }
+
+  await recordAudit({
+    farmId: actor.farmId,
+    userId: actor.userId,
+    action: 'CREATE_RECEIPT',
+    entity: 'receipts',
+    entityId: txResult.receipt.id,
+    after: {
+      ...txResult.receipt,
+      sale_id: txResult.sale.id,
+      payment_status: txResult.sale.payment_status,
+      outstanding_paise: txResult.outstanding_paise
+    },
+    source: actor.source ?? (actor.role === 'partner' ? 'partner' : 'farmer'),
+    ip: actor.ip,
+    userAgent: actor.userAgent
+  });
+
+  return txResult;
 }
 
 export async function getReceivables(req: Request) {

@@ -107,6 +107,7 @@ export const REPORT_LABEL_KEYS = [
   'attestationMethodLabel',
   'signatureDateLabel',
   'scanQrToVerifyLabel',
+  'hashChainLabel',
   'bankIncomeTitle',
   'bankIncomeSubtitle',
   'applicantFarmerLabel',
@@ -134,7 +135,14 @@ export const REPORT_LABEL_KEYS = [
   'bulkCyclesTitle',
   'contentsPageTitle',
   'pageNumberCol',
-  'cycleTitleCol'
+  'cycleTitleCol',
+  'plotLabel',
+  'estimatedHarvestLabel',
+  'creditReadinessLabel',
+  'soleProprietorLabel',
+  'supportContactLabel',
+  'acresUnitLabel',
+  'hectaresUnitLabel'
 ] as const;
 
 export type ReportLabelKey = (typeof REPORT_LABEL_KEYS)[number];
@@ -245,6 +253,7 @@ export const DEFAULT_REPORT_LABELS: Record<ReportLang, ReportLabels> = {
     attestationMethodLabel: 'Attestation Method',
     signatureDateLabel: 'Date: _______________',
     scanQrToVerifyLabel: 'Scan QR to verify authenticity',
+    hashChainLabel: 'Verification Hash',
     bankIncomeTitle: 'Certified Agricultural Income Statement',
     bankIncomeSubtitle: 'Prepared for institutional credit & banking assessment',
     applicantFarmerLabel: 'Applicant / Proprietor',
@@ -272,7 +281,14 @@ export const DEFAULT_REPORT_LABELS: Record<ReportLang, ReportLabels> = {
     bulkCyclesTitle: 'Complete Farm Crop Cycles Dossier',
     contentsPageTitle: 'Table of Contents',
     pageNumberCol: 'Page',
-    cycleTitleCol: 'Crop Cycle & Plot'
+    cycleTitleCol: 'Crop Cycle & Plot',
+    plotLabel: 'Plot',
+    estimatedHarvestLabel: 'Estimated Harvest (Indicative Estimate)',
+    creditReadinessLabel: 'Credit-Readiness Band',
+    soleProprietorLabel: 'Sole Proprietor (Farmer-only account)',
+    supportContactLabel: 'Support Contact',
+    acresUnitLabel: 'acres',
+    hectaresUnitLabel: 'ha'
   },
   mr: {
     farmHeaderSubtitle: `${APP_NAME} शेती हिशोब अहवाल`,
@@ -378,6 +394,7 @@ export const DEFAULT_REPORT_LABELS: Record<ReportLang, ReportLabels> = {
     attestationMethodLabel: 'पुष्टी माध्यम',
     signatureDateLabel: 'दिनांक: _______________',
     scanQrToVerifyLabel: 'अस्सलपणा तपासण्यासाठी QR स्कॅन करा',
+    hashChainLabel: 'पडताळणी हॅश',
     bankIncomeTitle: 'प्रमाणित कृषी उत्पन्न विवरणपत्र (बँकेसाठी)',
     bankIncomeSubtitle: 'बँक कर्ज व संस्थात्मक मूल्यमापनासाठी अधिकृत विवरणपत्र',
     applicantFarmerLabel: 'अर्जदार शेतकरी / मालक',
@@ -405,7 +422,14 @@ export const DEFAULT_REPORT_LABELS: Record<ReportLang, ReportLabels> = {
     bulkCyclesTitle: 'सर्व पीक हंगामांचा एकत्रित दस्तऐवज',
     contentsPageTitle: 'अनुक्रमणिका (Contents)',
     pageNumberCol: 'पान क्र.',
-    cycleTitleCol: 'पीक हंगाम व प्लॉट'
+    cycleTitleCol: 'पीक हंगाम व प्लॉट',
+    plotLabel: 'प्लॉट',
+    estimatedHarvestLabel: 'अंदाजित उत्पादन (सूचक अंदाज)',
+    creditReadinessLabel: 'कर्ज-सज्जता स्तर',
+    soleProprietorLabel: 'वैयक्तिक शेतकरी खाते (एकल मालक)',
+    supportContactLabel: 'सहाय्य संपर्क',
+    acresUnitLabel: 'एकर',
+    hectaresUnitLabel: 'हेक्टर'
   },
   hi: {
     farmHeaderSubtitle: `${APP_NAME} खेती हिसाब रिपोर्ट`,
@@ -511,6 +535,7 @@ export const DEFAULT_REPORT_LABELS: Record<ReportLang, ReportLabels> = {
     attestationMethodLabel: 'पुष्टि माध्यम',
     signatureDateLabel: 'दिनांक: _______________',
     scanQrToVerifyLabel: 'प्रामाणिकता जांचने के लिए QR स्कैन करें',
+    hashChainLabel: 'सत्यापन हैश',
     bankIncomeTitle: 'प्रमाणित कृषि आय विवरणपत्र (बैंक हेतु)',
     bankIncomeSubtitle: 'बैंक ऋण व संस्थागत मूल्यांकन हेतु तैयार विवरणपत्र',
     applicantFarmerLabel: 'आवेदक किसान / मालिक',
@@ -538,7 +563,14 @@ export const DEFAULT_REPORT_LABELS: Record<ReportLang, ReportLabels> = {
     bulkCyclesTitle: 'संपूर्ण खेत फसल चक्र दस्तावेज़',
     contentsPageTitle: 'विषय-सूची',
     pageNumberCol: 'पृष्ठ सं.',
-    cycleTitleCol: 'फसल चक्र व प्लॉट'
+    cycleTitleCol: 'फसल चक्र व प्लॉट',
+    plotLabel: 'प्लॉट',
+    estimatedHarvestLabel: 'अनुमानित उपज (संकेतक अनुमान)',
+    creditReadinessLabel: 'ऋण-तैयारी स्तर',
+    soleProprietorLabel: 'एकल किसान खाता (स्वामी)',
+    supportContactLabel: 'सहायता संपर्क',
+    acresUnitLabel: 'एकड़',
+    hectaresUnitLabel: 'हेक्टेयर'
   }
 };
 

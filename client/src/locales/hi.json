@@ -377,7 +377,11 @@
     "yieldHigh": "अधिकतम",
     "yieldUnitKg": "किग्रा",
     "yieldUnitQtl": "क्विंटल",
-    "yieldUnitQtlPerAcre": "क्विंटल/एकड़"
+    "yieldUnitQtlPerAcre": "क्विंटल/एकड़",
+    "documentsTab": {
+      "saveDamageBtn": "नुकसान विवरण सहेजें",
+      "damageSavedMsg": "नुकसान विवरण फसल चक्र में सहेजा गया"
+    }
   },
   "partnership": {
     "emptyTitle": "अभी इस चक्र से कोई साझेदार जुड़ा नहीं है",
@@ -1544,6 +1548,7 @@
     "fromLabel": "से",
     "toLabel": "तक",
     "allSeasons": "सभी मौसम",
+    "allCycles": "सभी फसल चक्र (संयुक्त)",
     "openAnalysisBtn": "विश्लेषण खोलें",
     "viewScreenBtn": "स्क्रीन देखें",
     "generateBtn": "तैयार करें",

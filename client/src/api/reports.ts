@@ -310,7 +310,7 @@ export function buildPdfLabelsDict(t: TFunction): Record<string, string> {
 
 export function toPrintHtmlPath(pdfPath: string): string {
   const [pathname, query] = pdfPath.split('?');
-  const printPath = (pathname ?? pdfPath).replace(/\.pdf$/, '/print');
+  const printPath = (pathname ?? pdfPath).replace(/(\.pdf|\/pdf)$/, '/print');
   return query ? `${printPath}?${query}` : printPath;
 }
 

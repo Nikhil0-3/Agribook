@@ -1,6 +1,6 @@
 import type { Request } from 'express';
 import mongoose from 'mongoose';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { assertTestDbName, getTestDbConfig } from '../test/dbGuard.js';
 import AuditLog from '../db/models/AuditLog.js';
 import Crop from '../db/models/Crop.js';
@@ -271,5 +271,95 @@ describe('voidService & confirmed financial record voiding (real test DB)', () =
       statusCode: 409,
       code: 'ALREADY_INACTIVE'
     });
+  });
+
+  it('rolls back voidFinancialRecord and voidExpense when an error is thrown mid-void, leaving ledger balance and DB unchanged', async () => {
+    const req = makeVoidReq({ farmId, userId: ownerId, role: 'owner' });
+
+    // 1) Atomic rollback inside voidFinancialRecord itself
+    const pay = await WorkerPayment.create({
+      farm_id: farmId,
+      worker_id: workerId,
+      type: 'advance',
+      amount_paise: 75_000,
+      mode: 'cash',
+      payment_date: new Date('2026-06-11T00:00:00Z'),
+      paid_by_user_id: ownerId,
+      status: 'posted'
+    });
+    const payId = pay._id.toString();
+
+    await expect(
+      voidFinancialRecord(WorkerPayment, 'worker_payment', payId, 'Rollback check', req, {
+        onAfterMark: async () => {
+          throw new Error('Simulated mid-void hook failure');
+        }
+      })
+    ).rejects.toThrow('Simulated mid-void hook failure');
+
+    const persistedPay = await WorkerPayment.findById(payId).lean();
+    expect(persistedPay?.status).toBe('posted');
+    expect(persistedPay?.void_reason ?? '').toBe('');
+    const voidPayAuditCount = await AuditLog.countDocuments({
+      farm_id: farmId,
+      action: 'VOID_WORKER_PAYMENT',
+      entity_id: payId
+    });
+    expect(voidPayAuditCount).toBe(0);
+
+    // 2) Atomic rollback on expense void + PartnerLedger reversal: reopen cycle cleanly and post expense
+    await CropCycle.updateOne({ _id: cycleId }, { $set: { status: 'active' } });
+    const actor = { farmId, userId: ownerId, role: 'owner' as const };
+    const createdExp = await createExpense(
+      {
+        cycle_id: cycleId,
+        plot_id: plotId,
+        category_id: seedsCatId,
+        amount_paise: 400_000,
+        paid_by_user_id: partnerId,
+        expense_date: '2026-06-12',
+        description: 'Atomic rollback test expense'
+      },
+      actor
+    );
+    const expId = createdExp.expense.id;
+
+    const ledgerBefore = await getLedger(partnershipId, { farmId });
+    const balanceBefore = ledgerBefore.balance_paise;
+    const ledgerCountBefore = await PartnerLedger.countDocuments({ partnership_id: partnershipId });
+    const auditCountBefore = await AuditLog.countDocuments({
+      farm_id: farmId,
+      action: 'VOID_EXPENSE',
+      entity_id: expId
+    });
+
+    const createSpy = vi
+      .spyOn(PartnerLedger, 'create')
+      .mockRejectedValueOnce(new Error('Simulated ledger reversal failure'));
+
+    try {
+      await expect(voidExpense(expId, 'Should roll back cleanly', actor)).rejects.toThrow(
+        'Simulated ledger reversal failure'
+      );
+    } finally {
+      createSpy.mockRestore();
+    }
+
+    const [expAfter, ledgerAfter, ledgerCountAfter, auditCountAfter] = await Promise.all([
+      Expense.findById(expId).lean(),
+      getLedger(partnershipId, { farmId }),
+      PartnerLedger.countDocuments({ partnership_id: partnershipId }),
+      AuditLog.countDocuments({
+        farm_id: farmId,
+        action: 'VOID_EXPENSE',
+        entity_id: expId
+      })
+    ]);
+
+    expect(expAfter?.status).toBe('posted');
+    expect(expAfter?.void_reason ?? '').toBe('');
+    expect(ledgerAfter.balance_paise).toBe(balanceBefore);
+    expect(ledgerCountAfter).toBe(ledgerCountBefore);
+    expect(auditCountAfter).toBe(auditCountBefore);
   });
 });

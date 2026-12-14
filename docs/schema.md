@@ -91,6 +91,7 @@ Generated from Mongoose models in `server/src/db/models/`. Every collection uses
 | `lat` | Number | default: null |
 | `lng` | Number | default: null |
 | `notes` | String | default: "" |
+| `damage_description` | String | default: ""; free-text crop damage note for insurance claims |
 | `client_uuid` | String | optional; partial unique per `(farm_id, client_uuid)` |
 | `is_active` | Boolean | default: true |
 | `_id` | ObjectId | - |
@@ -139,6 +140,7 @@ Generated from Mongoose models in `server/src/db/models/`. Every collection uses
 | `status` | String | enum: [planned, active, harvested, settled]; default: "active" |
 | `has_partnership` | Boolean | default: false |
 | `notes` | String | default: "" |
+| `damage_description` | String | default: ""; free-text crop damage note for insurance claims |
 | `client_uuid` | String | optional; partial unique per `(farm_id, client_uuid)` |
 | `_id` | ObjectId | - |
 | `created_at` | Date | - |
@@ -1111,3 +1113,29 @@ Generated from Mongoose models in `server/src/db/models/`. Every collection uses
 **Indexes:**
 - `{"farm_id":1,"cycle_id":1}` ({"unique":true,"background":true})
 - `{"farm_id":1,"plot_id":1,"crop_key":1}` ({"background":true})
+
+## 39. `statement_verifications`
+
+**Purpose:** Cryptographic head-hash registry for issued institutional Bank-ready Income Statements and Crop Insurance Claim Reports so `/verify/:hash` QR scans verify statement integrity and reveal only the issuing farm's name without exposing financial figures or other farms' data.
+
+| Field | Type | Constraints / Default |
+| --- | --- | --- |
+| `farm_id` | ObjectId | required; ref: Farm; indexed |
+| `cycle_id` | ObjectId | required; ref: CropCycle; indexed |
+| `report_type` | String | required; enum: [bank_income, insurance_claim] |
+| `crop_year` | Number | default: null |
+| `head_hash` | String | required; unique SHA-256 hex digest |
+| `farm_name` | String | required |
+| `crop_name` | String | default: "" |
+| `partner_name` | String | default: null |
+| `entry_count` | Number | default: 0 |
+| `settlement_status` | String | default: null |
+| `attested_at` | Date | default: null |
+| `issued_at` | Date | required |
+| `_id` | ObjectId | - |
+| `created_at` | Date | - |
+| `updated_at` | Date | - |
+
+**Indexes:**
+- `{"head_hash":1}` ({"unique":true,"background":true})
+- `{"farm_id":1,"cycle_id":1,"report_type":1}` ({"background":true})

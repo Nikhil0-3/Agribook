@@ -75,6 +75,7 @@ export default function Reports() {
   const [cashflowFrom, setCashflowFrom] = useState('');
   const [cashflowTo, setCashflowTo] = useState('');
   const [spendSeason, setSpendSeason] = useState('');
+  const [bankCycleId, setBankCycleId] = useState('');
   const [bankCropYear, setBankCropYear] = useState(() => String(new Date().getFullYear()));
   const [insCycleId, setInsCycleId] = useState('');
   const [insDamageDate, setInsDamageDate] = useState(() => new Date().toISOString().slice(0, 10));
@@ -472,6 +473,12 @@ export default function Reports() {
               <h2>{t('reportsPage.cards.bankIncome.title')}</h2>
             </div>
             <p className="text-sm text-ink-500">{t('reportsPage.cards.bankIncome.question')}</p>
+            <Select
+              label={t('reportsPage.selectCycle')}
+              value={bankCycleId}
+              onChange={(e) => setBankCycleId(e.target.value)}
+              options={[{ value: '', label: t('reportsPage.allCycles') }, ...cycleOptions]}
+            />
             <Input
               type="number"
               min="2000"
@@ -488,10 +495,16 @@ export default function Reports() {
             onClick={() =>
               setPreviewTarget({
                 type: 'bank-income',
-                pdfPath: '/reports/bank-income.pdf',
-                filename: `bank-income-${bankCropYear || 'statement'}.pdf`,
+                entityId: bankCycleId || undefined,
+                pdfPath: bankCycleId
+                  ? `/reports/bank-income/${bankCycleId}/pdf`
+                  : '/reports/bank-income.pdf',
+                filename: bankCycleId
+                  ? `bank-income-${bankCycleId}-${bankCropYear || 'statement'}.pdf`
+                  : `bank-income-${bankCropYear || 'statement'}.pdf`,
                 title: `${t('reportsPage.cards.bankIncome.title')} (${bankCropYear})`,
                 shareHeadline: t('reportsPage.cards.bankIncome.title'),
+                supportsLocalizedPdf: Boolean(bankCycleId),
                 extraParams: { crop_year: bankCropYear || undefined }
               })
             }
@@ -545,12 +558,13 @@ export default function Reports() {
               insCycleId &&
               setPreviewTarget({
                 type: 'insurance-claim',
-                pdfPath: '/reports/insurance-claim.pdf',
+                entityId: insCycleId,
+                pdfPath: `/reports/insurance-claim/${insCycleId}/pdf`,
                 filename: `insurance-claim-${insCycleId}.pdf`,
                 title: t('reportsPage.cards.insuranceClaim.title'),
                 shareHeadline: t('reportsPage.cards.insuranceClaim.title'),
+                supportsLocalizedPdf: true,
                 extraParams: {
-                  cycle_id: insCycleId,
                   damage_date: insDamageDate || undefined,
                   damage_description: insDamageDesc.trim() || undefined,
                   expected_revenue_paise:

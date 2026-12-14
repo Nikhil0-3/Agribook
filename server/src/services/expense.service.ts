@@ -16,6 +16,7 @@ import User from '../db/models/User.js';
 import { AppError } from '../utils/errors.js';
 import { resolveCropYear } from '../utils/cropYear.js';
 import { parseDateInput } from '../utils/pagination.js';
+import { withTransaction } from '../utils/withTransaction.js';
 import { recordAudit } from './auditService.js';
 import { parseExpenseImportCsv } from './csvImport.service.js';
 import {
@@ -523,54 +524,46 @@ export async function createExpense(rawInput: unknown, actor: ServiceActor) {
     bill_photo_key: storedPhoto.key
   };
 
-  const session = await mongoose.startSession();
-  try {
-    session.startTransaction();
-    const result = await createExpenseInsideSession(body, actor, session);
-    await session.commitTransaction();
+  const result = await withTransaction(async (session) =>
+    createExpenseInsideSession(body, actor, session)
+  );
 
-    if (result.created) {
-      await recordAudit({
-        farmId: actor.farmId,
-        userId: actor.userId,
-        action:
-          result.expense.status === 'pending'
-            ? 'CREATE_PENDING_EXPENSE'
-            : 'CREATE_EXPENSE',
-        entity: 'expenses',
-        entityId: result.expense.id,
-        after: result.expense,
-        source: actor.source ?? (actor.role === 'partner' ? 'partner' : 'farmer'),
-        ip: actor.ip,
-        userAgent: actor.userAgent
-      });
-      await recordPushInteraction(actor.userId).catch(() => undefined);
+  if (result.created) {
+    await recordAudit({
+      farmId: actor.farmId,
+      userId: actor.userId,
+      action:
+        result.expense.status === 'pending'
+          ? 'CREATE_PENDING_EXPENSE'
+          : 'CREATE_EXPENSE',
+      entity: 'expenses',
+      entityId: result.expense.id,
+      after: result.expense,
+      source: actor.source ?? (actor.role === 'partner' ? 'partner' : 'farmer'),
+      ip: actor.ip,
+      userAgent: actor.userAgent
+    });
+    await recordPushInteraction(actor.userId).catch(() => undefined);
 
-      if (
-        result.expense.status === 'pending' &&
-        'pending_confirmer_user_ids' in result &&
-        Array.isArray(result.pending_confirmer_user_ids)
-      ) {
-        for (const targetUid of result.pending_confirmer_user_ids) {
-          if (targetUid === actor.userId) continue;
-          await notify(targetUid, {
-            farmId: actor.farmId,
-            type: 'expense_confirmation_required',
-            title: 'High-value expense needs confirmation',
-            body: `An expense of ${formatRupeesFromPaise(result.expense.amount_paise)} is pending your confirmation before it posts to balances.`,
-            link: `/cycles/${result.expense.cycle_id}`
-          });
-        }
+    if (
+      result.expense.status === 'pending' &&
+      'pending_confirmer_user_ids' in result &&
+      Array.isArray(result.pending_confirmer_user_ids)
+    ) {
+      for (const targetUid of result.pending_confirmer_user_ids) {
+        if (targetUid === actor.userId) continue;
+        await notify(targetUid, {
+          farmId: actor.farmId,
+          type: 'expense_confirmation_required',
+          title: 'High-value expense needs confirmation',
+          body: `An expense of ${formatRupeesFromPaise(result.expense.amount_paise)} is pending your confirmation before it posts to balances.`,
+          link: `/cycles/${result.expense.cycle_id}`
+        });
       }
     }
-
-    return result;
-  } catch (err) {
-    if (session.inTransaction()) await session.abortTransaction();
-    throw err;
-  } finally {
-    await session.endSession();
   }
+
+  return result;
 }
 
 async function voidExpenseInsideSession(
@@ -643,32 +636,28 @@ export async function voidExpense(id: string, reason: string, actor: ServiceActo
     });
   }
 
-  const session = await mongoose.startSession();
-  try {
-    session.startTransaction();
-    const { before, expense } = await voidExpenseInsideSession(id, reason.trim(), actor, session);
-    await session.commitTransaction();
+  const { before, expenseSerialized } = await withTransaction(async (session) => {
+    const res = await voidExpenseInsideSession(id, reason.trim(), actor, session);
+    return {
+      before: res.before,
+      expenseSerialized: { ...res.expense.toObject(), id: res.expense._id.toString() }
+    };
+  });
 
-    await recordAudit({
-      farmId: actor.farmId,
-      userId: actor.userId,
-      action: 'VOID_EXPENSE',
-      entity: 'expenses',
-      entityId: expense._id.toString(),
-      before,
-      after: expense.toObject(),
-      source: actor.source ?? (actor.role === 'partner' ? 'partner' : 'farmer'),
-      ip: actor.ip,
-      userAgent: actor.userAgent
-    });
+  await recordAudit({
+    farmId: actor.farmId,
+    userId: actor.userId,
+    action: 'VOID_EXPENSE',
+    entity: 'expenses',
+    entityId: expenseSerialized.id,
+    before,
+    after: expenseSerialized,
+    source: actor.source ?? (actor.role === 'partner' ? 'partner' : 'farmer'),
+    ip: actor.ip,
+    userAgent: actor.userAgent
+  });
 
-    return { ...expense.toObject(), id: expense._id.toString() };
-  } catch (err) {
-    if (session.inTransaction()) await session.abortTransaction();
-    throw err;
-  } finally {
-    await session.endSession();
-  }
+  return expenseSerialized;
 }
 
 export async function updateExpense(id: string, rawPatch: unknown, actor: ServiceActor) {
@@ -692,10 +681,7 @@ export async function updateExpense(id: string, rawPatch: unknown, actor: Servic
     throw new AppError(404, 'NOT_FOUND', 'Expense not found');
   }
 
-  const session = await mongoose.startSession();
-  try {
-    session.startTransaction();
-
+  const txOutcome = await withTransaction(async (session) => {
     const existing = await Expense.findOne({ _id: id, farm_id: actor.farmId }).session(session);
     if (!existing) {
       throw new AppError(404, 'NOT_FOUND', 'Expense not found');
@@ -795,34 +781,11 @@ export async function updateExpense(id: string, rawPatch: unknown, actor: Servic
       };
 
       const replacement = await createExpenseInsideSession(correctedInput, actor, session);
-      await session.commitTransaction();
-
-      await Promise.all([
-        recordAudit({
-          farmId: actor.farmId,
-          userId: actor.userId,
-          action: 'VOID_FOR_CORRECTION_EXPENSE',
-          entity: 'expenses',
-          entityId: existing._id.toString(),
-          after: { replaced_by: replacement.expense.id },
-          source: actor.source ?? (actor.role === 'partner' ? 'partner' : 'farmer'),
-          ip: actor.ip,
-          userAgent: actor.userAgent
-        }),
-        recordAudit({
-          farmId: actor.farmId,
-          userId: actor.userId,
-          action: 'CREATE_CORRECTED_EXPENSE',
-          entity: 'expenses',
-          entityId: replacement.expense.id,
-          after: replacement.expense,
-          source: actor.source ?? (actor.role === 'partner' ? 'partner' : 'farmer'),
-          ip: actor.ip,
-          userAgent: actor.userAgent
-        })
-      ]);
-
-      return replacement.expense;
+      return {
+        kind: 'replaced' as const,
+        existingId: existing._id.toString(),
+        replacementExpense: replacement.expense
+      };
     }
 
     const before = existing.toObject();
@@ -838,36 +801,63 @@ export async function updateExpense(id: string, rawPatch: unknown, actor: Servic
     if (patch.rate_paise !== undefined) existing.rate_paise = patch.rate_paise;
 
     await existing.save({ session });
-    await session.commitTransaction();
-
-    const updatedObj = { ...existing.toObject(), id: existing._id.toString() };
-
-    await recordAudit({
-      farmId: actor.farmId,
-      userId: actor.userId,
-      action: patch.force_overwrite ? 'OFFLINE_CONFLICT_RESOLVED' : 'UPDATE_EXPENSE',
-      entity: 'expenses',
-      entityId: existing._id.toString(),
+    return {
+      kind: 'updated' as const,
+      existingId: existing._id.toString(),
       before,
-      after: patch.force_overwrite
-        ? {
-            winner: 'client_overwrite',
-            winning_record: updatedObj,
-            loser: patch.conflict_loser_snapshot ?? before
-          }
-        : updatedObj,
-      source: actor.source ?? (actor.role === 'partner' ? 'partner' : 'farmer'),
-      ip: actor.ip,
-      userAgent: actor.userAgent
-    });
+      updatedObj: { ...existing.toObject(), id: existing._id.toString() }
+    };
+  });
 
-    return updatedObj;
-  } catch (err) {
-    if (session.inTransaction()) await session.abortTransaction();
-    throw err;
-  } finally {
-    await session.endSession();
+  if (txOutcome.kind === 'replaced') {
+    await Promise.all([
+      recordAudit({
+        farmId: actor.farmId,
+        userId: actor.userId,
+        action: 'VOID_FOR_CORRECTION_EXPENSE',
+        entity: 'expenses',
+        entityId: txOutcome.existingId,
+        after: { replaced_by: txOutcome.replacementExpense.id },
+        source: actor.source ?? (actor.role === 'partner' ? 'partner' : 'farmer'),
+        ip: actor.ip,
+        userAgent: actor.userAgent
+      }),
+      recordAudit({
+        farmId: actor.farmId,
+        userId: actor.userId,
+        action: 'CREATE_CORRECTED_EXPENSE',
+        entity: 'expenses',
+        entityId: txOutcome.replacementExpense.id,
+        after: txOutcome.replacementExpense,
+        source: actor.source ?? (actor.role === 'partner' ? 'partner' : 'farmer'),
+        ip: actor.ip,
+        userAgent: actor.userAgent
+      })
+    ]);
+
+    return txOutcome.replacementExpense;
   }
+
+  await recordAudit({
+    farmId: actor.farmId,
+    userId: actor.userId,
+    action: patch.force_overwrite ? 'OFFLINE_CONFLICT_RESOLVED' : 'UPDATE_EXPENSE',
+    entity: 'expenses',
+    entityId: txOutcome.existingId,
+    before: txOutcome.before,
+    after: patch.force_overwrite
+      ? {
+          winner: 'client_overwrite',
+          winning_record: txOutcome.updatedObj,
+          loser: patch.conflict_loser_snapshot ?? txOutcome.before
+        }
+      : txOutcome.updatedObj,
+    source: actor.source ?? (actor.role === 'partner' ? 'partner' : 'farmer'),
+    ip: actor.ip,
+    userAgent: actor.userAgent
+  });
+
+  return txOutcome.updatedObj;
 }
 
 export async function resolveExpenseConflict(
@@ -936,10 +926,7 @@ export async function reverseExpense(
     ? parseDateInput(options.reversal_date)
     : normalizeTodayUtc();
 
-  const session = await mongoose.startSession();
-  try {
-    session.startTransaction();
-
+  const { beforeOriginal, originalObj, reversalObj } = await withTransaction(async (session) => {
     const original = await Expense.findOne({ _id: id, farm_id: actor.farmId }).session(session);
     if (!original) {
       throw new AppError(404, 'NOT_FOUND', 'Expense not found');
@@ -1075,43 +1062,42 @@ export async function reverseExpense(
       );
     }
 
-    const beforeOriginal = original.toObject();
+    const beforeOrig = original.toObject();
     original.status = 'reversed';
     original.set('reversed_by_id', reversalExpense._id);
     original.reversed_at = new Date();
     original.reversal_reason = cleanReason;
     await original.save({ session });
 
-    await session.commitTransaction();
-
-    await recordAudit({
-      farmId: actor.farmId,
-      userId: actor.userId,
-      action: 'REVERSE_EXPENSE',
-      entity: 'expenses',
-      entityId: original._id.toString(),
-      before: beforeOriginal,
-      after: {
-        original_id: original._id.toString(),
-        reversal_id: reversalExpense._id.toString(),
-        amount_paise: reversalExpense.amount_paise,
-        reason: cleanReason
-      },
-      source: actor.source ?? (actor.role === 'partner' ? 'partner' : 'farmer'),
-      ip: actor.ip,
-      userAgent: actor.userAgent
-    });
-
     return {
-      original: { ...original.toObject(), id: original._id.toString() },
-      reversal: { ...reversalExpense.toObject(), id: reversalExpense._id.toString() }
+      beforeOriginal: beforeOrig,
+      originalObj: { ...original.toObject(), id: original._id.toString() },
+      reversalObj: { ...reversalExpense.toObject(), id: reversalExpense._id.toString() }
     };
-  } catch (err) {
-    if (session.inTransaction()) await session.abortTransaction();
-    throw err;
-  } finally {
-    await session.endSession();
-  }
+  });
+
+  await recordAudit({
+    farmId: actor.farmId,
+    userId: actor.userId,
+    action: 'REVERSE_EXPENSE',
+    entity: 'expenses',
+    entityId: originalObj.id,
+    before: beforeOriginal,
+    after: {
+      original_id: originalObj.id,
+      reversal_id: reversalObj.id,
+      amount_paise: reversalObj.amount_paise,
+      reason: cleanReason
+    },
+    source: actor.source ?? (actor.role === 'partner' ? 'partner' : 'farmer'),
+    ip: actor.ip,
+    userAgent: actor.userAgent
+  });
+
+  return {
+    original: originalObj,
+    reversal: reversalObj
+  };
 }
 
 export async function confirmPendingExpense(id: string, actor: ServiceActor) {
@@ -1119,144 +1105,144 @@ export async function confirmPendingExpense(id: string, actor: ServiceActor) {
     throw new AppError(404, 'NOT_FOUND', 'Expense not found');
   }
 
-  const session = await mongoose.startSession();
-  try {
-    session.startTransaction();
+  const { before, expenseSerialized, createdBy, cycleIdStr, amountPaise } = await withTransaction(
+    async (session) => {
+      const expense = await Expense.findOne({ _id: id, farm_id: actor.farmId }).session(session);
+      if (!expense) {
+        throw new AppError(404, 'NOT_FOUND', 'Expense not found');
+      }
+      if (expense.status !== 'pending') {
+        throw new AppError(409, 'NOT_PENDING', 'Expense is not awaiting second confirmation');
+      }
+      if (expense.created_by && expense.created_by.toString() === actor.userId) {
+        throw new AppError(
+          403,
+          'FORBIDDEN',
+          'A second confirmation must come from the other party, not the creator'
+        );
+      }
 
-    const expense = await Expense.findOne({ _id: id, farm_id: actor.farmId }).session(session);
-    if (!expense) {
-      throw new AppError(404, 'NOT_FOUND', 'Expense not found');
+      const expectedRole = expense.pending_confirmer_role;
+      if (expectedRole === 'partner' && actor.role !== 'partner') {
+        throw new AppError(
+          403,
+          'FORBIDDEN',
+          'This expense requires confirmation from the cycle partner'
+        );
+      }
+      if (expectedRole === 'owner' && actor.role !== 'owner') {
+        throw new AppError(
+          403,
+          'FORBIDDEN',
+          'This expense requires confirmation from the farm owner'
+        );
+      }
+
+      const cycle = await CropCycle.findOne({ _id: expense.cycle_id, farm_id: actor.farmId })
+        .session(session)
+        .lean();
+      if (!cycle) {
+        throw new AppError(404, 'NOT_FOUND', 'Crop cycle not found');
+      }
+      if (cycle.status === 'settled') {
+        throw new AppError(409, 'CYCLE_SETTLED', 'Cannot confirm expense on a settled cycle');
+      }
+
+      await assertDateNotPeriodLocked(actor.farmId, expense.expense_date, session);
+
+      const category = await ExpenseCategory.findById(expense.category_id).session(session).lean();
+      const partnerships = cycle.has_partnership
+        ? await Partnership.find({
+            farm_id: actor.farmId,
+            cycle_id: cycle._id,
+            status: { $in: ['draft', 'active'] }
+          })
+            .sort({ created_at: 1 })
+            .session(session)
+            .lean()
+        : [];
+
+      if (
+        expectedRole === 'partner' &&
+        !partnerships.some((p) => p.partner_user_id.toString() === actor.userId)
+      ) {
+        throw new AppError(403, 'FORBIDDEN', 'You are not a partner on this crop cycle');
+      }
+
+      const allocations = await ExpenseAllocation.find({
+        farm_id: actor.farmId,
+        expense_id: expense._id,
+        party_type: 'partner'
+      })
+        .session(session)
+        .lean();
+
+      const narrationLabel = expense.description?.trim()
+        ? `${category?.name ?? 'Expense'} (${expense.description.trim()})`
+        : category?.name ?? 'Expense';
+
+      for (const partnership of partnerships) {
+        const alloc = allocations.find(
+          (a) => a.party_user_id.toString() === partnership.partner_user_id.toString()
+        );
+        const partnerSharePaise = alloc?.amount_paise ?? 0;
+        const lines = buildExpenseLedgerLines({
+          farmId: actor.farmId,
+          partnershipId: partnership._id,
+          partnerUserId: partnership.partner_user_id.toString(),
+          paidByUserId: expense.paid_by_user_id.toString(),
+          amountPaise: expense.amount_paise,
+          partnerSharePaise,
+          expenseId: expense._id,
+          expenseDate: expense.expense_date,
+          narrationLabel,
+          createdBy: actor.userId
+        });
+        await postLedgerLines(partnership._id.toString(), lines, session);
+      }
+
+      const beforeSnapshot = expense.toObject();
+      expense.status = 'posted';
+      expense.requires_second_confirmation = false;
+      expense.pending_confirmer_role = '';
+      expense.set('second_confirmed_by', actor.userId);
+      expense.second_confirmed_at = new Date();
+      await expense.save({ session });
+
+      return {
+        before: beforeSnapshot,
+        expenseSerialized: { ...expense.toObject(), id: expense._id.toString() },
+        createdBy: expense.created_by ? expense.created_by.toString() : null,
+        cycleIdStr: expense.cycle_id.toString(),
+        amountPaise: expense.amount_paise
+      };
     }
-    if (expense.status !== 'pending') {
-      throw new AppError(409, 'NOT_PENDING', 'Expense is not awaiting second confirmation');
-    }
-    if (expense.created_by && expense.created_by.toString() === actor.userId) {
-      throw new AppError(
-        403,
-        'FORBIDDEN',
-        'A second confirmation must come from the other party, not the creator'
-      );
-    }
+  );
 
-    const expectedRole = expense.pending_confirmer_role;
-    if (expectedRole === 'partner' && actor.role !== 'partner') {
-      throw new AppError(
-        403,
-        'FORBIDDEN',
-        'This expense requires confirmation from the cycle partner'
-      );
-    }
-    if (expectedRole === 'owner' && actor.role !== 'owner') {
-      throw new AppError(
-        403,
-        'FORBIDDEN',
-        'This expense requires confirmation from the farm owner'
-      );
-    }
+  await recordAudit({
+    farmId: actor.farmId,
+    userId: actor.userId,
+    action: 'CONFIRM_EXPENSE',
+    entity: 'expenses',
+    entityId: expenseSerialized.id,
+    before,
+    after: expenseSerialized,
+    source: actor.role === 'partner' ? 'partner' : 'farmer',
+    ip: actor.ip,
+    userAgent: actor.userAgent
+  });
 
-    const cycle = await CropCycle.findOne({ _id: expense.cycle_id, farm_id: actor.farmId })
-      .session(session)
-      .lean();
-    if (!cycle) {
-      throw new AppError(404, 'NOT_FOUND', 'Crop cycle not found');
-    }
-    if (cycle.status === 'settled') {
-      throw new AppError(409, 'CYCLE_SETTLED', 'Cannot confirm expense on a settled cycle');
-    }
-
-    await assertDateNotPeriodLocked(actor.farmId, expense.expense_date, session);
-
-    const category = await ExpenseCategory.findById(expense.category_id).session(session).lean();
-    const partnerships = cycle.has_partnership
-      ? await Partnership.find({
-          farm_id: actor.farmId,
-          cycle_id: cycle._id,
-          status: { $in: ['draft', 'active'] }
-        })
-          .sort({ created_at: 1 })
-          .session(session)
-          .lean()
-      : [];
-
-    if (
-      expectedRole === 'partner' &&
-      !partnerships.some((p) => p.partner_user_id.toString() === actor.userId)
-    ) {
-      throw new AppError(403, 'FORBIDDEN', 'You are not a partner on this crop cycle');
-    }
-
-    const allocations = await ExpenseAllocation.find({
-      farm_id: actor.farmId,
-      expense_id: expense._id,
-      party_type: 'partner'
-    })
-      .session(session)
-      .lean();
-
-    const narrationLabel = expense.description?.trim()
-      ? `${category?.name ?? 'Expense'} (${expense.description.trim()})`
-      : category?.name ?? 'Expense';
-
-    for (const partnership of partnerships) {
-      const alloc = allocations.find(
-        (a) => a.party_user_id.toString() === partnership.partner_user_id.toString()
-      );
-      const partnerSharePaise = alloc?.amount_paise ?? 0;
-      const lines = buildExpenseLedgerLines({
-        farmId: actor.farmId,
-        partnershipId: partnership._id,
-        partnerUserId: partnership.partner_user_id.toString(),
-        paidByUserId: expense.paid_by_user_id.toString(),
-        amountPaise: expense.amount_paise,
-        partnerSharePaise,
-        expenseId: expense._id,
-        expenseDate: expense.expense_date,
-        narrationLabel,
-        createdBy: actor.userId
-      });
-      await postLedgerLines(partnership._id.toString(), lines, session);
-    }
-
-    const before = expense.toObject();
-    expense.status = 'posted';
-    expense.requires_second_confirmation = false;
-    expense.pending_confirmer_role = '';
-    expense.set('second_confirmed_by', actor.userId);
-    expense.second_confirmed_at = new Date();
-    await expense.save({ session });
-
-    await session.commitTransaction();
-
-    await recordAudit({
+  if (createdBy) {
+    await notify(createdBy, {
       farmId: actor.farmId,
-      userId: actor.userId,
-      action: 'CONFIRM_EXPENSE',
-      entity: 'expenses',
-      entityId: expense._id.toString(),
-      before,
-      after: expense.toObject(),
-      source: actor.role === 'partner' ? 'partner' : 'farmer',
-      ip: actor.ip,
-      userAgent: actor.userAgent
+      type: 'expense_confirmed',
+      title: 'Expense confirmed and posted',
+      body: `Your expense of ${formatRupeesFromPaise(amountPaise)} has been confirmed and posted to balances.`,
+      link: `/cycles/${cycleIdStr}`
     });
-
-    if (expense.created_by) {
-      await notify(expense.created_by.toString(), {
-        farmId: actor.farmId,
-        type: 'expense_confirmed',
-        title: 'Expense confirmed and posted',
-        body: `Your expense of ${formatRupeesFromPaise(expense.amount_paise)} has been confirmed and posted to balances.`,
-        link: `/cycles/${expense.cycle_id.toString()}`
-      });
-    }
-
-    return { ...expense.toObject(), id: expense._id.toString() };
-  } catch (err) {
-    if (session.inTransaction()) await session.abortTransaction();
-    throw err;
-  } finally {
-    await session.endSession();
   }
+
+  return expenseSerialized;
 }
 
 export async function rejectPendingExpense(id: string, reason: string, actor: ServiceActor) {
@@ -1530,13 +1516,11 @@ export async function commitExpenseCsvImport(
     );
   }
 
-  const session = await mongoose.startSession();
-  try {
-    session.startTransaction();
-    const createdIds: string[] = [];
+  const { createdIds, skippedDuplicates, importedTotalPaise } = await withTransaction(async (session) => {
+    const ids: string[] = [];
     const seenKeys = new Set<string>();
-    let skippedDuplicates = 0;
-    let importedTotalPaise = 0;
+    let skipped = 0;
+    let total = 0;
 
     for (const row of preview.rows) {
       if (!row.parsed) continue;
@@ -1548,7 +1532,7 @@ export async function commitExpenseCsvImport(
         row.parsed.description.trim()
       ].join('|');
       if (seenKeys.has(dedupeKey)) {
-        skippedDuplicates += 1;
+        skipped += 1;
         continue;
       }
       seenKeys.add(dedupeKey);
@@ -1582,42 +1566,37 @@ export async function commitExpenseCsvImport(
         actor,
         session
       );
-      createdIds.push(created.expense.id);
-      importedTotalPaise += row.parsed.amount_paise;
+      ids.push(created.expense.id);
+      total += row.parsed.amount_paise;
     }
 
-    await session.commitTransaction();
+    return { createdIds: ids, skippedDuplicates: skipped, importedTotalPaise: total };
+  });
 
-    await recordAudit({
-      farmId: actor.farmId,
-      userId: actor.userId,
-      action: 'IMPORT_EXPENSES_CSV',
-      entity: 'expenses',
-      entityId: cycleId,
-      after: {
-        cycle_id: cycleId,
-        imported_count: createdIds.length,
-        skipped_duplicates: skippedDuplicates,
-        total_paise: importedTotalPaise,
-        expense_ids: createdIds
-      },
-      source: actor.source ?? 'farmer',
-      ip: actor.ip,
-      userAgent: actor.userAgent
-    });
-
-    return {
+  await recordAudit({
+    farmId: actor.farmId,
+    userId: actor.userId,
+    action: 'IMPORT_EXPENSES_CSV',
+    entity: 'expenses',
+    entityId: cycleId,
+    after: {
+      cycle_id: cycleId,
       imported_count: createdIds.length,
       skipped_duplicates: skippedDuplicates,
       total_paise: importedTotalPaise,
       expense_ids: createdIds
-    };
-  } catch (err) {
-    if (session.inTransaction()) await session.abortTransaction();
-    throw err;
-  } finally {
-    await session.endSession();
-  }
+    },
+    source: actor.source ?? 'farmer',
+    ip: actor.ip,
+    userAgent: actor.userAgent
+  });
+
+  return {
+    imported_count: createdIds.length,
+    skipped_duplicates: skippedDuplicates,
+    total_paise: importedTotalPaise,
+    expense_ids: createdIds
+  };
 }
 
 export async function previewAreaSplitForFarm(
@@ -1710,10 +1689,8 @@ export async function createSharedAreaExpenses(
   });
 
   const sharedBatchId = input.client_uuid?.trim() || crypto.randomUUID();
-  const session = await mongoose.startSession();
-  try {
-    session.startTransaction();
-    const createdExpenses = [];
+  const createdExpenses = await withTransaction(async (session) => {
+    const out = [];
 
     for (let i = 0; i < shares.length; i += 1) {
       const share = shares[i]!;
@@ -1750,39 +1727,34 @@ export async function createSharedAreaExpenses(
         actor,
         session
       );
-      createdExpenses.push(result.expense);
+      out.push(result.expense);
     }
 
-    await session.commitTransaction();
+    return out;
+  });
 
-    await recordAudit({
-      farmId: actor.farmId,
-      userId: actor.userId,
-      action: 'CREATE_SHARED_AREA_EXPENSES',
-      entity: 'expenses',
-      entityId: sharedBatchId,
-      after: {
-        shared_batch_id: sharedBatchId,
-        total_paise: input.amount_paise,
-        shares
-      },
-      source: actor.source ?? 'farmer',
-      ip: actor.ip,
-      userAgent: actor.userAgent
-    });
-
-    return {
+  await recordAudit({
+    farmId: actor.farmId,
+    userId: actor.userId,
+    action: 'CREATE_SHARED_AREA_EXPENSES',
+    entity: 'expenses',
+    entityId: sharedBatchId,
+    after: {
       shared_batch_id: sharedBatchId,
       total_paise: input.amount_paise,
-      shares,
-      expenses: createdExpenses
-    };
-  } catch (err) {
-    if (session.inTransaction()) await session.abortTransaction();
-    throw err;
-  } finally {
-    await session.endSession();
-  }
+      shares
+    },
+    source: actor.source ?? 'farmer',
+    ip: actor.ip,
+    userAgent: actor.userAgent
+  });
+
+  return {
+    shared_batch_id: sharedBatchId,
+    total_paise: input.amount_paise,
+    shares,
+    expenses: createdExpenses
+  };
 }
 
 export async function getSharedPlotCount(farmId: string) {

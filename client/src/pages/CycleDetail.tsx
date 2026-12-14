@@ -25,6 +25,7 @@ import {
 } from '../api/plotsAndCycles';
 import { useAttendanceList } from '../api/workersAndAttendance';
 import { CycleExpensesSection } from '../components/domain/CycleExpensesSection';
+import { CycleDocumentsTab } from '../components/domain/CycleDocumentsTab';
 import { CycleHealthTab } from '../components/domain/CycleHealthTab';
 import { CycleLedgerTab } from '../components/domain/CycleLedgerTab';
 import { CyclePartnerTab } from '../components/domain/CyclePartnerTab';
@@ -700,13 +701,11 @@ export default function CycleDetail() {
       ) : effectiveTab === 'ledger' && cycle.has_partnership ? (
         <CycleLedgerTab cycleId={cycle.id} isSettled={cycle.status === 'settled'} />
       ) : (
-        <SectionCard title={t(`cycleDetail.tabs.${effectiveTab}`)}>
-          <EmptyState
-            icon={<Calendar className="w-6 h-6" aria-hidden="true" />}
-            title={t('cycleDetail.placeholderTitle')}
-            hint={t('cycleDetail.placeholderHint')}
-          />
-        </SectionCard>
+        <CycleDocumentsTab
+          cycle={cycle}
+          cropYear={isOrchard ? selectedCropYear : null}
+          canWriteCycle={canWriteCycle}
+        />
       )}
 
       <ConfirmDialog

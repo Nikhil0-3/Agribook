@@ -9,6 +9,7 @@ import { formatPdfDate, formatPdfDateTime, formatPdfMoney } from './pdf.service.
 import type {
   BankIncomeReport,
   BulkAllCyclesReport,
+  CycleBankIncomeReport,
   CyclePnlReport,
   InsuranceClaimReport,
   OrchardPdfReport,
@@ -111,8 +112,10 @@ function wrapPrintDocument(options: {
   bodyHtml: string;
   integrityLine?: string;
   englishNumerals?: boolean;
+  monochrome?: boolean;
 }): string {
   const englishNumerals = Boolean(options.englishNumerals);
+  const monochrome = Boolean(options.monochrome);
   const printBtnText =
     options.lang === 'mr'
       ? 'प्रिंट करा / PDF म्हणून जतन करा'
@@ -345,9 +348,44 @@ function wrapPrintDocument(options: {
         max-width: 100%;
       }
     }
+    body.monochrome { background: #FFFFFF; color: #000000; }
+    body.monochrome .sheet { border-color: #000000; border-radius: 0; }
+    body.monochrome .brand-header {
+      background: #FFFFFF;
+      color: #000000;
+      border: 1.5px solid #000000;
+      border-radius: 0;
+    }
+    body.monochrome .brand-app,
+    body.monochrome .farm-loc,
+    body.monochrome .kpi-label,
+    body.monochrome .callout-label,
+    body.monochrome .doc-subtitle,
+    body.monochrome .doc-footer,
+    body.monochrome .muted { color: #333333; }
+    body.monochrome .kpi-grid,
+    body.monochrome .callout,
+    body.monochrome .callout.ok,
+    body.monochrome .callout.warn,
+    body.monochrome .callout.negative,
+    body.monochrome .qr-verify-box {
+      background: #FFFFFF;
+      border-color: #000000;
+      color: #000000;
+      border-radius: 0;
+    }
+    body.monochrome img { filter: grayscale(1) contrast(1.15); }
+    body.monochrome th,
+    body.monochrome tfoot td {
+      background: #EFEFEF;
+      color: #000000;
+      border-color: #000000;
+    }
+    body.monochrome td { border-color: #CCCCCC; color: #000000; }
+    body.monochrome .print-btn { background: #000000; color: #FFFFFF; }
   </style>
 </head>
-<body>
+<body class="${monochrome ? 'monochrome' : ''}">
   <div class="toolbar no-print">
     <span class="toolbar-hint">${escapeHtml(printHint)}</span>
     <button type="button" class="print-btn" onclick="window.print()">${escapeHtml(printBtnText)}</button>
@@ -1268,31 +1306,192 @@ export function renderBankIncomePrintHtml(
   });
 }
 
-export function renderInsuranceClaimPrintHtml(
+export async function renderCycleBankIncomePrintHtml(
+  report: CycleBankIncomeReport,
+  lang: ReportLang,
+  customLabels?: unknown,
+  englishNumerals = false
+): Promise<string> {
+  const labels = resolveReportLabels(lang, customLabels);
+  const farmLoc = [report.farm.village, report.farm.district].filter(Boolean).join(', ');
+  const cropDisplay = pickLocalizedName(report.cycle.crop_names, lang, report.cycle.crop_name);
+  const periodStr = `${formatPdfDate(report.period_covered.from, lang, englishNumerals)} - ${formatPdfDate(
+    report.period_covered.to,
+    lang,
+    englishNumerals
+  )}`;
+  const areaStr = `${formatLocaleNumber(report.cycle.area_acres, lang, englishNumerals)} ${
+    labels.acresUnitLabel
+  } (${formatLocaleNumber(report.cycle.area_hectares, lang, englishNumerals)} ${labels.hectaresUnitLabel})`;
+  const attestStr =
+    report.attestation.state === 'attested'
+      ? labels.attestedBothPartiesLabel
+      : report.attestation.state === 'pending'
+        ? labels.awaitingPartnerConfirmationLabel
+        : report.attestation.state === 'disputed'
+          ? labels.disputedSettlementLabel
+          : labels.soleProprietorLabel;
+
+  const verifyUrl = buildStatementVerifyUrl(report.head_hash);
+  const qrSvg = await generateQrSvgString(verifyUrl, true);
+  const est = report.yield_estimate?.status === 'ready' ? report.yield_estimate : null;
+  const cr = report.credit_readiness;
+  const crLabel =
+    cr.status === 'ready' && cr.score !== null
+      ? `${cr.band_label} (${toLocaleDigits(cr.band_range, lang, englishNumerals)} | ${formatLocaleNumber(
+          cr.score,
+          lang,
+          englishNumerals
+        )}/${formatLocaleNumber(cr.max_score, lang, englishNumerals)})`
+      : cr.band_label;
+
+  const bodyHtml = [
+    `<div style="border:1.5px solid #000000;padding:10px 12px;margin-bottom:10px;">
+      <div style="font-size:10px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;color:#333333;">${escapeHtml(
+        APP_NAME
+      )}</div>
+      <div style="font-size:17px;font-weight:700;color:#000000;margin-top:2px;">${escapeHtml(
+        labels.bankIncomeTitle
+      )}</div>
+      <div style="font-size:11px;color:#333333;margin-top:2px;">${escapeHtml(
+        labels.bankIncomeSubtitle
+      )} | ${escapeHtml(labels.financialYearLabel)}: ${escapeHtml(
+        toLocaleDigits(report.crop_year, lang, englishNumerals)
+      )} (${escapeHtml(periodStr)})</div>
+    </div>`,
+    renderKpiStripHtml([
+      {
+        label: labels.farmVillageLabel,
+        value: `${report.farm.name}${farmLoc ? `, ${farmLoc}` : ''}`
+      },
+      {
+        label: labels.applicantFarmerLabel,
+        value: `${report.farm.farmer_name} (${report.farm.farmer_phone || '-'})`
+      },
+      { label: `${labels.plotLabel} / ${labels.cropLabel}`, value: `${report.cycle.plot_name} — ${cropDisplay}` },
+      { label: labels.cultivatedAreaLabel, value: areaStr },
+      { label: labels.periodLabel, value: periodStr },
+      { label: labels.attestationStateLabel, value: attestStr, emphasis: true }
+    ]),
+    renderKpiStripHtml([
+      {
+        label: labels.grossRevenueLabel,
+        value: formatPdfMoney(report.gross_revenue_paise, lang, englishNumerals)
+      },
+      {
+        label: labels.totalCostLabel,
+        value: formatPdfMoney(report.total_cost_paise, lang, englishNumerals)
+      },
+      {
+        label: labels.netSurplusLabel,
+        value: formatPdfMoney(report.net_profit_paise, lang, englishNumerals),
+        emphasis: true
+      }
+    ]),
+    `<h2>${escapeHtml(labels.operatingExpenditureTitle)}</h2>`,
+    renderTableHtml(
+      [
+        { label: labels.colCategory },
+        { label: labels.colGroup },
+        { label: labels.colSharePct, align: 'right' },
+        { label: labels.colAmount, align: 'right' }
+      ],
+      report.costs_by_category.map((c) => [
+        pickLocalizedName(c.names, lang, c.category_name),
+        c.group,
+        `${toLocaleDigits(c.share_pct.toFixed(1), lang, englishNumerals)}%`,
+        formatPdfMoney(c.total_paise, lang, englishNumerals)
+      ]),
+      [
+        labels.totalLabel,
+        '',
+        `${toLocaleDigits('100.0', lang, englishNumerals)}%`,
+        formatPdfMoney(report.total_cost_paise, lang, englishNumerals)
+      ]
+    ),
+    est
+      ? `<div class="callout">
+           <div class="callout-label">${escapeHtml(labels.estimatedHarvestLabel)}</div>
+           <div>${escapeHtml(
+             `${formatLocaleNumber(est.low_kg, lang, englishNumerals)}-${formatLocaleNumber(
+               est.high_kg,
+               lang,
+               englishNumerals
+             )} kg (${formatLocaleNumber(est.low_qtl, lang, englishNumerals)}-${formatLocaleNumber(
+               est.high_qtl,
+               lang,
+               englishNumerals
+             )} qtl)`
+           )}</div>
+           <div style="font-size:11px;font-weight:400;margin-top:3px;">${escapeHtml(
+             est.basis_line[lang] || est.basis_line.en
+           )}</div>
+         </div>`
+      : '',
+    `<div class="callout">
+       <div class="callout-label">${escapeHtml(labels.creditReadinessLabel)}</div>
+       <div>${escapeHtml(crLabel)}</div>
+       <div style="font-size:11px;font-weight:400;margin-top:3px;">${escapeHtml(cr.disclaimer)}</div>
+     </div>`,
+    `<div class="qr-verify-box" data-testid="statement-qr-box">
+       ${qrSvg}
+       <div class="qr-verify-meta">
+         <div style="font-weight:700;">${escapeHtml(labels.scanQrToVerifyLabel)}</div>
+         <div>${escapeHtml(labels.hashChainLabel)}: <code>${escapeHtml(report.head_hash)}</code></div>
+         <div style="margin-top:3px;font-weight:600;">${escapeHtml(labels.supportContactLabel)}: ${escapeHtml(
+           report.support_contact
+         )}</div>
+       </div>
+     </div>`,
+    `<div class="signatures">
+      <div class="sig-block">
+        <div class="sig-line"></div>
+        <div class="sig-name">${escapeHtml(labels.farmerSignature)}: ${escapeHtml(report.farm.farmer_name)}</div>
+        <div class="sig-date">${escapeHtml(labels.signatureDateLabel)}</div>
+      </div>
+    </div>`
+  ].join('\n');
+
+  return wrapPrintDocument({
+    lang,
+    title: `${labels.bankIncomeTitle} - ${cropDisplay} (${toLocaleDigits(report.crop_year, lang, englishNumerals)})`,
+    labels,
+    bodyHtml,
+    integrityLine: labels.bankCertificationNote,
+    englishNumerals,
+    monochrome: true
+  });
+}
+
+export async function renderInsuranceClaimPrintHtml(
   report: InsuranceClaimReport,
   lang: ReportLang,
   customLabels?: unknown,
   englishNumerals = false
-): string {
+): Promise<string> {
   const labels = resolveReportLabels(lang, customLabels);
   const farmLoc = [report.farm.village, report.farm.district].filter(Boolean).join(', ');
   const cropDisplay = pickLocalizedName(report.cycle.crop_names, lang, report.cycle.crop_name);
+  const areaStr = `${formatLocaleNumber(report.cycle.area_acres, lang, englishNumerals)} ${
+    labels.acresUnitLabel
+  } (${formatLocaleNumber(report.cycle.area_hectares, lang, englishNumerals)} ${labels.hectaresUnitLabel})`;
+  const verifyUrl = buildStatementVerifyUrl(report.head_hash);
+  const qrSvg = await generateQrSvgString(verifyUrl, true);
+  const est = report.yield_estimate?.status === 'ready' ? report.yield_estimate : null;
 
   const bodyHtml = [
     renderBannerHtml({
       farmName: report.farm.name || APP_NAME,
       farmLocation: farmLoc,
       title: labels.insuranceClaimTitle,
-      subtitle: `${labels.cropLabel}: ${cropDisplay} (${report.cycle.plot_name ?? '-'})  •  ${
+      subtitle: `${labels.cropLabel}: ${cropDisplay} (${report.cycle.plot_name ?? '-'})  |  ${
         labels.damageDateLabel
       }: ${formatPdfDate(report.damage_date, lang, englishNumerals)}`
     }),
     renderKpiStripHtml([
       { label: labels.applicantFarmerLabel, value: `${report.farm.farmer_name} (${report.farm.farmer_phone || '-'})` },
-      {
-        label: labels.cultivatedAreaLabel,
-        value: `${formatLocaleNumber(report.cycle.area, lang, englishNumerals)} ${report.cycle.area_unit}`
-      },
+      { label: labels.plotLabel, value: report.cycle.plot_name ?? '-' },
+      { label: labels.cultivatedAreaLabel, value: areaStr },
       { label: labels.sowingDateLabel, value: formatPdfDate(report.cycle.planting_date, lang, englishNumerals) }
     ]),
     renderKpiStripHtml([
@@ -1330,6 +1529,35 @@ export function renderInsuranceClaimPrintHtml(
         formatPdfMoney(report.costs_incurred_paise, lang, englishNumerals)
       ]
     ),
+    est
+      ? `<div class="callout">
+           <div class="callout-label">${escapeHtml(labels.estimatedHarvestLabel)}</div>
+           <div>${escapeHtml(
+             `${formatLocaleNumber(est.low_kg, lang, englishNumerals)}-${formatLocaleNumber(
+               est.high_kg,
+               lang,
+               englishNumerals
+             )} kg (${formatLocaleNumber(est.low_qtl, lang, englishNumerals)}-${formatLocaleNumber(
+               est.high_qtl,
+               lang,
+               englishNumerals
+             )} qtl)`
+           )}</div>
+           <div style="font-size:11px;font-weight:400;margin-top:3px;">${escapeHtml(
+             est.basis_line[lang] || est.basis_line.en
+           )}</div>
+         </div>`
+      : '',
+    `<div class="qr-verify-box" data-testid="statement-qr-box">
+       ${qrSvg}
+       <div class="qr-verify-meta">
+         <div style="font-weight:700;">${escapeHtml(labels.scanQrToVerifyLabel)}</div>
+         <div>${escapeHtml(labels.hashChainLabel)}: <code>${escapeHtml(report.head_hash)}</code></div>
+         <div style="margin-top:3px;font-weight:600;">${escapeHtml(labels.supportContactLabel)}: ${escapeHtml(
+           report.support_contact
+         )}</div>
+       </div>
+     </div>`,
     `<div class="signatures">
       <div class="sig-block">
         <div class="sig-line"></div>
@@ -1341,7 +1569,7 @@ export function renderInsuranceClaimPrintHtml(
 
   return wrapPrintDocument({
     lang,
-    title: `${labels.insuranceClaimTitle} — ${cropDisplay}`,
+    title: `${labels.insuranceClaimTitle} - ${cropDisplay}`,
     labels,
     bodyHtml,
     englishNumerals

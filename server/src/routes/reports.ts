@@ -11,6 +11,7 @@ import {
   generateAllOrchardsPdfBuffer,
   generateBankIncomePdfBuffer,
   generateBulkCyclesPdfBuffer,
+  generateCycleBankIncomePdfBuffer,
   generateCyclePnlPdfBuffer,
   generateInsuranceClaimPdfBuffer,
   generateOrchardPdfBuffer,
@@ -24,6 +25,7 @@ import {
   renderAllOrchardsPrintHtml,
   renderBankIncomePrintHtml,
   renderBulkCyclesPrintHtml,
+  renderCycleBankIncomePrintHtml,
   renderCyclePnlPrintHtml,
   renderInsuranceClaimPrintHtml,
   renderOrchardPrintHtml,
@@ -39,6 +41,7 @@ import {
   bulkAllCyclesReport,
   cashflow,
   categorySpend,
+  cycleBankIncomeStatement,
   cyclePnl,
   insuranceClaimReport,
   labourByEmployer,
@@ -724,6 +727,61 @@ router.get(
 );
 
 router.get(
+  '/bank-income/:cycleId/pdf',
+  requireAnyCapability('report.read', 'cycle.read'),
+  asyncHandler(async (req, res) => {
+    const cycleId = String(req.params.cycleId ?? '');
+    const cropYearRaw = queryStr(req, 'crop_year');
+    const cropYear = cropYearRaw ? Number(cropYearRaw) : undefined;
+    const lang = parseReportLang(req.query.lang);
+    const labels = queryStr(req, 'labels');
+    const download = queryStr(req, 'download') === '1';
+
+    const report = await cycleBankIncomeStatement(req, cycleId, { crop_year: cropYear, lang });
+    const pdfBuffer = await generateCycleBankIncomePdfBuffer(report, lang, labels);
+    await auditPdfGeneration(req, 'bank_income', cycleId, {
+      lang,
+      crop_year: report.crop_year
+    });
+    sendPdf(res, pdfBuffer, `bank-income-${cycleId}-${report.crop_year}.pdf`, download);
+  })
+);
+
+router.get(
+  '/bank-income/:cycleId/print',
+  requireAnyCapability('report.read', 'cycle.read'),
+  asyncHandler(async (req, res) => {
+    const cycleId = String(req.params.cycleId ?? '');
+    const cropYearRaw = queryStr(req, 'crop_year');
+    const cropYear = cropYearRaw ? Number(cropYearRaw) : undefined;
+    const lang = parseReportLang(req.query.lang ?? 'mr');
+    const labels = queryStr(req, 'labels');
+    const englishNumerals = await resolveEnglishNumerals(req);
+    const report = await cycleBankIncomeStatement(req, cycleId, { crop_year: cropYear, lang });
+    await auditPdfGeneration(req, 'bank_income', cycleId, {
+      lang,
+      crop_year: report.crop_year,
+      format: 'html_print'
+    });
+    const html = await renderCycleBankIncomePrintHtml(report, lang, labels, englishNumerals);
+    sendPrintHtml(res, html);
+  })
+);
+
+router.get(
+  '/bank-income/:cycleId',
+  requireAnyCapability('report.read', 'cycle.read'),
+  asyncHandler(async (req, res) => {
+    const cycleId = String(req.params.cycleId ?? '');
+    const cropYearRaw = queryStr(req, 'crop_year');
+    const cropYear = cropYearRaw ? Number(cropYearRaw) : undefined;
+    const lang = parseReportLang(req.query.lang);
+    const report = await cycleBankIncomeStatement(req, cycleId, { crop_year: cropYear, lang });
+    ok(res, report);
+  })
+);
+
+router.get(
   '/bank-income',
   requireAnyCapability('report.read', 'cycle.read'),
   asyncHandler(async (req, res) => {
@@ -731,6 +789,52 @@ router.get(
     const cropYear = cropYearRaw ? Number(cropYearRaw) : undefined;
     const report = await bankIncomeStatement(req, { crop_year: cropYear });
     ok(res, report);
+  })
+);
+
+router.get(
+  '/insurance-claim/:cycleId/pdf',
+  requireAnyCapability('report.read', 'cycle.read'),
+  asyncHandler(async (req, res) => {
+    const cycleId = String(req.params.cycleId ?? '');
+    const lang = parseReportLang(req.query.lang);
+    const labels = queryStr(req, 'labels');
+    const download = queryStr(req, 'download') === '1';
+    const report = await insuranceClaimReport(req, {
+      cycle_id: cycleId,
+      damage_description: queryStr(req, 'damage_description'),
+      damage_date: queryStr(req, 'damage_date'),
+      expected_yield_kg: queryStr(req, 'expected_yield_kg') ? Number(queryStr(req, 'expected_yield_kg')) : undefined,
+      expected_revenue_paise: queryStr(req, 'expected_revenue_paise')
+        ? Number(queryStr(req, 'expected_revenue_paise'))
+        : undefined
+    });
+    const pdfBuffer = await generateInsuranceClaimPdfBuffer(report, lang, labels);
+    await auditPdfGeneration(req, 'insurance_claim', cycleId, { lang });
+    sendPdf(res, pdfBuffer, `insurance-claim-${cycleId}.pdf`, download);
+  })
+);
+
+router.get(
+  '/insurance-claim/:cycleId/print',
+  requireAnyCapability('report.read', 'cycle.read'),
+  asyncHandler(async (req, res) => {
+    const cycleId = String(req.params.cycleId ?? '');
+    const lang = parseReportLang(req.query.lang ?? 'mr');
+    const labels = queryStr(req, 'labels');
+    const englishNumerals = await resolveEnglishNumerals(req);
+    const report = await insuranceClaimReport(req, {
+      cycle_id: cycleId,
+      damage_description: queryStr(req, 'damage_description'),
+      damage_date: queryStr(req, 'damage_date'),
+      expected_yield_kg: queryStr(req, 'expected_yield_kg') ? Number(queryStr(req, 'expected_yield_kg')) : undefined,
+      expected_revenue_paise: queryStr(req, 'expected_revenue_paise')
+        ? Number(queryStr(req, 'expected_revenue_paise'))
+        : undefined
+    });
+    await auditPdfGeneration(req, 'insurance_claim', cycleId, { lang, format: 'html_print' });
+    const html = await renderInsuranceClaimPrintHtml(report, lang, labels, englishNumerals);
+    sendPrintHtml(res, html);
   })
 );
 
@@ -799,7 +903,8 @@ router.get(
         : undefined
     });
     await auditPdfGeneration(req, 'insurance_claim', cycleId, { lang, format: 'html_print' });
-    sendPrintHtml(res, renderInsuranceClaimPrintHtml(report, lang, labels, englishNumerals));
+    const html = await renderInsuranceClaimPrintHtml(report, lang, labels, englishNumerals);
+    sendPrintHtml(res, html);
   })
 );
 

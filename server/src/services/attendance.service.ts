@@ -8,6 +8,7 @@ import User from '../db/models/User.js';
 import WorkerRate from '../db/models/WorkerRate.js';
 import { AppError } from '../utils/errors.js';
 import { parseDateInput } from '../utils/pagination.js';
+import { withTransaction } from '../utils/withTransaction.js';
 import { recordAudit } from './auditService.js';
 import { createExpenseWithSession, type ServiceActor } from './expense.service.js';
 import { assertDateNotPeriodLocked } from './periodLock.service.js';
@@ -239,32 +240,24 @@ async function markOneInSession(
 }
 
 export async function markAttendance(input: MarkAttendanceInput, actor: ServiceActor) {
-  const session = await mongoose.startSession();
-  try {
-    session.startTransaction();
-    const result = await markOneInSession(input, actor, session);
-    await session.commitTransaction();
+  const result = await withTransaction(async (session) =>
+    markOneInSession(input, actor, session)
+  );
 
-    if (result.created) {
-      await recordAudit({
-        farmId: actor.farmId,
-        userId: actor.userId,
-        action: 'MARK_ATTENDANCE',
-        entity: 'attendance',
-        entityId: result.row.id,
-        after: result.row,
-        source: actor.source ?? (actor.role === 'partner' ? 'partner' : 'farmer'),
-        ip: actor.ip,
-        userAgent: actor.userAgent
-      });
-    }
-    return result;
-  } catch (err) {
-    if (session.inTransaction()) await session.abortTransaction();
-    throw err;
-  } finally {
-    await session.endSession();
+  if (result.created) {
+    await recordAudit({
+      farmId: actor.farmId,
+      userId: actor.userId,
+      action: 'MARK_ATTENDANCE',
+      entity: 'attendance',
+      entityId: result.row.id,
+      after: result.row,
+      source: actor.source ?? (actor.role === 'partner' ? 'partner' : 'farmer'),
+      ip: actor.ip,
+      userAgent: actor.userAgent
+    });
   }
+  return result;
 }
 
 export async function bulkMarkAttendance(
@@ -273,10 +266,8 @@ export async function bulkMarkAttendance(
   rows: readonly Omit<MarkAttendanceInput, 'cycle_id' | 'work_date'>[],
   actor: ServiceActor
 ) {
-  const session = await mongoose.startSession();
-  try {
-    session.startTransaction();
-    const results = [];
+  const results = await withTransaction(async (session) => {
+    const out = [];
     for (const row of rows) {
       const res = await markOneInSession(
         {
@@ -287,29 +278,24 @@ export async function bulkMarkAttendance(
         actor,
         session
       );
-      results.push(res.row);
+      out.push(res.row);
     }
-    await session.commitTransaction();
+    return out;
+  });
 
-    await recordAudit({
-      farmId: actor.farmId,
-      userId: actor.userId,
-      action: 'BULK_MARK_ATTENDANCE',
-      entity: 'attendance',
-      entityId: cycleId,
-      after: { count: results.length, work_date: workDate },
-      source: actor.source ?? (actor.role === 'partner' ? 'partner' : 'farmer'),
-      ip: actor.ip,
-      userAgent: actor.userAgent
-    });
+  await recordAudit({
+    farmId: actor.farmId,
+    userId: actor.userId,
+    action: 'BULK_MARK_ATTENDANCE',
+    entity: 'attendance',
+    entityId: cycleId,
+    after: { count: results.length, work_date: workDate },
+    source: actor.source ?? (actor.role === 'partner' ? 'partner' : 'farmer'),
+    ip: actor.ip,
+    userAgent: actor.userAgent
+  });
 
-    return results;
-  } catch (err) {
-    if (session.inTransaction()) await session.abortTransaction();
-    throw err;
-  } finally {
-    await session.endSession();
-  }
+  return results;
 }
 
 export async function approveAttendanceBatch(
@@ -329,20 +315,17 @@ export async function approveAttendanceBatch(
     }
   }
 
-  const session = await mongoose.startSession();
-  try {
-    session.startTransaction();
-
-    const rows = await Attendance.find({
+  const { rows, totalWagePaise, expenseResult } = await withTransaction(async (session) => {
+    const txRows = await Attendance.find({
       _id: { $in: params.attendanceIds },
       farm_id: actor.farmId
     }).session(session);
 
-    if (rows.length !== params.attendanceIds.length) {
+    if (txRows.length !== params.attendanceIds.length) {
       throw new AppError(404, 'NOT_FOUND', 'One or more attendance records not found');
     }
 
-    const cycleIds = new Set(rows.map((r) => r.cycle_id.toString()));
+    const cycleIds = new Set(txRows.map((r) => r.cycle_id.toString()));
     if (cycleIds.size > 1) {
       throw new AppError(
         400,
@@ -351,7 +334,7 @@ export async function approveAttendanceBatch(
       );
     }
 
-    for (const row of rows) {
+    for (const row of txRows) {
       if (row.status === 'void') {
         throw new AppError(409, 'ALREADY_VOID', 'Cannot approve a voided attendance record');
       }
@@ -360,7 +343,7 @@ export async function approveAttendanceBatch(
       }
     }
 
-    const cycleId = rows[0]!.cycle_id.toString();
+    const cycleId = txRows[0]!.cycle_id.toString();
     const cycle = await CropCycle.findOne({ _id: cycleId, farm_id: actor.farmId })
       .session(session)
       .lean();
@@ -371,8 +354,8 @@ export async function approveAttendanceBatch(
       throw new AppError(409, 'CYCLE_SETTLED', 'Cannot approve attendance on a settled cycle');
     }
 
-    const totalWagePaise = rows.reduce((sum, r) => sum + r.wage_paise + r.overtime_paise, 0);
-    const hasPiece = rows.every((r) => r.wage_type === 'piece');
+    const txTotalWagePaise = txRows.reduce((sum, r) => sum + r.wage_paise + r.overtime_paise, 0);
+    const hasPiece = txRows.every((r) => r.wage_type === 'piece');
     const targetCategoryName = hasPiece ? 'Piece Rate Labour' : 'Daily Labour';
 
     const category =
@@ -388,12 +371,12 @@ export async function approveAttendanceBatch(
       throw new AppError(500, 'MISSING_CATEGORY', 'Labour expense category not found');
     }
 
-    for (const row of rows) {
+    for (const row of txRows) {
       row.status = 'approved';
       await row.save({ session });
     }
 
-    const latestWorkDate = rows
+    const latestWorkDate = txRows
       .map((r) => r.work_date)
       .sort((a, b) => b.getTime() - a.getTime())[0]!;
     await assertDateNotPeriodLocked(actor.farmId, latestWorkDate, session);
@@ -401,60 +384,59 @@ export async function approveAttendanceBatch(
       params.expenseDate ?? latestWorkDate.toISOString().slice(0, 10);
     const paidBy =
       params.paidByUserId ||
-      rows[0]!.employer_user_id?.toString() ||
+      txRows[0]!.employer_user_id?.toString() ||
       actor.userId;
 
-    let expenseResult: Record<string, unknown> | null = null;
-    if (totalWagePaise > 0) {
+    let txExpenseResult: Record<string, unknown> | null = null;
+    if (txTotalWagePaise > 0) {
       const createdExpense = await createExpenseWithSession(
         {
           cycle_id: cycleId,
           plot_id: cycle.plot_id.toString(),
           category_id: category._id.toString(),
-          description: `Approved labour (${rows.length} ${rows.length === 1 ? 'entry' : 'entries'})`,
-          amount_paise: totalWagePaise,
+          description: `Approved labour (${txRows.length} ${txRows.length === 1 ? 'entry' : 'entries'})`,
+          amount_paise: txTotalWagePaise,
           paid_by_user_id: paidBy,
           expense_date: expenseDateStr,
-          attendance_ids: rows.map((r) => r._id.toString()),
+          attendance_ids: txRows.map((r) => r._id.toString()),
           source: 'attendance',
           status: 'posted'
         },
         actor,
         session
       );
-      expenseResult = createdExpense.expense;
+      txExpenseResult = createdExpense.expense;
     }
 
-    await session.commitTransaction();
-
-    await recordAudit({
-      farmId: actor.farmId,
-      userId: actor.userId,
-      action: 'APPROVE_ATTENDANCE',
-      entity: 'attendance',
-      entityId: rows[0]!._id.toString(),
-      after: {
-        approved_ids: rows.map((r) => r._id.toString()),
-        total_wage_paise: totalWagePaise,
-        expense_id: expenseResult ? (expenseResult as { id?: string }).id : null
-      },
-      source: actor.source ?? (actor.role === 'partner' ? 'partner' : 'farmer'),
-      ip: actor.ip,
-      userAgent: actor.userAgent
-    });
-
     return {
-      approved_count: rows.length,
-      total_wage_paise: totalWagePaise,
-      attendance: rows.map((r) => ({ ...r.toObject(), id: r._id.toString() })),
-      expense: expenseResult
+      rows: txRows,
+      totalWagePaise: txTotalWagePaise,
+      expenseResult: txExpenseResult
     };
-  } catch (err) {
-    if (session.inTransaction()) await session.abortTransaction();
-    throw err;
-  } finally {
-    await session.endSession();
-  }
+  });
+
+  await recordAudit({
+    farmId: actor.farmId,
+    userId: actor.userId,
+    action: 'APPROVE_ATTENDANCE',
+    entity: 'attendance',
+    entityId: rows[0]!._id.toString(),
+    after: {
+      approved_ids: rows.map((r) => r._id.toString()),
+      total_wage_paise: totalWagePaise,
+      expense_id: expenseResult ? (expenseResult as { id?: string }).id : null
+    },
+    source: actor.source ?? (actor.role === 'partner' ? 'partner' : 'farmer'),
+    ip: actor.ip,
+    userAgent: actor.userAgent
+  });
+
+  return {
+    approved_count: rows.length,
+    total_wage_paise: totalWagePaise,
+    attendance: rows.map((r) => ({ ...r.toObject(), id: r._id.toString() })),
+    expense: expenseResult
+  };
 }
 
 export const markAttendanceInputSchema = z.object({

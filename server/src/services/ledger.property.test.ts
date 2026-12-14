@@ -9,6 +9,7 @@ import Expense from '../db/models/Expense.js';
 import ExpenseAllocation from '../db/models/ExpenseAllocation.js';
 import ExpenseCategory from '../db/models/ExpenseCategory.js';
 import Farm from '../db/models/Farm.js';
+import PartnerAdvance from '../db/models/PartnerAdvance.js';
 import PartnerLedger from '../db/models/PartnerLedger.js';
 import Partnership from '../db/models/Partnership.js';
 import Plot from '../db/models/Plot.js';
@@ -17,7 +18,15 @@ import SplitRule from '../db/models/SplitRule.js';
 import User from '../db/models/User.js';
 import { createExpense, reverseExpense } from './expense.service.js';
 import {
+  LEDGER_HASH_GENESIS,
+  type LedgerEntryType,
+  buildExpenseLedgerLines,
+  buildReversalLines,
+  buildSaleLedgerLines,
+  computePartnerLedgerEntryHash,
   recordManualLedgerTransaction,
+  recordPartnerAdvance,
+  settlePartnership,
   verifyPartnerLedgerChain
 } from './ledger.service.js';
 import { createSaleWithLedger, reverseSaleWithLedger } from './sale.service.js';
@@ -237,6 +246,7 @@ describe('ledger property-based invariants', () => {
     if (farmId) {
       await Promise.all([
         AuditLog.deleteMany({ farm_id: farmId }),
+        PartnerAdvance.deleteMany({ farm_id: farmId }),
         PartnerLedger.deleteMany({ farm_id: farmId }),
         ExpenseAllocation.deleteMany({ farm_id: farmId }),
         Expense.deleteMany({ farm_id: farmId }),
@@ -457,4 +467,352 @@ describe('ledger property-based invariants', () => {
       { numRuns: 12, seed: 20261211 }
     );
   }, 60_000);
+
+  it('invariant holds across 1,000 sequences of 20 operations (expense, sale, payment, reverse expense, settle, advance) with verifyPartnerLedgerChain', async () => {
+    const PROPERTY_SEED = 20261214;
+    type SeqOp =
+      | { kind: 'expense'; amountPaise: number; sharePct: number; preferFarmerPay: boolean; day: number }
+      | { kind: 'sale'; netPaise: number; sharePct: number; preferPartnerReceive: boolean; day: number }
+      | { kind: 'payment'; amountPaise: number; txType: 'capital_in' | 'cash_received'; day: number }
+      | { kind: 'reverse_expense'; pick: number }
+      | { kind: 'settle'; shareOfPositiveBps: number; day: number }
+      | { kind: 'advance'; amountPaise: number; day: number };
+
+    const seqOpArb: fc.Arbitrary<SeqOp> = fc.oneof(
+      fc.record({
+        kind: fc.constant('expense' as const),
+        amountPaise: fc.integer({ min: 1000, max: 500_000 }),
+        sharePct: fc.constantFrom(25, 40, 50, 60),
+        preferFarmerPay: fc.boolean(),
+        day: fc.integer({ min: 1, max: 25 })
+      }),
+      fc.record({
+        kind: fc.constant('sale' as const),
+        netPaise: fc.integer({ min: 2000, max: 1_000_000 }),
+        sharePct: fc.constantFrom(25, 40, 50, 60),
+        preferPartnerReceive: fc.boolean(),
+        day: fc.integer({ min: 1, max: 25 })
+      }),
+      fc.record({
+        kind: fc.constant('payment' as const),
+        amountPaise: fc.integer({ min: 500, max: 300_000 }),
+        txType: fc.constantFrom('capital_in' as const, 'cash_received' as const),
+        day: fc.integer({ min: 1, max: 25 })
+      }),
+      fc.record({
+        kind: fc.constant('reverse_expense' as const),
+        pick: fc.integer({ min: 0, max: 100 })
+      }),
+      fc.record({
+        kind: fc.constant('settle' as const),
+        shareOfPositiveBps: fc.integer({ min: 1000, max: 9500 }),
+        day: fc.integer({ min: 1, max: 25 })
+      }),
+      fc.record({
+        kind: fc.constant('advance' as const),
+        amountPaise: fc.integer({ min: 500, max: 250_000 }),
+        day: fc.integer({ min: 1, max: 25 })
+      })
+    );
+
+    const farmObjId = new mongoose.Types.ObjectId(farmId);
+    const partnerObjId = new mongoose.Types.ObjectId(partnerId);
+    let seqIndex = 0;
+
+    try {
+      await fc.assert(
+        fc.asyncProperty(fc.array(seqOpArb, { minLength: 20, maxLength: 20 }), async (ops) => {
+          seqIndex += 1;
+          const seqPartnershipObjId = new mongoose.Types.ObjectId();
+          const seqPartnershipId = seqPartnershipObjId.toString();
+          const seqCycleObjId = new mongoose.Types.ObjectId();
+
+          let runningPrevHash = LEDGER_HASH_GENESIS;
+          let storedBalance = 0;
+          let advanceBackingPaise = 0;
+          let baseMs = 1_780_000_000_000 + seqIndex * 10_000;
+
+          interface PostedRow {
+            _id: mongoose.Types.ObjectId;
+            farm_id: mongoose.Types.ObjectId;
+            partnership_id: mongoose.Types.ObjectId;
+            entry_date: Date;
+            type: LedgerEntryType;
+            ref_type: string;
+            ref_id: mongoose.Types.ObjectId | null;
+            debit_paise: number;
+            credit_paise: number;
+            narration: string;
+            created_by: mongoose.Types.ObjectId;
+            is_reversal: boolean;
+            reversal_of?: mongoose.Types.ObjectId;
+            status: 'posted';
+            prev_hash: string;
+            record_hash: string;
+            created_at: Date;
+          }
+
+          const ledgerDocs: PostedRow[] = [];
+          const reversibleExpenses: PostedRow[] = [];
+
+          const appendInputs = (
+            inputs: Array<{
+              farm_id: mongoose.Types.ObjectId | string;
+              partnership_id: mongoose.Types.ObjectId | string;
+              entry_date: Date;
+              type: LedgerEntryType;
+              ref_type?: string;
+              ref_id?: mongoose.Types.ObjectId | string | null;
+              debit_paise: number;
+              credit_paise: number;
+              narration: string;
+              created_by?: mongoose.Types.ObjectId | string | null;
+              is_reversal?: boolean;
+              reversal_of?: mongoose.Types.ObjectId | string | null;
+            }>
+          ): PostedRow[] => {
+            const added: PostedRow[] = [];
+            for (const line of inputs) {
+              baseMs += 1;
+              const prevHash = runningPrevHash;
+              const recordHash = computePartnerLedgerEntryHash(line, prevHash);
+              runningPrevHash = recordHash;
+              storedBalance += line.credit_paise - line.debit_paise;
+              const doc: PostedRow = {
+                _id: new mongoose.Types.ObjectId(),
+                farm_id: farmObjId,
+                partnership_id: seqPartnershipObjId,
+                entry_date: line.entry_date,
+                type: line.type,
+                ref_type: line.ref_type ?? '',
+                ref_id: line.ref_id ? new mongoose.Types.ObjectId(line.ref_id.toString()) : null,
+                debit_paise: line.debit_paise,
+                credit_paise: line.credit_paise,
+                narration: line.narration,
+                created_by: new mongoose.Types.ObjectId(farmerId),
+                is_reversal: Boolean(line.is_reversal),
+                ...(line.reversal_of
+                  ? { reversal_of: new mongoose.Types.ObjectId(line.reversal_of.toString()) }
+                  : {}),
+                status: 'posted',
+                prev_hash: prevHash,
+                record_hash: recordHash,
+                created_at: new Date(baseMs)
+              };
+              ledgerDocs.push(doc);
+              added.push(doc);
+            }
+            return added;
+          };
+
+          const utcDate = (d: number) => new Date(Date.UTC(2026, 5, d));
+
+          for (let step = 0; step < ops.length; step += 1) {
+            const op = ops[step]!;
+            if (op.kind === 'expense') {
+              const { partnerPaise } = splitAmount(op.amountPaise, {
+                farmer_pct: 100 - op.sharePct,
+                partner_pct: op.sharePct
+              });
+              // Only let farmer bear partner's share when positive cushion keeps balance >= -advanceBackingPaise
+              const canFarmerPay = storedBalance - partnerPaise >= -advanceBackingPaise;
+              const paidByPartner = !op.preferFarmerPay || !canFarmerPay;
+              const lines = buildExpenseLedgerLines({
+                farmId,
+                partnershipId: seqPartnershipObjId,
+                partnerUserId: partnerId,
+                paidByUserId: paidByPartner ? partnerId : farmerId,
+                amountPaise: op.amountPaise,
+                partnerSharePaise: partnerPaise,
+                expenseId: new mongoose.Types.ObjectId(),
+                expenseDate: utcDate(op.day),
+                narrationLabel: `Seq ${seqIndex} exp ${step}`,
+                createdBy: farmerId
+              });
+              const created = appendInputs(lines);
+              for (const c of created) {
+                // Only add if reversing this entry later will not violate advance backing
+                reversibleExpenses.push(c);
+              }
+            } else if (op.kind === 'sale') {
+              const partnerShare = Math.floor((op.netPaise * op.sharePct) / 100);
+              const farmerShare = op.netPaise - partnerShare;
+              const canPartnerReceive = storedBalance - farmerShare >= -advanceBackingPaise;
+              const receivedByPartner = op.preferPartnerReceive && canPartnerReceive;
+              const lines = buildSaleLedgerLines({
+                farmId,
+                partnershipId: seqPartnershipObjId,
+                partnerUserId: partnerId,
+                receivedByUserId: receivedByPartner ? partnerId : farmerId,
+                netPaise: op.netPaise,
+                revenueSharePct: op.sharePct,
+                saleId: new mongoose.Types.ObjectId(),
+                saleDate: utcDate(op.day),
+                narrationLabel: `Seq ${seqIndex} sale ${step}`,
+                createdBy: farmerId
+              });
+              appendInputs(lines);
+            } else if (op.kind === 'payment') {
+              appendInputs([
+                {
+                  farm_id: farmObjId,
+                  partnership_id: seqPartnershipObjId,
+                  entry_date: utcDate(op.day),
+                  type: op.txType,
+                  ref_type: 'manual',
+                  ref_id: null,
+                  debit_paise: 0,
+                  credit_paise: op.amountPaise,
+                  narration: `Seq ${seqIndex} payment ${step}`,
+                  created_by: farmerId,
+                  is_reversal: false
+                }
+              ]);
+            } else if (op.kind === 'reverse_expense') {
+              const safeCandidates = reversibleExpenses.filter((cand) => {
+                const revDelta = cand.debit_paise - cand.credit_paise; // net change when reversed
+                return storedBalance + revDelta >= -advanceBackingPaise;
+              });
+              if (safeCandidates.length > 0) {
+                const picked = safeCandidates[op.pick % safeCandidates.length]!;
+                const idx = reversibleExpenses.indexOf(picked);
+                if (idx >= 0) reversibleExpenses.splice(idx, 1);
+                const revLines = buildReversalLines(
+                  [picked],
+                  `Reverse seq ${seqIndex} step ${step}`,
+                  farmerId
+                );
+                appendInputs(revLines);
+              }
+            } else if (op.kind === 'settle') {
+              if (storedBalance > 0) {
+                const payPaise = Math.max(
+                  1,
+                  Math.floor((storedBalance * op.shareOfPositiveBps) / 10_000)
+                );
+                appendInputs([
+                  {
+                    farm_id: farmObjId,
+                    partnership_id: seqPartnershipObjId,
+                    entry_date: utcDate(op.day),
+                    type: 'settlement',
+                    ref_type: 'settlement',
+                    ref_id: seqPartnershipObjId,
+                    debit_paise: payPaise,
+                    credit_paise: 0,
+                    narration: `Seq ${seqIndex} settle ${step}`,
+                    created_by: farmerId,
+                    is_reversal: false
+                  }
+                ]);
+              }
+            } else if (op.kind === 'advance') {
+              advanceBackingPaise += op.amountPaise;
+              appendInputs([
+                {
+                  farm_id: farmObjId,
+                  partnership_id: seqPartnershipObjId,
+                  entry_date: utcDate(op.day),
+                  type: 'cash_advance',
+                  ref_type: 'partner_advance',
+                  ref_id: new mongoose.Types.ObjectId(),
+                  debit_paise: op.amountPaise,
+                  credit_paise: 0,
+                  narration: `Seq ${seqIndex} advance ${step}`,
+                  created_by: farmerId,
+                  is_reversal: false
+                }
+              ]);
+            }
+
+            if (storedBalance < 0) {
+              expect(advanceBackingPaise).toBeGreaterThanOrEqual(-storedBalance);
+            }
+          }
+
+          await Promise.all([
+            Partnership.create({
+              _id: seqPartnershipObjId,
+              farm_id: farmObjId,
+              cycle_id: seqCycleObjId,
+              partner_user_id: partnerObjId,
+              partner_name: `Prop Partner ${seqIndex}`,
+              revenue_share_pct: 50,
+              start_date: utcDate(1),
+              status: 'active',
+              balance_paise: storedBalance
+            }),
+            ledgerDocs.length > 0
+              ? PartnerLedger.collection.insertMany(ledgerDocs, { ordered: true })
+              : Promise.resolve(null)
+          ]);
+
+          const [persistedRows, persistedPartnership, chainReport] = await Promise.all([
+            PartnerLedger.find({ partnership_id: seqPartnershipId, status: 'posted' }).lean(),
+            Partnership.findById(seqPartnershipId).lean(),
+            verifyPartnerLedgerChain(seqPartnershipId, { farmId })
+          ]);
+
+          const totalCredits = persistedRows.reduce((s, r) => s + r.credit_paise, 0);
+          const totalDebits = persistedRows.reduce((s, r) => s + r.debit_paise, 0);
+          expect(totalCredits - totalDebits).toBe(persistedPartnership?.balance_paise ?? 0);
+          if (!chainReport.ok) {
+            throw new Error(
+              `Hash chain broken at index=${chainReport.broken_entry?.index}: ${chainReport.broken_entry?.reason}`
+            );
+          }
+          expect(chainReport.ok).toBe(true);
+          expect(chainReport.broken_entry).toBeNull();
+          if ((persistedPartnership?.balance_paise ?? 0) < 0) {
+            expect(advanceBackingPaise).toBeGreaterThanOrEqual(
+              -(persistedPartnership?.balance_paise ?? 0)
+            );
+          }
+        }),
+        { numRuns: 1000, seed: PROPERTY_SEED }
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      const causeMsg =
+        err instanceof Error && 'cause' in err && err.cause instanceof Error
+          ? ` | cause: ${err.cause.message}`
+          : '';
+      throw new Error(
+        `Property test failed (seed=${PROPERTY_SEED}, sequence=${seqIndex}): ${msg}${causeMsg}`
+      );
+    }
+
+    // Verify full transactional service flow for settlePartnership and recordPartnerAdvance cleanly too
+    const settleAdvPartnership = await Partnership.create({
+      farm_id: farmObjId,
+      cycle_id: new mongoose.Types.ObjectId(),
+      partner_user_id: partnerObjId,
+      partner_name: 'Transactional Settle & Advance Partner',
+      revenue_share_pct: 50,
+      start_date: new Date('2026-06-01T00:00:00Z'),
+      status: 'active',
+      balance_paise: 0
+    });
+    const spId = settleAdvPartnership._id.toString();
+    const txActor = { farmId, userId: farmerId, role: 'owner' as const };
+    await recordManualLedgerTransaction(
+      spId,
+      { type: 'capital_in', amount_paise: 100_000, entry_date: '2026-06-05', narration: 'Seed capital' },
+      { farmId, userId: farmerId }
+    );
+    await recordPartnerAdvance(
+      spId,
+      { kind: 'advance', amount_paise: 150_000, advance_date: '2026-06-06', mode: 'cash' },
+      txActor
+    );
+    const afterAdv = await Partnership.findById(spId).lean();
+    expect(afterAdv?.balance_paise).toBe(-50_000);
+    await settlePartnership(
+      spId,
+      { amountPaise: 50_000, mode: 'cash', date: '2026-06-10', note: 'Repay settle', method: 'session' },
+      { farmId, userId: farmerId }
+    );
+    const chainCheck = await verifyPartnerLedgerChain(spId, { farmId });
+    expect(chainCheck.ok).toBe(true);
+  }, 180_000);
 });

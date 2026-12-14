@@ -20,10 +20,10 @@ export default defineConfig({
       include: ['src/services/**/*.ts', 'src/utils/**/*.ts'],
       exclude: ['src/**/*.test.ts', 'src/test/**'],
       thresholds: {
-        statements: 50,
-        branches: 35,
-        functions: 55,
-        lines: 50
+        statements: 58,
+        branches: 42,
+        functions: 63,
+        lines: 59
       }
     }
   }

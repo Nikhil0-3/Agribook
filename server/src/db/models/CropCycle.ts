@@ -20,6 +20,7 @@ const cropCycleSchema = new Schema(
     },
     has_partnership: { type: Boolean, default: false },
     notes: { type: String, default: '' },
+    damage_description: { type: String, default: '', trim: true },
     client_uuid: { type: String, trim: true }
   },
   {

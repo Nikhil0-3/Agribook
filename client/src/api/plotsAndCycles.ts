@@ -188,6 +188,7 @@ export interface CycleDetail extends CycleListItem {
   crop_names: LocalizedNamesMap | null;
   crop_sale_unit: string | null;
   notes: string;
+  damage_description?: string;
   summary: CycleSummary;
   cost_breakdown: CostBreakdownItem[];
   recent_activity: CycleActivityItem[];
@@ -375,6 +376,23 @@ export function useCreateCycle() {
       void queryClient.invalidateQueries({ queryKey: ['cycles'] });
       void queryClient.invalidateQueries({ queryKey: ['plot', created.plot_id] });
       void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      void queryClient.invalidateQueries({ queryKey: ['reports'] });
+    }
+  });
+}
+
+export function useUpdateCycle(cycleId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (payload: Partial<CreateCycleInput> & { damage_description?: string }) => {
+      const res = await apiClient.patch<ApiEnvelope<CycleListItem>>(`/cycles/${cycleId}`, payload);
+      return res.data.data;
+    },
+    onSuccess: (updated) => {
+      void queryClient.invalidateQueries({ queryKey: ['cycle', cycleId] });
+      void queryClient.invalidateQueries({ queryKey: ['cycles'] });
+      void queryClient.invalidateQueries({ queryKey: ['plots'] });
+      void queryClient.invalidateQueries({ queryKey: ['plot', updated.plot_id] });
       void queryClient.invalidateQueries({ queryKey: ['reports'] });
     }
   });

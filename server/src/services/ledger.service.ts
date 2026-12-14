@@ -11,7 +11,8 @@ import User from '../db/models/User.js';
 import WebAuthnCredential from '../db/models/WebAuthnCredential.js';
 import { getScope } from '../db/scope.js';
 import { AppError } from '../utils/errors.js';
-import { parseDateInput } from '../utils/pagination.js';
+import { buildMeta, parseDateInput, parsePagination } from '../utils/pagination.js';
+import { withTransaction } from '../utils/withTransaction.js';
 import { getLastResetByUserIds, recordAudit, type LastResetInfo } from './auditService.js';
 import { notify } from './notification.service.js';
 import { assertDateNotPeriodLocked } from './periodLock.service.js';
@@ -1033,10 +1034,7 @@ export async function recordManualLedgerTransaction(
     throw new AppError(400, 'VALIDATION_FAILED', 'Amount must be a positive integer in paise');
   }
 
-  const session = await mongoose.startSession();
-  try {
-    session.startTransaction();
-
+  const { farmIdStr, entryObj } = await withTransaction(async (session) => {
     const pFilter: Record<string, unknown> = { _id: partnershipId };
     if (actor.farmId) pFilter.farm_id = actor.farmId;
     const partnership = await Partnership.findOne(pFilter).session(session);
@@ -1072,24 +1070,23 @@ export async function recordManualLedgerTransaction(
     if (!created) {
       throw new AppError(500, 'INTERNAL_ERROR', 'Failed to create ledger entry');
     }
-    await session.commitTransaction();
 
-    await recordAudit({
-      farmId: partnership.farm_id.toString(),
-      userId: actor.userId,
-      action: 'CREATE_PARTNER_LEDGER',
-      entity: 'partner_ledger',
-      entityId: created._id.toString(),
-      after: created.toObject()
-    });
+    return {
+      farmIdStr: partnership.farm_id.toString(),
+      entryObj: { ...created.toObject(), id: created._id.toString() }
+    };
+  });
 
-    return { ...created.toObject(), id: created._id.toString() };
-  } catch (err) {
-    if (session.inTransaction()) await session.abortTransaction();
-    throw err;
-  } finally {
-    await session.endSession();
-  }
+  await recordAudit({
+    farmId: farmIdStr,
+    userId: actor.userId,
+    action: 'CREATE_PARTNER_LEDGER',
+    entity: 'partner_ledger',
+    entityId: entryObj.id,
+    after: entryObj
+  });
+
+  return entryObj;
 }
 
 export async function settlePartnership(
@@ -1111,12 +1108,8 @@ export async function settlePartnership(
   }
 
   const settleDate = parseDateInput(input.date);
-  const session = await mongoose.startSession();
-  let farmIdStr = '';
 
-  try {
-    session.startTransaction();
-
+  const txData = await withTransaction(async (session) => {
     const pFilter: Record<string, unknown> = { _id: partnershipId };
     if (actor.farmId) pFilter.farm_id = actor.farmId;
 
@@ -1127,8 +1120,8 @@ export async function settlePartnership(
     if (partnership.status === 'closed') {
       throw new AppError(409, 'ALREADY_SETTLED', 'Partnership is already settled and closed');
     }
-    farmIdStr = partnership.farm_id.toString();
-    await assertDateNotPeriodLocked(farmIdStr, settleDate, session);
+    const txFarmIdStr = partnership.farm_id.toString();
+    await assertDateNotPeriodLocked(txFarmIdStr, settleDate, session);
 
     const currentRows = await PartnerLedger.find({
       farm_id: partnership.farm_id,
@@ -1238,40 +1231,43 @@ export async function settlePartnership(
     partnership.partner_attested_method = '';
     await partnership.save({ session });
 
-    await session.commitTransaction();
+    return {
+      farmIdStr: txFarmIdStr,
+      partnershipObjId: partnership._id.toString(),
+      partnerUserId: partnership.partner_user_id.toString(),
+      totalSettledPaise: partnership.settled_paise,
+      settlementNote: partnership.settlement_note,
+      isFullSettlement,
+      maxSettlePaise
+    };
+  });
 
-    await recordAudit({
-      farmId: farmIdStr,
-      userId: actor.userId,
-      action: 'SETTLE_PARTNERSHIP',
-      entity: 'partnerships',
-      entityId: partnership._id.toString(),
-      after: {
-        settled_paise: input.amountPaise,
-        total_settled_paise: partnership.settled_paise,
-        partial: !isFullSettlement,
-        mode: input.mode,
-        date: settleDate,
-        note: partnership.settlement_note,
-        settlement_status: 'pending'
-      }
-    });
+  await recordAudit({
+    farmId: txData.farmIdStr,
+    userId: actor.userId,
+    action: 'SETTLE_PARTNERSHIP',
+    entity: 'partnerships',
+    entityId: txData.partnershipObjId,
+    after: {
+      settled_paise: input.amountPaise,
+      total_settled_paise: txData.totalSettledPaise,
+      partial: !txData.isFullSettlement,
+      mode: input.mode,
+      date: settleDate,
+      note: txData.settlementNote,
+      settlement_status: 'pending'
+    }
+  });
 
-    await notify(partnership.partner_user_id.toString(), {
-      farmId: farmIdStr,
-      type: 'settlement_ready',
-      title: isFullSettlement ? 'Settlement ready to sign' : 'Partial settlement recorded',
-      body: isFullSettlement
-        ? `Settlement statement (${formatRupeesFromPaise(input.amountPaise)}) is ready for your confirmation.`
-        : `Partial settlement (${formatRupeesFromPaise(input.amountPaise)}) recorded. Remaining balance: ${formatRupeesFromPaise(maxSettlePaise - input.amountPaise)}.`,
-      link: `/statements/partner/${partnership._id.toString()}`
-    });
-  } catch (err) {
-    if (session.inTransaction()) await session.abortTransaction();
-    throw err;
-  } finally {
-    await session.endSession();
-  }
+  await notify(txData.partnerUserId, {
+    farmId: txData.farmIdStr,
+    type: 'settlement_ready',
+    title: txData.isFullSettlement ? 'Settlement ready to sign' : 'Partial settlement recorded',
+    body: txData.isFullSettlement
+      ? `Settlement statement (${formatRupeesFromPaise(input.amountPaise)}) is ready for your confirmation.`
+      : `Partial settlement (${formatRupeesFromPaise(input.amountPaise)}) recorded. Remaining balance: ${formatRupeesFromPaise(txData.maxSettlePaise - input.amountPaise)}.`,
+    link: `/statements/partner/${txData.partnershipObjId}`
+  });
 
   return getLedger(partnershipId, { farmId: actor.farmId });
 }
@@ -1372,13 +1368,8 @@ export async function disputePartnershipSettlement(
   }
 
   const now = input.now ?? new Date();
-  const session = await mongoose.startSession();
-  let farmIdStr = '';
-  let partnerName = '';
 
-  try {
-    session.startTransaction();
-
+  const { farmIdStr, partnerName, partnershipObjId } = await withTransaction(async (session) => {
     const pFilter: Record<string, unknown> = { _id: partnershipId };
     if (actor.farmId) pFilter.farm_id = actor.farmId;
 
@@ -1409,8 +1400,8 @@ export async function disputePartnershipSettlement(
       );
     }
 
-    farmIdStr = partnership.farm_id.toString();
-    partnerName = partnership.partner_name;
+    const txFarmIdStr = partnership.farm_id.toString();
+    const txPartnerName = partnership.partner_name;
 
     const settleLinesFilter: Record<string, unknown> = {
       farm_id: partnership.farm_id,
@@ -1455,39 +1446,38 @@ export async function disputePartnershipSettlement(
     }
     await partnership.save({ session });
 
-    await session.commitTransaction();
+    return {
+      farmIdStr: txFarmIdStr,
+      partnerName: txPartnerName,
+      partnershipObjId: partnership._id.toString()
+    };
+  });
 
-    await recordAudit({
+  await recordAudit({
+    farmId: farmIdStr,
+    userId: actor.userId,
+    action: 'DISPUTE_SETTLEMENT',
+    entity: 'partnerships',
+    entityId: partnershipObjId,
+    after: {
+      settlement_status: 'disputed',
+      reason: cleanReason,
+      disputed_at: now
+    },
+    source: actor.role
+  });
+
+  const owner = await User.findOne({ farm_id: farmIdStr, role: 'owner', is_active: true })
+    .select('_id')
+    .lean();
+  if (owner) {
+    await notify(owner._id.toString(), {
       farmId: farmIdStr,
-      userId: actor.userId,
-      action: 'DISPUTE_SETTLEMENT',
-      entity: 'partnerships',
-      entityId: partnership._id.toString(),
-      after: {
-        settlement_status: 'disputed',
-        reason: cleanReason,
-        disputed_at: now
-      },
-      source: actor.role
+      type: 'settlement_disputed',
+      title: 'Partner disputed settlement',
+      body: `${partnerName} rejected the settlement proposal: "${cleanReason}"`,
+      link: `/partnerships/${partnershipObjId}/statement`
     });
-
-    const owner = await User.findOne({ farm_id: farmIdStr, role: 'owner', is_active: true })
-      .select('_id')
-      .lean();
-    if (owner) {
-      await notify(owner._id.toString(), {
-        farmId: farmIdStr,
-        type: 'settlement_disputed',
-        title: 'Partner disputed settlement',
-        body: `${partnerName} rejected the settlement proposal: "${cleanReason}"`,
-        link: `/partnerships/${partnership._id.toString()}/statement`
-      });
-    }
-  } catch (err) {
-    if (session.inTransaction()) await session.abortTransaction();
-    throw err;
-  } finally {
-    await session.endSession();
   }
 
   return getLedger(partnershipId, {
@@ -1732,12 +1722,7 @@ export async function setPartnershipOpeningBalance(
   }
 
   const entryDate = parseDateInput(input.entry_date);
-  const session = await mongoose.startSession();
-  let farmIdStr = '';
-
-  try {
-    session.startTransaction();
-
+  const { farmIdStr, partnershipObjId, signedPaise } = await withTransaction(async (session) => {
     const pFilter: Record<string, unknown> = { _id: partnershipId };
     if (actor.farmId) pFilter.farm_id = actor.farmId;
 
@@ -1756,11 +1741,11 @@ export async function setPartnershipOpeningBalance(
       throw new AppError(409, 'PARTNERSHIP_CLOSED', 'Closed partnership is read-only');
     }
 
-    farmIdStr = partnership.farm_id.toString();
-    await assertDateNotPeriodLocked(farmIdStr, entryDate, session);
+    const txFarmIdStr = partnership.farm_id.toString();
+    await assertDateNotPeriodLocked(txFarmIdStr, entryDate, session);
 
     const isCredit = input.direction === 'farmer_owes_partner';
-    const signedPaise = isCredit ? input.amount_paise : -input.amount_paise;
+    const txSignedPaise = isCredit ? input.amount_paise : -input.amount_paise;
     const narration = `Opening balance: ${cleanNote}`;
 
     await postLedgerLines(
@@ -1784,64 +1769,95 @@ export async function setPartnershipOpeningBalance(
     );
 
     partnership.opening_balance_set = true;
-    partnership.opening_balance_paise = signedPaise;
+    partnership.opening_balance_paise = txSignedPaise;
     partnership.opening_balance_note = cleanNote;
     partnership.opening_balance_date = entryDate;
     await partnership.save({ session });
 
-    await session.commitTransaction();
+    return {
+      farmIdStr: txFarmIdStr,
+      partnershipObjId: partnership._id.toString(),
+      signedPaise: txSignedPaise
+    };
+  });
 
-    await recordAudit({
-      farmId: farmIdStr,
-      userId: actor.userId,
-      action: 'SET_OPENING_BALANCE',
-      entity: 'partnerships',
-      entityId: partnership._id.toString(),
-      after: {
-        opening_balance_paise: signedPaise,
-        direction: input.direction,
-        entry_date: entryDate.toISOString().slice(0, 10),
-        note: cleanNote
-      },
-      source: 'farmer',
-      ip: actor.ip,
-      userAgent: actor.userAgent
-    });
-  } catch (err) {
-    if (session.inTransaction()) await session.abortTransaction();
-    throw err;
-  } finally {
-    await session.endSession();
-  }
+  await recordAudit({
+    farmId: farmIdStr,
+    userId: actor.userId,
+    action: 'SET_OPENING_BALANCE',
+    entity: 'partnerships',
+    entityId: partnershipObjId,
+    after: {
+      opening_balance_paise: signedPaise,
+      direction: input.direction,
+      entry_date: entryDate.toISOString().slice(0, 10),
+      note: cleanNote
+    },
+    source: 'farmer',
+    ip: actor.ip,
+    userAgent: actor.userAgent
+  });
 
   return getLedger(partnershipId, { farmId: actor.farmId });
 }
 
 export async function listPartnerAdvances(
   farmId: string,
-  options: { partnershipId?: string; partnerUserId?: string } = {}
+  options: {
+    partnershipId?: string;
+    partnerUserId?: string;
+    page?: number | string;
+    limit?: number | string;
+  } = {}
 ) {
   const filter: Record<string, unknown> = { farm_id: farmId };
   if (options.partnershipId) filter.partnership_id = options.partnershipId;
   if (options.partnerUserId) filter.partner_user_id = options.partnerUserId;
 
-  const rows = await PartnerAdvance.find(filter)
-    .populate('partner_user_id', 'name phone')
-    .sort({ advance_date: -1, created_at: -1 })
-    .limit(200)
-    .lean();
+  const aggMatch: Record<string, unknown> = {
+    farm_id: new mongoose.Types.ObjectId(farmId),
+    status: { $in: ['posted', 'reversed'] }
+  };
+  if (options.partnershipId && mongoose.Types.ObjectId.isValid(options.partnershipId)) {
+    aggMatch.partnership_id = new mongoose.Types.ObjectId(options.partnershipId);
+  }
+  if (options.partnerUserId && mongoose.Types.ObjectId.isValid(options.partnerUserId)) {
+    aggMatch.partner_user_id = new mongoose.Types.ObjectId(options.partnerUserId);
+  }
+
+  const { page, limit, skip } = parsePagination({
+    query: {
+      page: options.page !== undefined ? String(options.page) : undefined,
+      limit: options.limit !== undefined ? String(options.limit) : '200'
+    }
+  } as unknown as Request);
+
+  const [rows, totalCount, sumGroups] = await Promise.all([
+    PartnerAdvance.find(filter)
+      .populate('partner_user_id', 'name phone')
+      .sort({ advance_date: -1, created_at: -1 })
+      .skip(skip)
+      .limit(limit)
+      .lean(),
+    PartnerAdvance.countDocuments(filter),
+    PartnerAdvance.aggregate<{ _id: string; total_paise: number }>([
+      { $match: aggMatch },
+      { $group: { _id: '$kind', total_paise: { $sum: '$amount_paise' } } }
+    ])
+  ]);
 
   let totalAdvancePaise = 0;
   let totalRepaidPaise = 0;
+  for (const g of sumGroups) {
+    if (g._id === 'repayment') {
+      totalRepaidPaise = g.total_paise ?? 0;
+    } else if (g._id === 'advance') {
+      totalAdvancePaise = g.total_paise ?? 0;
+    }
+  }
+
   const serialized = rows.map((row) => {
     const partnerObj = row.partner_user_id as unknown as { _id?: unknown; name?: string } | null;
-    if (row.status === 'posted' || row.status === 'reversed') {
-      if (row.kind === 'repayment') {
-        totalRepaidPaise += row.amount_paise;
-      } else {
-        totalAdvancePaise += row.amount_paise;
-      }
-    }
     return {
       ...row,
       id: row._id.toString(),
@@ -1862,6 +1878,7 @@ export async function listPartnerAdvances(
 
   return {
     items: serialized,
+    meta: buildMeta(page, limit, totalCount),
     total_advance_paise: totalAdvancePaise,
     total_repaid_paise: totalRepaidPaise,
     advance_outstanding_paise: Math.max(0, totalAdvancePaise - totalRepaidPaise)
@@ -1889,10 +1906,7 @@ export async function recordPartnerAdvance(
   }
 
   const advDate = parseDateInput(input.advance_date);
-  const session = await mongoose.startSession();
-  try {
-    session.startTransaction();
-
+  const txResult = await withTransaction(async (session) => {
     const pFilter: Record<string, unknown> = { _id: partnershipId };
     if (actor.farmId) pFilter.farm_id = actor.farmId;
     const partnership = await Partnership.findOne(pFilter).session(session);
@@ -1903,21 +1917,24 @@ export async function recordPartnerAdvance(
       throw new AppError(409, 'PARTNERSHIP_CLOSED', 'Closed partnership is read-only');
     }
 
-    const farmIdStr = partnership.farm_id.toString();
+    const txFarmIdStr = partnership.farm_id.toString();
     if (input.client_uuid) {
       const existing = await PartnerAdvance.findOne({
-        farm_id: farmIdStr,
+        farm_id: txFarmIdStr,
         client_uuid: input.client_uuid
       })
         .session(session)
         .lean();
       if (existing) {
-        await session.commitTransaction();
-        return { created: false, advance: { ...existing, id: existing._id.toString() } };
+        return {
+          created: false as const,
+          farmIdStr: txFarmIdStr,
+          advance: { ...existing, id: existing._id.toString() }
+        };
       }
     }
 
-    await assertDateNotPeriodLocked(farmIdStr, advDate, session);
+    await assertDateNotPeriodLocked(txFarmIdStr, advDate, session);
 
     const advDoc = new PartnerAdvance({
       farm_id: partnership.farm_id,
@@ -1965,33 +1982,37 @@ export async function recordPartnerAdvance(
       advDoc.ledger_entry_id = ledgerEntry._id;
     }
     await advDoc.save({ session });
-    await session.commitTransaction();
-
-    await recordAudit({
-      farmId: farmIdStr,
-      userId: actor.userId,
-      action: input.kind === 'advance' ? 'CREATE_PARTNER_ADVANCE' : 'REPAY_PARTNER_ADVANCE',
-      entity: 'partner_advances',
-      entityId: advDoc._id.toString(),
-      after: advDoc.toObject(),
-      source: 'farmer',
-      ip: actor.ip,
-      userAgent: actor.userAgent
-    });
 
     return {
-      created: true,
+      created: true as const,
+      farmIdStr: txFarmIdStr,
       advance: {
         ...advDoc.toObject(),
         id: advDoc._id.toString()
       }
     };
-  } catch (err) {
-    if (session.inTransaction()) await session.abortTransaction();
-    throw err;
-  } finally {
-    await session.endSession();
+  });
+
+  if (!txResult.created) {
+    return { created: false, advance: txResult.advance };
   }
+
+  await recordAudit({
+    farmId: txResult.farmIdStr,
+    userId: actor.userId,
+    action: input.kind === 'advance' ? 'CREATE_PARTNER_ADVANCE' : 'REPAY_PARTNER_ADVANCE',
+    entity: 'partner_advances',
+    entityId: txResult.advance.id,
+    after: txResult.advance,
+    source: 'farmer',
+    ip: actor.ip,
+    userAgent: actor.userAgent
+  });
+
+  return {
+    created: true,
+    advance: txResult.advance
+  };
 }
 
 export async function reversePartnerAdvance(
@@ -2009,10 +2030,7 @@ export async function reversePartnerAdvance(
     });
   }
 
-  const session = await mongoose.startSession();
-  try {
-    session.startTransaction();
-
+  const { originalObj, reversalObj } = await withTransaction(async (session) => {
     const original = await PartnerAdvance.findOne({
       _id: advanceId,
       farm_id: actor.farmId
@@ -2077,34 +2095,32 @@ export async function reversePartnerAdvance(
     original.reversal_reason = cleanReason;
     await original.save({ session });
 
-    await session.commitTransaction();
-
-    await recordAudit({
-      farmId: actor.farmId,
-      userId: actor.userId,
-      action: 'REVERSE_PARTNER_ADVANCE',
-      entity: 'partner_advances',
-      entityId: original._id.toString(),
-      after: {
-        original_id: original._id.toString(),
-        reversal_id: reversalDoc._id.toString(),
-        reason: cleanReason
-      },
-      source: 'farmer',
-      ip: actor.ip,
-      userAgent: actor.userAgent
-    });
-
     return {
-      original: { ...original.toObject(), id: original._id.toString() },
-      reversal: { ...reversalDoc.toObject(), id: reversalDoc._id.toString() }
+      originalObj: { ...original.toObject(), id: original._id.toString() },
+      reversalObj: { ...reversalDoc.toObject(), id: reversalDoc._id.toString() }
     };
-  } catch (err) {
-    if (session.inTransaction()) await session.abortTransaction();
-    throw err;
-  } finally {
-    await session.endSession();
-  }
+  });
+
+  await recordAudit({
+    farmId: actor.farmId,
+    userId: actor.userId,
+    action: 'REVERSE_PARTNER_ADVANCE',
+    entity: 'partner_advances',
+    entityId: originalObj.id,
+    after: {
+      original_id: originalObj.id,
+      reversal_id: reversalObj.id,
+      reason: cleanReason
+    },
+    source: 'farmer',
+    ip: actor.ip,
+    userAgent: actor.userAgent
+  });
+
+  return {
+    original: originalObj,
+    reversal: reversalObj
+  };
 }
 
 function normalizeUtcTodayDate(): Date {
