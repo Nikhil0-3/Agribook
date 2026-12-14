@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   IndianRupee,
@@ -58,6 +58,35 @@ interface SampleExpenseRow {
   category: string;
   date: string;
   amountPaise: number;
+}
+
+function DesignPhotoPreviewField({
+  label,
+  previewUrl,
+  onSelectFile,
+  onClear
+}: {
+  label: string;
+  previewUrl: string | null;
+  onSelectFile: (file: File | null) => void;
+  onClear: () => void;
+}) {
+  useEffect(() => {
+    return () => {
+      if (previewUrl && previewUrl.startsWith('blob:')) {
+        URL.revokeObjectURL(previewUrl);
+      }
+    };
+  }, [previewUrl]);
+
+  return (
+    <FileUpload
+      label={label}
+      previewUrl={previewUrl}
+      onFileSelect={onSelectFile}
+      onClear={onClear}
+    />
+  );
 }
 
 export default function DesignSystem() {
@@ -306,13 +335,21 @@ export default function DesignSystem() {
               value={expenseDate}
               onChange={setExpenseDate}
             />
-            <FileUpload
+            <DesignPhotoPreviewField
               label={t('design.uploadLabel')}
               previewUrl={previewUrl}
-              onFileSelect={(file) => {
-                if (file) setPreviewUrl(URL.createObjectURL(file));
+              onSelectFile={(file) => {
+                setPreviewUrl((prev) => {
+                  if (prev && prev.startsWith('blob:')) URL.revokeObjectURL(prev);
+                  return file ? URL.createObjectURL(file) : null;
+                });
               }}
-              onClear={() => setPreviewUrl(null)}
+              onClear={() => {
+                setPreviewUrl((prev) => {
+                  if (prev && prev.startsWith('blob:')) URL.revokeObjectURL(prev);
+                  return null;
+                });
+              }}
             />
             <div className="md:col-span-2">
               <Textarea

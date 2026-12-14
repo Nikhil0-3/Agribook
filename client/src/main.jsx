@@ -9,6 +9,7 @@ import i18n from './lib/i18n';
 import { applyMoneyQueryDefaults, shouldDehydrateMoneyAwareQuery } from './lib/queryCachePolicy';
 import { registerSessionResetHandler, warmupServerHealth } from './stores/authStore';
 import { syncDocumentUiPreferences } from './stores/uiStore';
+import { usePwaUpdateStore } from './stores/pwaUpdateStore';
 import App from './App.jsx';
 import './globals.css';
 
@@ -78,7 +79,12 @@ const persister = createSyncStoragePersister({
   key: QUERY_CACHE_KEY
 });
 
-registerSW({ immediate: true });
+const updateSW = registerSW({
+  immediate: true,
+  onNeedRefresh() {
+    usePwaUpdateStore.getState().setUpdateAvailable(() => updateSW(true));
+  }
+});
 
 ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode>

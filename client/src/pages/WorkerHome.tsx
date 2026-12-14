@@ -246,8 +246,15 @@ export default function WorkerHome() {
       const compressed = await compressImageFile(file);
       const uploadedUrl = await uploadCompressedPhoto(compressed, 'general');
       setPhotoUrl(uploadedUrl);
-    } catch {
-      notify.error(t('plots.loadError'));
+    } catch (err) {
+      const msg =
+        err &&
+        typeof err === 'object' &&
+        'code' in err &&
+        (err as { code?: string }).code === 'PHOTO_QUEUE_LIMIT_EXCEEDED'
+          ? t('expensesPage.photoQueueFullError')
+          : t('expensesPage.photoTooLargeToProcess');
+      notify.error(msg);
     } finally {
       setCompressingPhoto(false);
     }

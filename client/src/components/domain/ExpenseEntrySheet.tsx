@@ -36,12 +36,20 @@ import {
 import { useCycles } from '../../api/plotsAndCycles';
 import { cn } from '../../lib/cn';
 import { compressImageFile } from '../../lib/imageCompress';
-import { uploadCompressedPhotoAsset } from '../../api/uploads';
+import {
+  enqueueQueuedPhoto,
+  extractQueuedPhotoId,
+  PhotoQueueLimitError,
+  removeQueuedPhoto,
+  toQueuedPhotoUri
+} from '../../lib/offlineOutbox';
+import { uploadCompressedPhotoBlob } from '../../api/uploads';
 import { useOfflineStore } from '../../stores/offlineStore';
 import { formatINR, getCurrencyPrefix, toPaise } from '../../lib/money';
 import { recordEntryTiming } from '../../lib/researchMetrics';
 import { useSeasonFilter } from '../../lib/season';
 import { useAuthStore } from '../../stores/authStore';
+import { PhotoErrorBoundary } from '../common/PhotoErrorBoundary';
 import {
   Button,
   Checkbox,
@@ -153,9 +161,18 @@ export function ExpenseEntrySheet({
   const [description, setDescription] = useState('');
   const [billPhotoUrl, setBillPhotoUrl] = useState('');
   const [billPhotoKey, setBillPhotoKey] = useState('');
-  const [pendingRetryPhotoDataUrl, setPendingRetryPhotoDataUrl] = useState('');
+  const [localPreviewUrl, setLocalPreviewUrl] = useState('');
+  const [pendingRetryPhotoId, setPendingRetryPhotoId] = useState('');
   const [photoUploadError, setPhotoUploadError] = useState('');
   const [compressingPhoto, setCompressingPhoto] = useState(false);
+
+  useEffect(() => {
+    return () => {
+      if (localPreviewUrl && localPreviewUrl.startsWith('blob:')) {
+        URL.revokeObjectURL(localPreviewUrl);
+      }
+    };
+  }, [localPreviewUrl]);
   const [categoryUsage, setCategoryUsage] = useState<Record<string, number>>(() =>
     readCategoryUsageCounts()
   );
@@ -220,7 +237,8 @@ export function ExpenseEntrySheet({
       setDescription(editingExpense.description);
       setBillPhotoUrl(editingExpense.bill_photo_url);
       setBillPhotoKey(editingExpense.bill_photo_key ?? '');
-      setPendingRetryPhotoDataUrl('');
+      setLocalPreviewUrl('');
+      setPendingRetryPhotoId('');
       setPhotoUploadError('');
       return;
     }
@@ -246,7 +264,8 @@ export function ExpenseEntrySheet({
     setDescription('');
     setBillPhotoUrl('');
     setBillPhotoKey('');
-    setPendingRetryPhotoDataUrl('');
+    setLocalPreviewUrl('');
+    setPendingRetryPhotoId('');
     setPhotoUploadError('');
     setClientUuid(makeUuid());
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -370,40 +389,77 @@ export function ExpenseEntrySheet({
   };
 
   const handlePhotoSelect = async (file: File | null) => {
+    const previousQueueId = pendingRetryPhotoId || extractQueuedPhotoId(billPhotoUrl) || '';
     if (!file) {
+      if (previousQueueId) void removeQueuedPhoto(previousQueueId);
+      setLocalPreviewUrl('');
       setBillPhotoUrl('');
       setBillPhotoKey('');
-      setPendingRetryPhotoDataUrl('');
+      setPendingRetryPhotoId('');
       setPhotoUploadError('');
       return;
     }
+
     setCompressingPhoto(true);
     setPhotoUploadError('');
     try {
-      const compressed = await compressImageFile(file);
+      const compressedBlob = await compressImageFile(file);
+      const previewObjectUrl = URL.createObjectURL(compressedBlob);
+
       if (typeof navigator !== 'undefined' && !navigator.onLine) {
-        setBillPhotoUrl(compressed);
-        setBillPhotoKey('');
-        setPendingRetryPhotoDataUrl('');
+        try {
+          if (previousQueueId) await removeQueuedPhoto(previousQueueId);
+          const queued = await enqueueQueuedPhoto(compressedBlob);
+          setLocalPreviewUrl(previewObjectUrl);
+          setBillPhotoUrl(toQueuedPhotoUri(queued.id));
+          setBillPhotoKey('');
+          setPendingRetryPhotoId('');
+        } catch (queueErr) {
+          URL.revokeObjectURL(previewObjectUrl);
+          const msg =
+            queueErr instanceof PhotoQueueLimitError
+              ? t('expensesPage.photoQueueFullError')
+              : t('expensesPage.photoTooLargeToProcess');
+          setPhotoUploadError(msg);
+          notify.error(msg);
+        }
         return;
       }
+
       try {
-        const uploaded = await uploadCompressedPhotoAsset(compressed, 'bill', {
+        const uploaded = await uploadCompressedPhotoBlob(compressedBlob, 'bill', {
           requireOnline: true
         });
+        if (previousQueueId) void removeQueuedPhoto(previousQueueId);
+        setLocalPreviewUrl(previewObjectUrl);
         setBillPhotoUrl(uploaded.url);
         setBillPhotoKey(uploaded.key);
-        setPendingRetryPhotoDataUrl('');
+        setPendingRetryPhotoId('');
       } catch (uploadErr) {
-        const msg = uploadErr instanceof Error ? uploadErr.message : 'Photo upload failed';
-        setBillPhotoUrl(compressed);
-        setBillPhotoKey('');
-        setPendingRetryPhotoDataUrl(compressed);
-        setPhotoUploadError(msg);
-        notify.error(t('expensesPage.photoUploadFailedNotice'));
+        try {
+          if (previousQueueId) await removeQueuedPhoto(previousQueueId);
+          const queued = await enqueueQueuedPhoto(compressedBlob);
+          const errMsg = uploadErr instanceof Error ? uploadErr.message : 'Photo upload failed';
+          setLocalPreviewUrl(previewObjectUrl);
+          setBillPhotoUrl('');
+          setBillPhotoKey('');
+          setPendingRetryPhotoId(queued.id);
+          setPhotoUploadError(errMsg);
+          notify.error(t('expensesPage.photoUploadFailedNotice'));
+        } catch (queueErr) {
+          URL.revokeObjectURL(previewObjectUrl);
+          const msg =
+            queueErr instanceof PhotoQueueLimitError
+              ? t('expensesPage.photoQueueFullError')
+              : t('expensesPage.photoTooLargeToProcess');
+          setPhotoUploadError(msg);
+          notify.error(msg);
+        }
       }
     } catch {
-      notify.error('Could not process image');
+      const msg = t('expensesPage.photoTooLargeToProcess');
+      setPhotoUploadError(msg);
+      notify.error(msg);
     } finally {
       setCompressingPhoto(false);
     }
@@ -476,17 +532,17 @@ export function ExpenseEntrySheet({
             paid_from: paidFrom,
             expense_date: expenseDate,
             description: description.trim(),
-            bill_photo_url: pendingRetryPhotoDataUrl ? '' : billPhotoUrl,
-            bill_photo_key: pendingRetryPhotoDataUrl ? '' : billPhotoKey,
+            bill_photo_url: pendingRetryPhotoId ? '' : billPhotoUrl,
+            bill_photo_key: pendingRetryPhotoId ? '' : billPhotoKey,
             expected_updated_at: editingExpense.updated_at
           }
         });
-        if (pendingRetryPhotoDataUrl) {
+        if (pendingRetryPhotoId) {
           useOfflineStore.getState().setFailedPhotoUpload({
             expenseId: editingExpense.id,
             clientUuid: editingExpense.client_uuid ?? undefined,
             cycleId: editingExpense.cycle_id,
-            dataUrl: pendingRetryPhotoDataUrl,
+            photoQueueId: pendingRetryPhotoId,
             error: photoUploadError || 'Photo upload failed',
             failedAt: new Date().toISOString()
           });
@@ -509,17 +565,17 @@ export function ExpenseEntrySheet({
         amount_paise: amountPaise,
         paid_by_user_id: effectivePayer,
         paid_from: paidFrom,
-        bill_photo_url: pendingRetryPhotoDataUrl ? '' : billPhotoUrl,
-        bill_photo_key: pendingRetryPhotoDataUrl ? '' : billPhotoKey,
+        bill_photo_url: pendingRetryPhotoId ? '' : billPhotoUrl,
+        bill_photo_key: pendingRetryPhotoId ? '' : billPhotoKey,
         expense_date: expenseDate
       });
 
-      if (pendingRetryPhotoDataUrl && !isPartnerPendingOutcome(res) && res.id) {
+      if (pendingRetryPhotoId && !isPartnerPendingOutcome(res) && res.id) {
         useOfflineStore.getState().setFailedPhotoUpload({
           expenseId: res.id,
           clientUuid: res.client_uuid ?? clientUuid,
           cycleId,
-          dataUrl: pendingRetryPhotoDataUrl,
+          photoQueueId: pendingRetryPhotoId,
           error: photoUploadError || 'Photo upload failed',
           failedAt: new Date().toISOString()
         });
@@ -544,7 +600,8 @@ export function ExpenseEntrySheet({
         setDescription('');
         setBillPhotoUrl('');
         setBillPhotoKey('');
-        setPendingRetryPhotoDataUrl('');
+        setLocalPreviewUrl('');
+        setPendingRetryPhotoId('');
         setPhotoUploadError('');
         setClientUuid(makeUuid());
         setDuplicateCheck(null);
@@ -912,26 +969,42 @@ export function ExpenseEntrySheet({
           </div>
         ) : null}
 
-        <FileUpload
-          label={t('expensesPage.billPhotoLabel')}
-          buttonLabel={t('expensesPage.addBillPhotoBtn')}
-          capture="environment"
-          hint={
-            compressingPhoto
-              ? t('expensesPage.billPhotoCompressing')
-              : pendingRetryPhotoDataUrl
-                ? t('expensesPage.photoUploadFailedNotice')
-                : undefined
-          }
-          previewUrl={billPhotoUrl || null}
-          onFileSelect={(file) => void handlePhotoSelect(file)}
-          onClear={() => {
+        <PhotoErrorBoundary
+          onReset={() => {
+            const qId = pendingRetryPhotoId || extractQueuedPhotoId(billPhotoUrl) || '';
+            if (qId) void removeQueuedPhoto(qId);
+            setLocalPreviewUrl('');
             setBillPhotoUrl('');
             setBillPhotoKey('');
-            setPendingRetryPhotoDataUrl('');
+            setPendingRetryPhotoId('');
             setPhotoUploadError('');
           }}
-        />
+        >
+          <FileUpload
+            label={t('expensesPage.billPhotoLabel')}
+            buttonLabel={t('expensesPage.addBillPhotoBtn')}
+            capture="environment"
+            error={photoUploadError || undefined}
+            hint={
+              compressingPhoto
+                ? t('expensesPage.billPhotoCompressing')
+                : pendingRetryPhotoId
+                  ? t('expensesPage.photoUploadFailedNotice')
+                  : undefined
+            }
+            previewUrl={localPreviewUrl || billPhotoUrl || null}
+            onFileSelect={(file) => void handlePhotoSelect(file)}
+            onClear={() => {
+              const qId = pendingRetryPhotoId || extractQueuedPhotoId(billPhotoUrl) || '';
+              if (qId) void removeQueuedPhoto(qId);
+              setLocalPreviewUrl('');
+              setBillPhotoUrl('');
+              setBillPhotoKey('');
+              setPendingRetryPhotoId('');
+              setPhotoUploadError('');
+            }}
+          />
+        </PhotoErrorBoundary>
       </div>
     </Sheet>
   );

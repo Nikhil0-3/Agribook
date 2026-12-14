@@ -9,6 +9,7 @@ import { OfflinePill } from './components/domain/OfflinePill';
 import { PlanLimitModal } from './components/domain/PlanLimitModal';
 import { LoadingSkeleton } from './components/common/LoadingSkeleton';
 import { SessionLoadingScreen, WakingServerPill } from './components/common/ServerStatusBanner';
+import { PwaUpdateBanner } from './components/common/PwaUpdateBanner';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { startSyncLifecycle } from './lib/syncEngine';
 import { reportPushInteraction, subscribeBrowserAndSync } from './lib/webPush';
@@ -512,6 +513,7 @@ export default function App() {
         <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
           <AppRoutes />
           <PlanLimitModal />
+          <PwaUpdateBanner />
         </BrowserRouter>
         <Toaster />
       </AuthProvider>

@@ -17,13 +17,11 @@ export default defineConfig({
     htmlTitlePlugin(),
     react(),
     VitePWA({
-      registerType: 'autoUpdate',
+      registerType: 'prompt',
       injectRegister: 'auto',
       workbox: {
-        cacheId: 'agribook-v6',
+        cacheId: 'agribook-v7',
         cleanupOutdatedCaches: true,
-        skipWaiting: true,
-        clientsClaim: true,
         importScripts: ['/push-sw.js'],
         globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
         globIgnores: ['**/brand/logo-source.png', '**/assets/LazyChart-*.js'],

@@ -76,7 +76,11 @@ export function FileUpload({
           accept={accept}
           capture={capture}
           className="sr-only"
-          onChange={(e) => onFileSelect(e.target.files?.[0] ?? null)}
+          onChange={(e) => {
+            const file = e.target.files?.[0] ?? null;
+            e.target.value = '';
+            onFileSelect(file);
+          }}
         />
 
         <p className="text-xs text-ink-500">{hint ?? t('ui.uploadHint')}</p>

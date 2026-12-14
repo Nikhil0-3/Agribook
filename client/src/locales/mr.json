@@ -458,6 +458,8 @@
     "photoRetrying": "फोटो पुन्हा अपलोड होत आहे...",
     "photoRetrySuccess": "बिलाचा फोटो अपलोड झाला",
     "photoUploadFailedNotice": "फोटो अपलोड अयशस्वी झाले — खर्च जतन करा आणि यादीतून फोटो पुन्हा अपलोड करा.",
+    "photoTooLargeToProcess": "हा फोटो प्रक्रिया करण्यासाठी खूप मोठा आहे. पुन्हा प्रयत्न करा किंवा त्याशिवाय खर्च जतन करा.",
+    "photoQueueFullError": "अधिक फोटो जोडण्यापूर्वी तुमची प्रलंबित नोंदी सिंक करा",
     "unusualAmountBadge": "नेहमीपेक्षा वेगळी रक्कम",
     "unusualAmountTooltipTitle": "नेहमीची मर्यादा: {{min}} – {{max}}",
     "unusualAmountBasis": "{{count}} पूर्ण हंगामांवर आधारित (IQR)",
@@ -2220,5 +2222,9 @@
       "active": "सक्रिय",
       "inactive": "निष्क्रिय"
     }
+  },
+  "pwa": {
+    "updateAvailableBar": "नवीन आवृत्ती उपलब्ध आहे - पुन्हा लोड करा",
+    "reloadAction": "पुन्हा लोड करा"
   }
 }

@@ -458,6 +458,8 @@
     "photoRetrying": "Retrying photo...",
     "photoRetrySuccess": "Bill photo uploaded",
     "photoUploadFailedNotice": "Photo upload failed — you can save the expense now and retry the photo from the list.",
+    "photoTooLargeToProcess": "This photo is too large to process. Try again or save the expense without it.",
+    "photoQueueFullError": "Sync your pending entries before adding more photos",
     "unusualAmountBadge": "Unusual amount",
     "unusualAmountTooltipTitle": "Usual range: {{min}} – {{max}}",
     "unusualAmountBasis": "Based on {{count}} closed cycles (IQR)",
@@ -2220,5 +2222,9 @@
       "active": "Active",
       "inactive": "Inactive"
     }
+  },
+  "pwa": {
+    "updateAvailableBar": "Update available - reload",
+    "reloadAction": "Reload"
   }
 }

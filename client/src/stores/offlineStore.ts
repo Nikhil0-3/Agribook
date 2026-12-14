@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { listOutboxItems, type OutboxEntry } from '../lib/offlineOutbox';
+import { listOutboxItems, removeQueuedPhoto, type OutboxEntry } from '../lib/offlineOutbox';
 
 const LAST_SYNC_KEY = 'krishios_last_sync_at';
 const FAILED_PHOTO_UPLOADS_KEY = 'agribook_failed_photo_uploads_v1';
@@ -8,7 +8,7 @@ export interface FailedPhotoUpload {
   expenseId: string;
   clientUuid?: string;
   cycleId?: string;
-  dataUrl: string;
+  photoQueueId: string;
   error: string;
   failedAt: string;
 }
@@ -26,7 +26,25 @@ function readFailedPhotoUploads(): Record<string, FailedPhotoUpload> {
     const raw = localStorage.getItem(FAILED_PHOTO_UPLOADS_KEY);
     if (!raw) return {};
     const parsed = JSON.parse(raw) as unknown;
-    return parsed && typeof parsed === 'object' ? (parsed as Record<string, FailedPhotoUpload>) : {};
+    if (!parsed || typeof parsed !== 'object') return {};
+
+    // Never persist base64 dataUrls in localStorage; keep only IndexedDB-backed entries
+    const sanitized: Record<string, FailedPhotoUpload> = {};
+    for (const [key, val] of Object.entries(parsed as Record<string, unknown>)) {
+      if (!val || typeof val !== 'object') continue;
+      const row = val as Record<string, unknown>;
+      if (typeof row.photoQueueId === 'string' && row.photoQueueId) {
+        sanitized[key] = {
+          expenseId: typeof row.expenseId === 'string' ? row.expenseId : key,
+          clientUuid: typeof row.clientUuid === 'string' ? row.clientUuid : undefined,
+          cycleId: typeof row.cycleId === 'string' ? row.cycleId : undefined,
+          photoQueueId: row.photoQueueId,
+          error: typeof row.error === 'string' ? row.error : '',
+          failedAt: typeof row.failedAt === 'string' ? row.failedAt : ''
+        };
+      }
+    }
+    return sanitized;
   } catch {
     return {};
   }
@@ -83,15 +101,23 @@ export const useOfflineStore = create<OfflineStoreState>((set) => ({
   clearFailedPhotoUpload: (expenseId, clientUuid) =>
     set((state) => {
       const next = { ...state.failedPhotoUploads };
+      const removedIds: string[] = [];
+      if (next[expenseId]?.photoQueueId) {
+        removedIds.push(next[expenseId]!.photoQueueId);
+      }
       delete next[expenseId];
       if (clientUuid) {
         for (const [key, val] of Object.entries(next)) {
           if (val.clientUuid === clientUuid) {
+            if (val.photoQueueId) removedIds.push(val.photoQueueId);
             delete next[key];
           }
         }
       }
       writeFailedPhotoUploads(next);
+      for (const qId of removedIds) {
+        void removeQueuedPhoto(qId);
+      }
       return { failedPhotoUploads: next };
     }),
   refreshOutbox: async () => {

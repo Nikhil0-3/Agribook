@@ -27,7 +27,8 @@ import {
   type ExpenseFilterParams,
   type ExpenseItem
 } from '../../api/expensesAndLedger';
-import { uploadCompressedPhotoAsset } from '../../api/uploads';
+import { uploadCompressedPhotoBlob } from '../../api/uploads';
+import { getQueuedPhoto } from '../../lib/offlineOutbox';
 import { useSplitRuleTemplate } from '../../api/partnerships';
 import { useCycles } from '../../api/plotsAndCycles';
 import { useCapability } from '../../hooks/useCapability';
@@ -149,7 +150,13 @@ export function CycleExpensesSection({
   const handleRetryFailedPhoto = async (exp: ExpenseItem, failed: FailedPhotoUpload) => {
     setRetryingPhotoId(exp.id);
     try {
-      const uploaded = await uploadCompressedPhotoAsset(failed.dataUrl, 'bill', {
+      const queued = await getQueuedPhoto(failed.photoQueueId);
+      if (!queued) {
+        clearFailedPhotoUpload(exp.id, exp.client_uuid ?? undefined);
+        notify.error(t('expensesPage.photoTooLargeToProcess'));
+        return;
+      }
+      const uploaded = await uploadCompressedPhotoBlob(queued.blob, 'bill', {
         requireOnline: true
       });
       await attachPhotoMutation.mutateAsync({
