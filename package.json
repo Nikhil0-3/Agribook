@@ -1,6 +1,9 @@
 {
   "name": "farm-management-platform",
   "private": true,
+  "engines": {
+    "node": "22.x"
+  },
   "workspaces": [
     "server",
     "client"
@@ -9,7 +12,7 @@
     "dev": "concurrently -n api,web -c green,cyan \"npm --prefix server run dev\" \"npm --prefix client run dev\"",
     "server": "npm --prefix server run dev",
     "client": "npm --prefix client run dev",
-    "setup": "npm install && npm --prefix server install && npm --prefix client install",
+    "setup": "npm install",
     "seed": "npm --prefix server run seed",
     "seed:demo": "npm --prefix server run seed:demo",
     "migrate:photo-urls": "npm --prefix server run migrate:photo-urls",

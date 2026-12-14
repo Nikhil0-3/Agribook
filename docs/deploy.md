@@ -138,7 +138,7 @@ Every server variable is validated by `server/src/config/env.ts`. **The server r
    ```
 2. Open [vercel.com](https://vercel.com) -> **Add New -> Project** -> import the repository:
    - **Framework Preset:** `Vite`
-   - **Root Directory:** **repository root** (`./` — **do NOT** set it to `client`, because [`vercel.json`](../vercel.json) at the repo root runs `cd client && npm ci && npm run build` and outputs `client/dist`).
+   - **Root Directory:** **repository root** (`./` — **do NOT** set it to `client`, because [`vercel.json`](../vercel.json) at the repo root runs `npm run build --workspace client` and outputs `client/dist`).
 3. Under **Environment Variables**, set the **only** client build variable **before triggering the first build**:
    - `VITE_VAPID_PUBLIC_KEY` = exact same string as `VAPID_PUBLIC_KEY` on Render.
 4. Deploy. Go back to Render and set `CLIENT_ORIGIN` and `WEBAUTHN_RP_ID` to the Vercel HTTPS domain.
