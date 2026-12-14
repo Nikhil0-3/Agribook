@@ -36,3 +36,4 @@ export { Tabs, type TabItem, type TabsProps } from './Tabs';
 export { Textarea, type TextareaProps } from './Textarea';
 export { Toaster, notify, type ToasterProps } from './Toast';
 export { UpdatingBadge, type UpdatingBadgeProps } from './UpdatingBadge';
+export { VoiceMicButton, type VoiceMicButtonProps } from './VoiceMicButton';

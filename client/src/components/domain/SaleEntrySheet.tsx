@@ -23,6 +23,7 @@ import {
   NumberInput,
   Select,
   Sheet,
+  VoiceMicButton,
   notify
 } from '../ui';
 
@@ -460,7 +461,7 @@ export function SaleEntrySheet({
                   }
                 />
               </div>
-              <div className="sm:col-span-4">
+              <div className="sm:col-span-4 space-y-1.5">
                 <Input
                   label={t('salesPage.deductionNote')}
                   value={ded.note ?? ''}
@@ -469,6 +470,15 @@ export function SaleEntrySheet({
                       prev.map((d, i) => (i === idx ? { ...d, note: e.target.value } : d))
                     )
                   }
+                />
+                <VoiceMicButton
+                  active={open}
+                  testId={`sale-voice-mic-btn-${idx}`}
+                  onTranscriptFinal={(transcript) => {
+                    setDeductions((prev) =>
+                      prev.map((d, i) => (i === idx ? { ...d, note: transcript } : d))
+                    );
+                  }}
                 />
               </div>
               <div className="sm:col-span-1 flex justify-end">

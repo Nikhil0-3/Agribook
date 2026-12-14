@@ -2233,5 +2233,13 @@
   "pwa": {
     "updateAvailableBar": "नया अपडेट उपलब्ध है - रीलोड करें",
     "reloadAction": "रीलोड करें"
+  },
+  "voice": {
+    "startListening": "आवाज़ से लिखें",
+    "stopListening": "रोकें",
+    "listeningLabel": "सुन रहा है",
+    "speakNowHint": "विवरण और राशि बोलें…",
+    "permissionDenied": "आवाज़ से प्रविष्टि के लिए माइक्रोफ़ोन की अनुमति आवश्यक है",
+    "retryBtn": "पुनः प्रयास करें"
   }
 }

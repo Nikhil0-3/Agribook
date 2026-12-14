@@ -2233,5 +2233,13 @@
   "pwa": {
     "updateAvailableBar": "Update available - reload",
     "reloadAction": "Reload"
+  },
+  "voice": {
+    "startListening": "Voice entry",
+    "stopListening": "Stop",
+    "listeningLabel": "Listening",
+    "speakNowHint": "Speak note and amount…",
+    "permissionDenied": "Microphone permission is needed for voice entry",
+    "retryBtn": "Retry"
   }
 }

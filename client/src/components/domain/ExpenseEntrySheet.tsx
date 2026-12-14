@@ -36,6 +36,7 @@ import {
 import { useCycles } from '../../api/plotsAndCycles';
 import { cn } from '../../lib/cn';
 import { compressImageFile } from '../../lib/imageCompress';
+import { parseSpokenExpenseTranscript } from '../../lib/voiceParser';
 import {
   enqueueQueuedPhoto,
   extractQueuedPhotoId,
@@ -59,6 +60,7 @@ import {
   Select,
   Sheet,
   SplitPreview,
+  VoiceMicButton,
   notify
 } from '../ui';
 
@@ -944,12 +946,25 @@ export function ExpenseEntrySheet({
           />
         </div>
 
-        <Input
-          label={t('expensesPage.descriptionLabel')}
-          placeholder={t('expensesPage.descriptionPlaceholder')}
-          value={description}
-          onChange={(e) => setDescription(e.target.value)}
-        />
+        <div className="space-y-1.5">
+          <Input
+            label={t('expensesPage.descriptionLabel')}
+            placeholder={t('expensesPage.descriptionPlaceholder')}
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+          />
+          <VoiceMicButton
+            active={open}
+            testId="expense-voice-mic-btn"
+            onTranscriptFinal={(transcript) => {
+              const parsed = parseSpokenExpenseTranscript(transcript);
+              setDescription(parsed.note);
+              if (parsed.amountRupees !== null) {
+                setAmountText(String(parsed.amountRupees));
+              }
+            }}
+          />
+        </div>
 
         {duplicateCheck?.duplicate ? (
           <div className="rounded-card border border-amber-300 bg-amber-50 p-3 flex items-start gap-2.5 text-sm">

@@ -2233,5 +2233,13 @@
   "pwa": {
     "updateAvailableBar": "नवीन आवृत्ती उपलब्ध आहे - पुन्हा लोड करा",
     "reloadAction": "पुन्हा लोड करा"
+  },
+  "voice": {
+    "startListening": "आवाजाने नोंदवा",
+    "stopListening": "थांबवा",
+    "listeningLabel": "ऐकत आहे",
+    "speakNowHint": "तपशील आणि रक्कम बोला…",
+    "permissionDenied": "आवाजाने नोंदणीसाठी मायक्रोफोनची परवानगी आवश्यक आहे",
+    "retryBtn": "पुन्हा प्रयत्न करा"
   }
 }
