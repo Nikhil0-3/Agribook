@@ -405,3 +405,99 @@ export function useCurrentFarmUsage(enabled = true) {
     }
   });
 }
+
+export interface CreditFactorBreakdown {
+  key:
+    | 'verified_income'
+    | 'settlement_discipline'
+    | 'cost_stability'
+    | 'record_completeness'
+    | 'receivables_health'
+    | 'operating_history';
+  name: string;
+  raw_value: number | string;
+  points: number;
+  max_points: number;
+  explanation: string;
+}
+
+export interface CreditProfileInsufficientResult {
+  status: 'insufficient_history';
+  farm: {
+    id: string;
+    name: string;
+    village: string;
+    district: string;
+    owner_name: string;
+    owner_phone: string;
+    support_email: string;
+  };
+  guard: {
+    closed_cycles_count: number;
+    required_closed_cycles: number;
+    history_days: number;
+    required_history_days: number;
+    cycles_remaining: number;
+    days_remaining: number;
+    first_record_date: string | null;
+    missing: Array<'closed_cycle' | 'history_90_days'>;
+    message: string;
+  };
+  disclaimer: string;
+  disclaimer_all: { en: string; mr: string; hi: string };
+  generated_at: string;
+}
+
+export interface CreditProfileReadyResult {
+  status: 'ready';
+  score: number;
+  max_score: 100;
+  band: {
+    key: 'building' | 'developing' | 'strong' | 'well_documented';
+    label: string;
+    range: string;
+  };
+  score_with_band: string;
+  factors: CreditFactorBreakdown[];
+  period: {
+    from: string;
+    to: string;
+    history_days: number;
+    closed_cycles_count: number;
+  };
+  farm: {
+    id: string;
+    name: string;
+    village: string;
+    district: string;
+    owner_name: string;
+    owner_phone: string;
+    support_email: string;
+  };
+  disclaimer: string;
+  disclaimer_all: { en: string; mr: string; hi: string };
+  generated_at: string;
+}
+
+export type CreditProfileResult = CreditProfileInsufficientResult | CreditProfileReadyResult;
+
+export function useCreditProfile(enabled = true, lang = 'en') {
+  return useQuery({
+    queryKey: ['farm-credit-profile', lang],
+    enabled,
+    queryFn: async () => {
+      const res = await apiClient.get<ApiEnvelope<CreditProfileResult>>(
+        '/farms/current/credit-profile',
+        { params: { lang } }
+      );
+      return res.data.data;
+    }
+  });
+}
+
+export async function downloadCreditProfilePdf(lang: string): Promise<void> {
+  await downloadApiBlob(
+    `/farms/current/credit-profile?format=pdf&lang=${encodeURIComponent(lang)}`,
+    'agribook-credit-profile.pdf'
+  );
+}

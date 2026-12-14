@@ -2258,5 +2258,15 @@
     "thinkingLabel": "Checking your farm records...",
     "checkingTool": "Reading farm records…",
     "answerLabel": "Answer"
+  },
+  "creditProfile": {
+    "cardTitle": "Credit profile",
+    "cardSubtitle": "Indicative record-keeping summary from your verified farm entries",
+    "bandLabel": "Record readiness band",
+    "periodRange": "{{from}} to {{to}} ({{cycles}} closed cycles)",
+    "insufficientTitle": "More farm history needed",
+    "downloadLenderBtn": "Download for a lender",
+    "downloadedMsg": "Credit profile PDF downloaded",
+    "disclaimer": "This is an indicative profile built from your own records. It is not a credit score, not a credit decision, and has not been validated against lending outcomes."
   }
 }

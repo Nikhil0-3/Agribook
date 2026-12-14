@@ -174,7 +174,7 @@ describe('assistant service & /api/v1/assistant/ask integration', () => {
 
     const [crop, plotA, plotB, catA, catB] = await Promise.all([
       Crop.create({
-        name: 'Tomato',
+        name: `Tomato Assistant ${tag}`,
         names: { en: 'Tomato', mr: 'टोमॅटो', hi: 'टमाटर' },
         default_mode: 'batch',
         sale_unit: 'kg'

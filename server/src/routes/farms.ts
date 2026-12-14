@@ -16,6 +16,9 @@ import {
   searchFarmAudit,
   updateCurrentFarm
 } from '../services/farm.service.js';
+import { getCreditProfileForFarm } from '../services/creditProfile.service.js';
+import { generateCreditProfilePdfBuffer } from '../services/pdf.service.js';
+import { AppError } from '../utils/errors.js';
 import { getFarmPlanUsage } from '../services/plan.service.js';
 import { getAllJobsStatusSummary } from '../services/jobRun.service.js';
 import {
@@ -59,6 +62,58 @@ router.get(
   asyncHandler(async (req, res) => {
     const farm = await getCurrentFarm(req);
     ok(res, farm);
+  })
+);
+
+const creditProfileQuerySchema = z.object({
+  format: z.enum(['json', 'pdf']).optional().default('json'),
+  lang: z.enum(['en', 'mr', 'hi']).optional()
+});
+
+async function handleCreditProfileRequest(
+  req: import('express').Request,
+  res: import('express').Response,
+  forcedFormat?: 'pdf'
+) {
+  const query = creditProfileQuerySchema.parse({
+    format: forcedFormat ?? req.query.format,
+    lang: req.query.lang
+  });
+  const profile = await getCreditProfileForFarm(req, {
+    lang: query.lang,
+    format: query.format
+  });
+  if (query.format === 'pdf') {
+    if (profile.status !== 'ready') {
+      throw new AppError(409, 'INSUFFICIENT_HISTORY', profile.guard.message, {
+        missing: profile.guard.missing.join(','),
+        days_remaining: String(profile.guard.days_remaining)
+      });
+    }
+    const pdfLang = query.lang ?? 'en';
+    const pdfBuffer = await generateCreditProfilePdfBuffer(profile, pdfLang);
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', 'attachment; filename="agribook-credit-profile.pdf"');
+    res.setHeader('Content-Length', String(pdfBuffer.length));
+    res.send(pdfBuffer);
+    return;
+  }
+  ok(res, profile);
+}
+
+router.get(
+  '/current/credit-profile',
+  authorize('owner'),
+  asyncHandler(async (req, res) => {
+    await handleCreditProfileRequest(req, res);
+  })
+);
+
+router.get(
+  '/current/credit-profile.pdf',
+  authorize('owner'),
+  asyncHandler(async (req, res) => {
+    await handleCreditProfileRequest(req, res, 'pdf');
   })
 );
 

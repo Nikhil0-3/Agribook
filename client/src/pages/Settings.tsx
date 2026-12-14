@@ -50,6 +50,7 @@ import {
   useSetDefaultPlace
 } from '../api/weather';
 import { NotificationPreferencesSection } from '../components/domain/NotificationPreferencesSection';
+import { CreditProfileCard } from '../components/domain/CreditProfileCard';
 import { PinFieldMap, type PinFieldSavePayload } from '../components/domain/PinFieldMap';
 import { PlanAndUsageCard } from '../components/domain/PlanAndUsageCard';
 import { DeviceSecuritySection } from '../components/domain/DeviceSecuritySection';
@@ -408,6 +409,8 @@ export default function Settings() {
       </SectionCard>
 
       {isOwner ? <PlanAndUsageCard /> : null}
+
+      {isOwner ? <CreditProfileCard /> : null}
 
       <SectionCard title={t('settingsPage.farmSectionTitle')}>
         <form onSubmit={(e) => void handleSaveFarm(e)} className="space-y-4">

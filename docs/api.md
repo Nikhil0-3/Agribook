@@ -440,6 +440,8 @@ All `/api/v1/market/*` mandi endpoints return `503 MARKET_NOT_CONFIGURED` when `
   - Dated worker wage rate history (`effective_from`), resolved by attendance `work_date` rather than current rate.
 - `GET /api/v1/farms/current/export?format=json|csv` (`owner` only)
   - Streams a PKZIP archive (`application/zip`) containing `expenses`, `sales`, `attendance`, `worker_payments`, `ledger_entries`, `sprays`, and `cycles` scoped to the caller's farm in JSON or CSV format, and records an `EXPORT_FARM_DATA` audit row with per-collection record counts.
+- `GET /api/v1/farms/current/credit-profile` & `/api/v1/farms/current/credit-profile.pdf` (`owner` only)
+  - Deterministic 6-factor (`verified_income`, `settlement_discipline`, `cost_stability`, `record_completeness`, `receivables_health`, `operating_history`) indicative farm record profile (`0-100` with bands `Building`, `Developing`, `Strong`, `Well documented`) guarded on `>= 1` closed cycle AND `>= 90` days since the first record (`insufficient_history` otherwise). Includes mandatory non-lending disclaimer in `en`/`mr`/`hi`, supports `?format=pdf&lang=en|mr|hi` one-page lender download, and records `GENERATE_CREDIT_PROFILE` in the audit log.
 
 ## Offline Sync & Notifications
 

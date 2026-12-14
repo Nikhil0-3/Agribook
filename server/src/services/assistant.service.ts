@@ -464,8 +464,10 @@ async function runGetMandiPrice(
   ctx: AssistantFormatContext
 ): Promise<Record<string, unknown>> {
   const args = mandiPriceArgsSchema.parse(rawArgs ?? {});
-  const farmFilter = getFarmFilter(req);
-  const farmDoc = await Farm.findOne(farmFilter).select('district state').lean();
+  const scope = getScope(req);
+  const farmDoc = scope.farmId
+    ? await Farm.findById(scope.farmId).select('district state').lean()
+    : null;
 
   const qRegex = new RegExp(escapeRegex(args.commodity), 'i');
   const master = await CommodityMaster.findOne({

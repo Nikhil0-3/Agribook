@@ -11,6 +11,7 @@ import {
 import { pickLocalizedName } from '../utils/localizedNames.js';
 import { amountToIndianWords } from '../utils/moneyToWords.js';
 import { buildStatementVerifyUrl, generateQrPngBuffer } from '../utils/qr.js';
+import type { CreditProfileReadyResult } from './creditProfile.service.js';
 import type {
   BankIncomeReport,
   BulkAllCyclesReport,
@@ -1719,6 +1720,144 @@ export async function generateBulkCyclesPdfBuffer(
       String(e.pageNum)
     ])
   );
+
+  return finalizeFootersAndToBuffer(doc, labels);
+}
+
+export async function generateCreditProfilePdfBuffer(
+  profile: CreditProfileReadyResult,
+  lang: ReportLang,
+  customLabels?: unknown
+): Promise<Buffer> {
+  const labels = resolveReportLabels(lang, customLabels);
+  const doc = createDocContext();
+
+  const titleByLang: Record<ReportLang, string> = {
+    en: 'Indicative Farm Record & Credit-Readiness Profile',
+    mr: 'शेत नोंद आणि पत-सज्जता सूचक विवरण',
+    hi: 'खेत रिकॉर्ड और ऋण-तैयारी संकेतक विवरण'
+  };
+  const periodWord: Record<ReportLang, string> = {
+    en: 'Record period',
+    mr: 'नोंद कालावधी',
+    hi: 'रिकॉर्ड अवधि'
+  };
+  const closedWord: Record<ReportLang, string> = {
+    en: 'closed cycles',
+    mr: 'पूर्ण हंगाम',
+    hi: 'बंद फसल चक्र'
+  };
+  const contactWord: Record<ReportLang, string> = {
+    en: 'Farmer / Contact',
+    mr: 'शेतकरी / संपर्क',
+    hi: 'किसान / संपर्क'
+  };
+
+  const farmLoc = [profile.farm.village, profile.farm.district].filter(Boolean).join(', ');
+  let y = drawDocumentHeader(doc, {
+    farmName: profile.farm.name || APP_NAME,
+    farmLocation: farmLoc,
+    title: titleByLang[lang],
+    subtitle: `${periodWord[lang]}: ${profile.period.from} to ${profile.period.to}  •  ${profile.period.closed_cycles_count} ${closedWord[lang]}`
+  });
+
+  // Band + Score summary box (never displays bare score without band)
+  doc.roundedRect(MARGIN_PT, y, CONTENT_WIDTH, 42, 6).fill('#EEF5F0');
+  drawMixedText(doc, profile.score_with_band, MARGIN_PT + 14, y + 11, {
+    size: 14,
+    bold: true,
+    color: '#1F5B3A',
+    width: CONTENT_WIDTH - 28
+  });
+  drawMixedText(
+    doc,
+    `${labels.generatedOn}: ${formatPdfDate(profile.generated_at, lang)}`,
+    MARGIN_PT + 14,
+    y + 29,
+    {
+      size: 8,
+      color: '#47594F',
+      width: CONTENT_WIDTH - 28
+    }
+  );
+  y += 52;
+
+  // Six factor rows with visual bar and plain explanation
+  for (const factor of profile.factors) {
+    const rowH = 52;
+    doc
+      .roundedRect(MARGIN_PT, y, CONTENT_WIDTH, rowH, 5)
+      .fillAndStroke('#FAF8F3', '#E8E0D2');
+
+    drawMixedText(doc, factor.name, MARGIN_PT + 10, y + 7, {
+      size: 10,
+      bold: true,
+      color: '#10201A',
+      width: CONTENT_WIDTH - 110
+    });
+
+    const ptsText = `${formatPdfDigits(factor.points, lang)} / ${formatPdfDigits(factor.max_points, lang)}`;
+    drawMixedText(doc, ptsText, MARGIN_PT + CONTENT_WIDTH - 95, y + 7, {
+      size: 10,
+      bold: true,
+      color: '#1F5B3A',
+      width: 85,
+      align: 'right'
+    });
+
+    const barW = CONTENT_WIDTH - 20;
+    const fillRatio =
+      factor.max_points > 0 ? Math.max(0, Math.min(1, factor.points / factor.max_points)) : 0;
+    doc.roundedRect(MARGIN_PT + 10, y + 22, barW, 6, 3).fill('#E8E0D2');
+    if (fillRatio > 0) {
+      doc
+        .roundedRect(MARGIN_PT + 10, y + 22, Math.max(4, Math.round(barW * fillRatio)), 6, 3)
+        .fill('#1F5B3A');
+    }
+
+    drawMixedText(doc, factor.explanation, MARGIN_PT + 10, y + 32, {
+      size: 8.5,
+      color: '#3F4F46',
+      width: CONTENT_WIDTH - 20
+    });
+
+    y += rowH + 6;
+  }
+
+  y += 4;
+  // Mandatory disclaimer box (renders active language + canonical English wording when non-English)
+  const showEnglishAlongside = lang !== 'en';
+  const disclaimerH = showEnglishAlongside ? 70 : 48;
+  doc
+    .roundedRect(MARGIN_PT, y, CONTENT_WIDTH, disclaimerH, 5)
+    .fillAndStroke('#FFF8EE', '#D9A760');
+  drawMixedText(doc, profile.disclaimer, MARGIN_PT + 10, y + 8, {
+    size: 8.5,
+    bold: true,
+    color: '#6C3D0C',
+    width: CONTENT_WIDTH - 20
+  });
+  if (showEnglishAlongside) {
+    drawMixedText(doc, profile.disclaimer_all.en, MARGIN_PT + 10, y + 38, {
+      size: 8,
+      color: '#6C3D0C',
+      width: CONTENT_WIDTH - 20
+    });
+  }
+  y += disclaimerH + 10;
+
+  // Contact line
+  const contactParts = [
+    profile.farm.owner_name,
+    profile.farm.owner_phone,
+    profile.farm.support_email
+  ].filter(Boolean);
+  drawMixedText(doc, `${contactWord[lang]}: ${contactParts.join('  •  ')}`, MARGIN_PT, y, {
+    size: 8.5,
+    bold: true,
+    color: '#3F4F46',
+    width: CONTENT_WIDTH
+  });
 
   return finalizeFootersAndToBuffer(doc, labels);
 }
