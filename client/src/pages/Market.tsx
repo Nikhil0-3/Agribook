@@ -24,6 +24,7 @@ import { pickLocalizedName } from '../lib/localizedNames';
 import {
   useMarketCommodityDetail,
   useMarketDistricts,
+  useMarketForecast,
   useMarketMandis,
   useMarketPrices,
   useMarketRecent,
@@ -180,6 +181,19 @@ export default function Market() {
     {
       commodity: selectedCommodityKey,
       days: 3
+    },
+    marketEnabled && tab === 'mandi' && Boolean(selectedCommodityKey) && !selectedMandiName
+  );
+
+  const [forecastMarketOverride, setForecastMarketOverride] = useState('');
+  useEffect(() => {
+    setForecastMarketOverride('');
+  }, [selectedCommodityKey]);
+
+  const { data: forecastData } = useMarketForecast(
+    {
+      commodity: selectedCommodityKey,
+      market: forecastMarketOverride || undefined
     },
     marketEnabled && tab === 'mandi' && Boolean(selectedCommodityKey) && !selectedMandiName
   );
@@ -884,6 +898,97 @@ export default function Market() {
               ) : (
                 <Table columns={columns} rows={activeRows} rowKey={(r) => r.id} />
               )}
+
+              {/* Next 7 days forecast strip (hidden when confidence is insufficient) */}
+              {forecastData &&
+              forecastData.status === 'ok' &&
+              forecastData.confidence !== 'insufficient_data' &&
+              forecastData.forecast.length > 0 ? (
+                <SectionCard
+                  title={`${displayCommodityName} • ${t('marketPage.next7DaysTitle')}`}
+                  action={
+                    <Badge tone={forecastData.confidence === 'medium' ? 'success' : 'warning'}>
+                      {forecastData.confidence === 'medium'
+                        ? t('marketPage.forecastConfidenceMedium')
+                        : t('marketPage.forecastConfidenceLow')}
+                    </Badge>
+                  }
+                >
+                  <div className="space-y-3" data-testid="next-7-days-strip">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      {forecastData.market ? (
+                        <div className="text-xs font-medium text-ink-700">
+                          {t('marketPage.forecastForMarket', { market: forecastData.market })}
+                        </div>
+                      ) : null}
+                      {detailRows.length > 1 ? (
+                        <div className="w-full sm:w-56">
+                          <Select
+                            aria-label={t('marketPage.forecastMarketSelectLabel')}
+                            value={forecastMarketOverride || forecastData.market || ''}
+                            onChange={(e) => setForecastMarketOverride(e.target.value)}
+                            options={Array.from(new Set(detailRows.map((r) => r.market))).map(
+                              (m) => ({
+                                value: m,
+                                label: m
+                              })
+                            )}
+                          />
+                        </div>
+                      ) : null}
+                    </div>
+
+                    <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5">
+                      {forecastData.forecast.map((day) => {
+                        const span = Math.max(1, day.upper_paise - day.lower_paise);
+                        const ratio = Math.min(
+                          1,
+                          Math.max(0, (day.predicted_modal_paise - day.lower_paise) / span)
+                        );
+                        const markerLeftPct = Math.round(ratio * 100);
+                        return (
+                          <Card
+                            key={day.target_date}
+                            variant="sand"
+                            className="p-3 space-y-1.5 flex flex-col justify-between"
+                          >
+                            <div className="text-xs font-medium text-ink-600">
+                              {formatCompactDay(day.target_date)}
+                            </div>
+                            <div className="text-base font-bold text-ink-900 tabular-nums">
+                              {formatINR(day.predicted_modal_paise)}
+                            </div>
+                            <div className="space-y-1">
+                              <div className="relative h-2 w-full rounded-full bg-brand-100 overflow-hidden">
+                                <span
+                                  className="absolute top-0 bottom-0 w-2 -ml-1 rounded-full bg-brand-700"
+                                  style={{ left: `${markerLeftPct}%` }}
+                                  aria-hidden="true"
+                                />
+                              </div>
+                              <div className="text-[11px] leading-tight text-ink-500 tabular-nums">
+                                {t('marketPage.forecastRangeBand', {
+                                  low: formatINR(day.lower_paise),
+                                  high: formatINR(day.upper_paise)
+                                })}
+                              </div>
+                            </div>
+                          </Card>
+                        );
+                      })}
+                    </div>
+
+                    <p
+                      data-testid="forecast-disclaimer"
+                      className="pt-2 border-t border-sand-200 text-xs text-ink-600 font-medium"
+                    >
+                      {t('marketPage.forecastDisclaimer', {
+                        days: formatNumber(forecastData.days_of_history)
+                      })}
+                    </p>
+                  </div>
+                </SectionCard>
+              ) : null}
             </SectionCard>
           ) : selectedCommodityKey ? (
             <>
@@ -1005,6 +1110,97 @@ export default function Market() {
               ) : (
                 <Table columns={columns} rows={activeRows} rowKey={(r) => r.id} />
               )}
+
+              {/* Next 7 days forecast strip (hidden when confidence is insufficient) */}
+              {forecastData &&
+              forecastData.status === 'ok' &&
+              forecastData.confidence !== 'insufficient_data' &&
+              forecastData.forecast.length > 0 ? (
+                <SectionCard
+                  title={`${displayCommodityName} • ${t('marketPage.next7DaysTitle')}`}
+                  action={
+                    <Badge tone={forecastData.confidence === 'medium' ? 'success' : 'warning'}>
+                      {forecastData.confidence === 'medium'
+                        ? t('marketPage.forecastConfidenceMedium')
+                        : t('marketPage.forecastConfidenceLow')}
+                    </Badge>
+                  }
+                >
+                  <div className="space-y-3" data-testid="next-7-days-strip">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      {forecastData.market ? (
+                        <div className="text-xs font-medium text-ink-700">
+                          {t('marketPage.forecastForMarket', { market: forecastData.market })}
+                        </div>
+                      ) : null}
+                      {detailRows.length > 1 ? (
+                        <div className="w-full sm:w-56">
+                          <Select
+                            aria-label={t('marketPage.forecastMarketSelectLabel')}
+                            value={forecastMarketOverride || forecastData.market || ''}
+                            onChange={(e) => setForecastMarketOverride(e.target.value)}
+                            options={Array.from(new Set(detailRows.map((r) => r.market))).map(
+                              (m) => ({
+                                value: m,
+                                label: m
+                              })
+                            )}
+                          />
+                        </div>
+                      ) : null}
+                    </div>
+
+                    <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5">
+                      {forecastData.forecast.map((day) => {
+                        const span = Math.max(1, day.upper_paise - day.lower_paise);
+                        const ratio = Math.min(
+                          1,
+                          Math.max(0, (day.predicted_modal_paise - day.lower_paise) / span)
+                        );
+                        const markerLeftPct = Math.round(ratio * 100);
+                        return (
+                          <Card
+                            key={day.target_date}
+                            variant="sand"
+                            className="p-3 space-y-1.5 flex flex-col justify-between"
+                          >
+                            <div className="text-xs font-medium text-ink-600">
+                              {formatCompactDay(day.target_date)}
+                            </div>
+                            <div className="text-base font-bold text-ink-900 tabular-nums">
+                              {formatINR(day.predicted_modal_paise)}
+                            </div>
+                            <div className="space-y-1">
+                              <div className="relative h-2 w-full rounded-full bg-brand-100 overflow-hidden">
+                                <span
+                                  className="absolute top-0 bottom-0 w-2 -ml-1 rounded-full bg-brand-700"
+                                  style={{ left: `${markerLeftPct}%` }}
+                                  aria-hidden="true"
+                                />
+                              </div>
+                              <div className="text-[11px] leading-tight text-ink-500 tabular-nums">
+                                {t('marketPage.forecastRangeBand', {
+                                  low: formatINR(day.lower_paise),
+                                  high: formatINR(day.upper_paise)
+                                })}
+                              </div>
+                            </div>
+                          </Card>
+                        );
+                      })}
+                    </div>
+
+                    <p
+                      data-testid="forecast-disclaimer"
+                      className="pt-2 border-t border-sand-200 text-xs text-ink-600 font-medium"
+                    >
+                      {t('marketPage.forecastDisclaimer', {
+                        days: formatNumber(forecastData.days_of_history)
+                      })}
+                    </p>
+                  </div>
+                </SectionCard>
+              ) : null}
 
               {/* 30-Day State Average Modal Trend */}
               <SectionCard

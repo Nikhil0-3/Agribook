@@ -158,6 +158,30 @@ export interface MarketTrendResponse {
   points: MarketTrendPoint[];
 }
 
+export interface MarketForecastDayItem {
+  target_date: string;
+  predicted_modal_paise: number;
+  lower_paise: number;
+  upper_paise: number;
+  confidence: 'low' | 'medium';
+  computed_at: string;
+}
+
+export interface MarketForecastResponse {
+  status: 'ok' | 'insufficient_data';
+  commodity_key: string;
+  commodity: string;
+  market: string | null;
+  confidence: 'low' | 'medium' | 'insufficient_data';
+  days_of_history: number;
+  min_required_days: number;
+  ma7_paise: number | null;
+  ma28_paise: number | null;
+  slope_paise_per_day: number | null;
+  computed_at: string | null;
+  forecast: MarketForecastDayItem[];
+}
+
 export interface MarketRefreshSummary {
   farm_id: string;
   mode?: 'live' | 'manual';
@@ -380,6 +404,25 @@ export function useMarketRecent(
   });
 }
 
+export function useMarketForecast(
+  params: { commodity: string; market?: string },
+  enabled = true
+) {
+  return useQuery({
+    queryKey: ['market-forecast', params],
+    enabled: enabled && Boolean(params.commodity),
+    queryFn: async () => {
+      const res = await apiClient.get<ApiEnvelope<MarketForecastResponse>>('/market/forecast', {
+        params: {
+          commodity: params.commodity,
+          ...(params.market ? { market: params.market } : {})
+        }
+      });
+      return res.data.data;
+    }
+  });
+}
+
 export function useRefreshMarket() {
   const queryClient = useQueryClient();
   return useMutation({
@@ -395,6 +438,7 @@ export function useRefreshMarket() {
       void queryClient.invalidateQueries({ queryKey: ['market-search'] });
       void queryClient.invalidateQueries({ queryKey: ['market-commodity-detail'] });
       void queryClient.invalidateQueries({ queryKey: ['market-recent'] });
+      void queryClient.invalidateQueries({ queryKey: ['market-forecast'] });
       void queryClient.invalidateQueries({ queryKey: ['market-mandis'] });
       void queryClient.invalidateQueries({ queryKey: ['market-your-crops'] });
       void queryClient.invalidateQueries({ queryKey: ['market-commodities'] });

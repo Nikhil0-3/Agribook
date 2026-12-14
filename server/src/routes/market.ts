@@ -8,6 +8,7 @@ import {
   getMarketCommodities,
   getMarketCommodityDetail,
   getMarketDistricts,
+  getMarketForecast,
   getMarketPrices,
   getMarketTrend,
   getRecentMarketPrices,
@@ -28,6 +29,11 @@ const recentQuerySchema = z.object({
   commodity: z.string().trim().min(1, 'Commodity is required'),
   market: z.string().trim().optional(),
   days: z.coerce.number().int().min(1).max(30).optional().default(3)
+});
+
+const forecastQuerySchema = z.object({
+  commodity: z.string().trim().min(1, 'Commodity is required'),
+  market: z.string().trim().optional()
 });
 
 const refreshBodySchema = z
@@ -192,6 +198,18 @@ router.get(
       commodity: parsed.commodity,
       market: parsed.market || undefined,
       days: parsed.days
+    });
+    ok(res, data);
+  })
+);
+
+router.get(
+  '/forecast',
+  asyncHandler(async (req, res) => {
+    const parsed = forecastQuerySchema.parse(req.query);
+    const data = await getMarketForecast({
+      commodity: parsed.commodity,
+      market: parsed.market || undefined
     });
     ok(res, data);
   })

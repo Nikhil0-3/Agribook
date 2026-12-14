@@ -19,8 +19,10 @@ import Farm from '../db/models/Farm.js';
 import MandiPrice from '../db/models/MandiPrice.js';
 import MandiPriceMonthly from '../db/models/MandiPriceMonthly.js';
 import MarketSyncRun from '../db/models/MarketSyncRun.js';
+import PriceForecast from '../db/models/PriceForecast.js';
 import Sale from '../db/models/Sale.js';
 import UserPlace from '../db/models/UserPlace.js';
+import { MIN_FORECAST_HISTORY_DAYS } from '../jobs/forecastRefresh.job.js';
 import { getScope } from '../db/scope.js';
 import { AppError } from '../utils/errors.js';
 import { buildMeta, parseDateInput, parsePagination } from '../utils/pagination.js';
@@ -2362,4 +2364,83 @@ export async function getYourCropsToday(req: Request) {
 
 export async function clearRefreshCooldownForTest(_farmId?: string): Promise<void> {
   globalCooldownCache = null;
+}
+
+export async function getMarketForecast(params: {
+  commodity: string;
+  market?: string;
+}) {
+  const resolved = await resolveCommodityMasterAndKey(params.commodity);
+  const commodityKey = resolved.canonical_key;
+
+  let selectedMarket = params.market?.trim() || '';
+  if (!selectedMarket) {
+    const bestForecast = await PriceForecast.findOne({ commodity_key: commodityKey })
+      .sort({ days_of_history: -1, market: 1 })
+      .select('market')
+      .lean();
+    if (bestForecast?.market) {
+      selectedMarket = bestForecast.market;
+    } else {
+      const samplePrice = await MandiPrice.findOne({ commodity_key: commodityKey, modal_paise: { $gt: 0 } })
+        .sort({ arrival_date: -1 })
+        .select('market')
+        .lean();
+      selectedMarket = samplePrice?.market ?? '';
+    }
+  }
+
+  const rows = selectedMarket
+    ? await PriceForecast.find({ commodity_key: commodityKey, market: selectedMarket })
+        .sort({ target_date: 1 })
+        .limit(7)
+        .lean()
+    : [];
+
+  if (rows.length === 0 || (rows[0]?.days_of_history ?? 0) < MIN_FORECAST_HISTORY_DAYS) {
+    const daysOfHistory = selectedMarket
+      ? await MandiPrice.countDocuments({
+          commodity_key: commodityKey,
+          market: selectedMarket,
+          modal_paise: { $gt: 0 }
+        })
+      : 0;
+    return {
+      status: 'insufficient_data' as const,
+      commodity_key: commodityKey,
+      commodity: resolved.canonical_name,
+      market: selectedMarket || null,
+      confidence: 'insufficient_data' as const,
+      days_of_history: daysOfHistory,
+      min_required_days: MIN_FORECAST_HISTORY_DAYS,
+      ma7_paise: null,
+      ma28_paise: null,
+      slope_paise_per_day: null,
+      computed_at: null,
+      forecast: []
+    };
+  }
+
+  const head = rows[0]!;
+  return {
+    status: 'ok' as const,
+    commodity_key: commodityKey,
+    commodity: resolved.canonical_name,
+    market: selectedMarket,
+    confidence: head.confidence,
+    days_of_history: head.days_of_history,
+    min_required_days: MIN_FORECAST_HISTORY_DAYS,
+    ma7_paise: head.ma7_paise,
+    ma28_paise: head.ma28_paise,
+    slope_paise_per_day: head.slope_paise_per_day,
+    computed_at: head.computed_at.toISOString(),
+    forecast: rows.map((r) => ({
+      target_date: r.target_date.toISOString(),
+      predicted_modal_paise: r.predicted_modal_paise,
+      lower_paise: r.lower_paise,
+      upper_paise: r.upper_paise,
+      confidence: r.confidence,
+      computed_at: r.computed_at.toISOString()
+    }))
+  };
 }
