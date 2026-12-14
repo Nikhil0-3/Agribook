@@ -501,3 +501,54 @@ export async function downloadCreditProfilePdf(lang: string): Promise<void> {
     'agribook-credit-profile.pdf'
   );
 }
+
+export interface ReferenceYieldRow {
+  crop_key: string;
+  names: { en: string; mr: string; hi: string };
+  yield_kg_per_acre: number;
+  is_default: boolean;
+  editable: boolean;
+  authoritative: boolean;
+}
+
+export interface CurrentFarmDetail {
+  id: string;
+  name: string;
+  village?: string;
+  district?: string;
+  area_unit?: 'guntha' | 'acre' | 'hectare';
+  reference_yield_rows?: ReferenceYieldRow[];
+  reference_yield_disclaimer?: string;
+}
+
+export function useCurrentFarm(enabled = true) {
+  return useQuery({
+    queryKey: ['current-farm'],
+    enabled,
+    queryFn: async () => {
+      const res = await apiClient.get<ApiEnvelope<CurrentFarmDetail>>('/farms/current');
+      return res.data.data;
+    }
+  });
+}
+
+export function useUpdateReferenceYields() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (
+      reference_yields: Array<{ crop_key: string; yield_kg_per_acre: number }>
+    ) => {
+      const res = await apiClient.patch<ApiEnvelope<CurrentFarmDetail>>('/farms/current', {
+        settings: { reference_yields }
+      });
+      return res.data.data;
+    },
+    onSuccess: async () => {
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ['current-farm'] }),
+        qc.invalidateQueries({ queryKey: ['cycles'] }),
+        qc.invalidateQueries({ queryKey: ['cycle'] })
+      ]);
+    }
+  });
+}

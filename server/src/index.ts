@@ -59,6 +59,7 @@ import {
   startForecastRefreshJob,
   stopForecastRefreshJob
 } from './jobs/forecastRefresh.job.js';
+import { startYieldRefreshJob, stopYieldRefreshJob } from './jobs/yieldRefresh.job.js';
 
 export function createApp() {
   const app = express();
@@ -202,6 +203,7 @@ async function start(): Promise<void> {
     startBalanceAssertJob();
     startAnomalyScanJob();
     startForecastRefreshJob();
+    startYieldRefreshJob();
   }
 }
 
@@ -216,6 +218,7 @@ async function shutdown(signal: string): Promise<void> {
   stopBalanceAssertJob();
   stopAnomalyScanJob();
   stopForecastRefreshJob();
+  stopYieldRefreshJob();
 
   if (server) {
     await new Promise<void>((resolve, reject) => {

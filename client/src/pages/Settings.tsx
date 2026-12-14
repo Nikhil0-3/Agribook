@@ -53,6 +53,7 @@ import { NotificationPreferencesSection } from '../components/domain/Notificatio
 import { CreditProfileCard } from '../components/domain/CreditProfileCard';
 import { PinFieldMap, type PinFieldSavePayload } from '../components/domain/PinFieldMap';
 import { PlanAndUsageCard } from '../components/domain/PlanAndUsageCard';
+import { ReferenceYieldsCard } from '../components/domain/ReferenceYieldsCard';
 import { DeviceSecuritySection } from '../components/domain/DeviceSecuritySection';
 import {
   LastResetMeta,
@@ -411,6 +412,8 @@ export default function Settings() {
       {isOwner ? <PlanAndUsageCard /> : null}
 
       {isOwner ? <CreditProfileCard /> : null}
+
+      {isOwner ? <ReferenceYieldsCard /> : null}
 
       <SectionCard title={t('settingsPage.farmSectionTitle')}>
         <form onSubmit={(e) => void handleSaveFarm(e)} className="space-y-4">

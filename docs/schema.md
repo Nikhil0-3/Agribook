@@ -1076,3 +1076,38 @@ Generated from Mongoose models in `server/src/db/models/`. Every collection uses
 **Indexes:**
 - `{"commodity_key":1,"market":1,"target_date":1}` ({"unique":true,"background":true})
 - `{"commodity_key":1,"target_date":1}` ({"background":true})
+
+## 38. `yield_estimates`
+
+**Purpose:** Pre-computed per-cycle harvest yield estimates (`±15%` kg & quintal range) computed either from own closed-cycle plot+crop history (`own_history`, `>= 2` closed cycles) or farm-configured reference yields (`reference_table`) inside the nightly `yield-refresh` job or cycle area/close lifecycle events. Never recomputed on GET requests.
+
+| Field | Type | Constraints / Default |
+| --- | --- | --- |
+| `farm_id` | ObjectId | required; ref: Farm; indexed |
+| `cycle_id` | ObjectId | required; ref: CropCycle |
+| `plot_id` | ObjectId | required; ref: Plot |
+| `crop_key` | String | required; trim |
+| `crop_name` | String | default: "" |
+| `status` | String | required; enum: [ready, insufficient_data] |
+| `source` | String | enum: [own_history, reference_table, ""]; default: "" |
+| `reason` | String | default: "" |
+| `area_acres` | Number | default: 0 |
+| `yield_kg_per_acre` | Number | default: 0 |
+| `history_cycles_count` | Number | default: 0 |
+| `low_kg` | Number | default: 0 |
+| `expected_kg` | Number | default: 0 |
+| `high_kg` | Number | default: 0 |
+| `low_qtl` | Number | default: 0 |
+| `expected_qtl` | Number | default: 0 |
+| `high_qtl` | Number | default: 0 |
+| `basis_line_en` | String | default: "" |
+| `basis_line_mr` | String | default: "" |
+| `basis_line_hi` | String | default: "" |
+| `computed_at` | Date | required |
+| `_id` | ObjectId | - |
+| `created_at` | Date | - |
+| `updated_at` | Date | - |
+
+**Indexes:**
+- `{"farm_id":1,"cycle_id":1}` ({"unique":true,"background":true})
+- `{"farm_id":1,"plot_id":1,"crop_key":1}` ({"background":true})

@@ -9,6 +9,7 @@ import Partnership from '../db/models/Partnership.js';
 import Plot from '../db/models/Plot.js';
 import Sale from '../db/models/Sale.js';
 import User from '../db/models/User.js';
+import YieldEstimate from '../db/models/YieldEstimate.js';
 import { assertPartnerCycleAccess, getAggregateFarmMatch, getScope } from '../db/scope.js';
 import {
   buildOrchardSummaryMetrics,
@@ -26,6 +27,10 @@ import {
   verifyPartnerLedgerChain,
   type LedgerIntegrityReport
 } from './ledger.service.js';
+import {
+  serializeYieldEstimateDoc,
+  type SerializedYieldEstimate
+} from './yieldEstimate.service.js';
 
 export function convertQuantityToKg(quantity: number, unit: string): number {
   if (!Number.isFinite(quantity) || quantity <= 0) return 0;
@@ -2394,6 +2399,7 @@ export interface BankIncomeCycleRow {
   total_cost_paise: number;
   net_surplus_paise: number;
   attestation_state: 'attested' | 'pending' | 'disputed' | 'farmer_only';
+  yield_estimate?: SerializedYieldEstimate | null;
 }
 
 export interface BankIncomeCategoryRow {
@@ -2481,14 +2487,25 @@ export async function bankIncomeStatement(
   });
 
   const cycleIds = matchingCycles.map((c) => c._id);
-  const [pnls, partnerships] = await Promise.all([
+  const [pnls, partnerships, yieldEstimateDocs] = await Promise.all([
     Promise.all(matchingCycles.map((c) => cyclePnl(req, c._id.toString()))),
     cycleIds.length > 0
       ? Partnership.find({ ...farmMatch, cycle_id: { $in: cycleIds } })
           .select('cycle_id settlement_status has_partnership')
           .lean()
+      : [],
+    cycleIds.length > 0
+      ? YieldEstimate.find({ ...farmMatch, cycle_id: { $in: cycleIds } }).lean()
       : []
   ]);
+
+  const yieldEstimateMap = new Map<string, SerializedYieldEstimate>();
+  for (const doc of yieldEstimateDocs) {
+    const serialized = serializeYieldEstimateDoc(doc as unknown as Record<string, unknown>);
+    if (serialized) {
+      yieldEstimateMap.set(doc.cycle_id.toString(), serialized);
+    }
+  }
 
   const partnershipMap = new Map<string, string>();
   for (const p of partnerships) {
@@ -2557,7 +2574,8 @@ export async function bankIncomeStatement(
       net_revenue_paise: pnl.net_revenue_paise,
       total_cost_paise: pnl.total_cost_paise,
       net_surplus_paise: pnl.net_revenue_paise - pnl.total_cost_paise,
-      attestation_state: attestationState
+      attestation_state: attestationState,
+      yield_estimate: yieldEstimateMap.get(pnl.cycle.id) ?? null
     };
   });
 

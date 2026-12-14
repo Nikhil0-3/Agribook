@@ -1500,6 +1500,51 @@ export async function generateBankIncomePdfBuffer(
     );
   }
 
+  const readyYieldCycles = report.cycles.filter((c) => c.yield_estimate?.status === 'ready');
+  if (readyYieldCycles.length > 0) {
+    if (y + 90 > PAGE_BOTTOM_LIMIT) {
+      doc.addPage();
+      y = MARGIN_PT;
+    }
+    drawMixedText(doc, 'Estimated harvest (Indicative estimate, +/-15% range)', MARGIN_PT, y, {
+      size: 10.5,
+      bold: true
+    });
+    y += 16;
+
+    for (const c of readyYieldCycles) {
+      const est = c.yield_estimate!;
+      if (y + 44 > PAGE_BOTTOM_LIMIT) {
+        doc.addPage();
+        y = MARGIN_PT;
+      }
+      const lineTitle = `${c.crop_name} (${c.plot_name}): ${toLocaleDigits(
+        est.low_kg.toLocaleString('en-IN'),
+        lang
+      )}-${toLocaleDigits(est.high_kg.toLocaleString('en-IN'), lang)} kg (${toLocaleDigits(
+        est.low_qtl.toLocaleString('en-IN'),
+        lang
+      )}-${toLocaleDigits(est.high_qtl.toLocaleString('en-IN'), lang)} qtl; expected ${toLocaleDigits(
+        est.expected_kg.toLocaleString('en-IN'),
+        lang
+      )} kg)`;
+      const titleH = drawMixedText(doc, lineTitle, MARGIN_PT, y, {
+        size: 9.5,
+        bold: true,
+        color: '#10201A',
+        width: CONTENT_WIDTH
+      });
+      y += titleH + 2;
+      const basisText = est.basis_line[lang] || est.basis_line.en;
+      const basisH = drawMixedText(doc, basisText, MARGIN_PT, y, {
+        size: 8.5,
+        color: '#55655C',
+        width: CONTENT_WIDTH
+      });
+      y += basisH + 6;
+    }
+  }
+
   return finalizeFootersAndToBuffer(doc, labels, labels.bankCertificationNote);
 }
 

@@ -12,6 +12,7 @@ import Partnership from '../db/models/Partnership.js';
 import Plot from '../db/models/Plot.js';
 import Sale from '../db/models/Sale.js';
 import SplitRule from '../db/models/SplitRule.js';
+import YieldEstimate from '../db/models/YieldEstimate.js';
 import {
   assertPartnerCycleAccess,
   getAggregateFarmMatch,
@@ -34,6 +35,10 @@ import { postLedgerLines } from './ledger.service.js';
 import { createPeriodLock } from './periodLock.service.js';
 import { assertPlanLimit } from './plan.service.js';
 import { assertNoActivePhiWindow } from './spray.service.js';
+import {
+  recomputeYieldEstimatesForFarm,
+  serializeYieldEstimateDoc
+} from './yieldEstimate.service.js';
 
 export interface CycleCreateInput {
   plot_id: string;
@@ -641,6 +646,11 @@ export async function getCycleDetail(req: Request, cycleId: string) {
     throw new AppError(404, 'NOT_FOUND', 'Cycle not found');
   }
 
+  const persistedYield = await YieldEstimate.findOne({
+    farm_id: doc.farm_id,
+    cycle_id: doc._id
+  }).lean();
+
   const recentActivity = [
     ...doc.recent_expenses,
     ...doc.recent_sales,
@@ -685,7 +695,10 @@ export async function getCycleDetail(req: Request, cycleId: string) {
       last_activity_date: lastActivityDate
     },
     cost_breakdown: doc.cost_breakdown,
-    recent_activity: recentActivity
+    recent_activity: recentActivity,
+    yield_estimate: serializeYieldEstimateDoc(
+      persistedYield as unknown as Record<string, unknown> | null
+    )
   };
 }
 
@@ -775,6 +788,9 @@ export async function createCycle(req: Request, input: CycleCreateInput) {
     notes: input.notes ?? ''
   });
 
+  await cycle.save();
+  await recomputeYieldEstimatesForFarm(farmId);
+
   return {
     created: true,
     cycle: serializeCycleBase(cycle.toObject() as unknown as Record<string, unknown>)
@@ -824,6 +840,9 @@ export async function updateCycle(req: Request, cycleId: string, input: CycleUpd
   assertBatchHarvestDate(cycle.mode, cycle.expected_harvest_date ?? null);
 
   await cycle.save();
+  if (input.area !== undefined) {
+    await recomputeYieldEstimatesForFarm(cycle.farm_id.toString());
+  }
   return serializeCycleBase(cycle.toObject() as unknown as Record<string, unknown>);
 }
 
@@ -924,6 +943,7 @@ export async function closeCycle(req: Request, cycleId: string) {
     cycle.end_date = new Date();
   }
   await cycle.save();
+  await recomputeYieldEstimatesForFarm(cycle.farm_id.toString());
 
   return {
     ...serializeCycleBase(cycle.toObject() as unknown as Record<string, unknown>),

@@ -15,6 +15,7 @@ import { AppError } from '../utils/errors.js';
 import { buildMeta, parsePagination } from '../utils/pagination.js';
 import { assertPlanLimit } from './plan.service.js';
 import { deactivateRecord } from './voidService.js';
+import { recomputeYieldEstimatesForFarm } from './yieldEstimate.service.js';
 
 export interface PlotCreateInput {
   name: string;
@@ -342,6 +343,9 @@ export async function updatePlot(req: Request, plotId: string, input: PlotUpdate
   if (input.notes !== undefined) plot.notes = input.notes;
 
   await plot.save();
+  if (input.area !== undefined || input.area_unit !== undefined) {
+    await recomputeYieldEstimatesForFarm(plot.farm_id.toString());
+  }
   return serializePlot(plot.toObject() as unknown as Record<string, unknown>);
 }
 

@@ -10,7 +10,11 @@ const jobRunSchema = new Schema(
         'expire-requests',
         'overdue-receivables',
         'monthly-summary',
-        'daily-expense-reminder'
+        'daily-expense-reminder',
+        'balance-assert',
+        'anomaly-scan',
+        'forecast-refresh',
+        'yield-refresh'
       ],
       required: true
     },

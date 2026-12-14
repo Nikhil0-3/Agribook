@@ -1,5 +1,13 @@
 import mongoose, { Schema, type InferSchemaType, type Model } from 'mongoose';
 
+const referenceYieldOverrideSchema = new Schema(
+  {
+    crop_key: { type: String, required: true, trim: true, lowercase: true },
+    yield_kg_per_acre: { type: Number, required: true, min: 1 }
+  },
+  { _id: false }
+);
+
 const farmSettingsSchema = new Schema(
   {
     day_hours: { type: Number, default: 8 },
@@ -10,7 +18,8 @@ const farmSettingsSchema = new Schema(
     mandi_transport_paise_per_qtl_km: { type: Number, default: 300, min: 0 },
     road_distance_factor: { type: Number, default: 1.3, min: 1, max: 5 },
     orchard_year_start_month: { type: Number, default: 4, min: 1, max: 12 },
-    expense_approval_threshold_paise: { type: Number, default: 1000000, min: 0 }
+    expense_approval_threshold_paise: { type: Number, default: 1000000, min: 0 },
+    reference_yields: { type: [referenceYieldOverrideSchema], default: [] }
   },
   { _id: false }
 );

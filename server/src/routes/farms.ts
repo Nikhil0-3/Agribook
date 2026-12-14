@@ -51,7 +51,16 @@ const updateFarmSchema = z.object({
       mandi_transport_paise_per_qtl_km: z.coerce.number().int().nonnegative().max(10000).optional(),
       road_distance_factor: z.coerce.number().min(1).max(5).optional(),
       orchard_year_start_month: z.coerce.number().int().min(1).max(12).optional(),
-      expense_approval_threshold_paise: z.coerce.number().int().nonnegative().optional()
+      expense_approval_threshold_paise: z.coerce.number().int().nonnegative().optional(),
+      reference_yields: z
+        .array(
+          z.object({
+            crop_key: z.string().trim().min(1).max(64),
+            yield_kg_per_acre: z.coerce.number().positive().max(200000)
+          })
+        )
+        .max(50)
+        .optional()
     })
     .optional()
 });

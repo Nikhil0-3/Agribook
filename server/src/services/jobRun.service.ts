@@ -8,6 +8,7 @@ import { runMandiSyncAllFarms } from '../jobs/syncMandi.job.js';
 import { runBalanceAssertJob } from '../jobs/balanceAssert.job.js';
 import { runAnomalyScanJob } from '../jobs/anomalyScan.job.js';
 import { runForecastRefreshJob } from '../jobs/forecastRefresh.job.js';
+import { runYieldRefreshJob } from '../jobs/yieldRefresh.job.js';
 import { AppError } from '../utils/errors.js';
 import { expireStaleRequests } from './request.service.js';
 import { sendMonthlyOwnerSummaries } from './notification.service.js';
@@ -21,7 +22,8 @@ export const SUPPORTED_JOBS = [
   'daily-expense-reminder',
   'balance-assert',
   'anomaly-scan',
-  'forecast-refresh'
+  'forecast-refresh',
+  'yield-refresh'
 ] as const;
 
 export type SupportedJobName = (typeof SUPPORTED_JOBS)[number];
@@ -84,6 +86,9 @@ async function defaultExecuteJob(job: SupportedJobName, options: { force?: boole
   }
   if (job === 'forecast-refresh') {
     return runForecastRefreshJob();
+  }
+  if (job === 'yield-refresh') {
+    return runYieldRefreshJob();
   }
   return notifyOverdueReceivables();
 }

@@ -164,6 +164,25 @@ export interface CycleActivityItem {
   tone: 'expense' | 'sale' | 'labour';
 }
 
+export interface YieldEstimateItem {
+  cycle_id: string;
+  crop_key: string;
+  status: 'ready' | 'insufficient_data';
+  source: 'own_history' | 'reference_table' | null;
+  area_acres: number;
+  yield_kg_per_acre: number;
+  history_cycles_count: number;
+  low_kg: number;
+  expected_kg: number;
+  high_kg: number;
+  low_qtl: number;
+  expected_qtl: number;
+  high_qtl: number;
+  basis_line: LocalizedNamesMap;
+  computed_at: string;
+  reason?: string;
+}
+
 export interface CycleDetail extends CycleListItem {
   plot_village: string | null;
   crop_names: LocalizedNamesMap | null;
@@ -172,6 +191,7 @@ export interface CycleDetail extends CycleListItem {
   summary: CycleSummary;
   cost_breakdown: CostBreakdownItem[];
   recent_activity: CycleActivityItem[];
+  yield_estimate?: YieldEstimateItem | null;
 }
 
 export interface PlotFormInput {

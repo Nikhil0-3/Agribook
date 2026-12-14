@@ -319,6 +319,29 @@ export default function CycleDetail() {
         }
       />
 
+      {cycle.yield_estimate?.status === 'ready' ? (
+        <div
+          data-testid="cycle-yield-header-line"
+          className="rounded-lg border border-brand-200 bg-brand-50/70 px-3 py-2 text-sm text-ink-900 flex flex-wrap items-center gap-x-2 gap-y-0.5"
+        >
+          <Sprout className="w-4 h-4 text-brand-700 shrink-0" aria-hidden="true" />
+          <span className="font-semibold tabular-nums">
+            {t('cycleDetail.yieldEstimateHeader', {
+              low: formatNumber(cycle.yield_estimate.low_kg),
+              high: formatNumber(cycle.yield_estimate.high_kg),
+              lowQtl: formatNumber(cycle.yield_estimate.low_qtl, { maximumFractionDigits: 1 }),
+              highQtl: formatNumber(cycle.yield_estimate.high_qtl, { maximumFractionDigits: 1 })
+            })}
+          </span>
+          <span className="text-xs text-ink-600">
+            —{' '}
+            {cycle.yield_estimate.basis_line[
+              i18n.language === 'mr' || i18n.language === 'hi' ? i18n.language : 'en'
+            ] || cycle.yield_estimate.basis_line.en}
+          </span>
+        </div>
+      ) : null}
+
       {closeBlockerMsg ? (
         <Card className="border-red-600/30 bg-red-50 text-red-600 text-sm font-medium">
           {closeBlockerMsg}
@@ -357,6 +380,66 @@ export default function CycleDetail() {
 
       {effectiveTab === 'overview' ? (
         <div className="space-y-6">
+          {cycle.yield_estimate?.status === 'ready' ? (
+            <SectionCard
+              title={t('cycleDetail.yieldEstimateCardTitle')}
+              action={
+                <Badge tone={cycle.yield_estimate.source === 'own_history' ? 'success' : 'info'}>
+                  {cycle.yield_estimate.source === 'own_history'
+                    ? t('cycleDetail.yieldSourceHistory')
+                    : t('cycleDetail.yieldSourceReference')}
+                </Badge>
+              }
+            >
+              <div data-testid="cycle-yield-card" className="space-y-3">
+                <div className="grid grid-cols-3 gap-2 sm:gap-4">
+                  <div className="rounded-xl bg-sand-50 border border-border p-3">
+                    <div className="text-xs text-ink-600">{t('cycleDetail.yieldLow')} (-15%)</div>
+                    <div className="text-base sm:text-lg font-bold text-ink-900 tabular-nums mt-0.5">
+                      {formatNumber(cycle.yield_estimate.low_kg)} {t('cycleDetail.yieldUnitKg')}
+                    </div>
+                    <div className="text-xs text-ink-600 tabular-nums">
+                      {formatNumber(cycle.yield_estimate.low_qtl, { maximumFractionDigits: 1 })}{' '}
+                      {t('cycleDetail.yieldUnitQtl')}
+                    </div>
+                  </div>
+                  <div className="rounded-xl bg-brand-50/70 border border-brand-200 p-3">
+                    <div className="text-xs font-medium text-brand-800">
+                      {t('cycleDetail.yieldExpected')}
+                    </div>
+                    <div className="text-base sm:text-lg font-bold text-brand-900 tabular-nums mt-0.5">
+                      {formatNumber(cycle.yield_estimate.expected_kg)} {t('cycleDetail.yieldUnitKg')}
+                    </div>
+                    <div className="text-xs text-brand-800 tabular-nums">
+                      {formatNumber(cycle.yield_estimate.expected_qtl, {
+                        maximumFractionDigits: 1
+                      })}{' '}
+                      {t('cycleDetail.yieldUnitQtl')}
+                    </div>
+                  </div>
+                  <div className="rounded-xl bg-sand-50 border border-border p-3">
+                    <div className="text-xs text-ink-600">{t('cycleDetail.yieldHigh')} (+15%)</div>
+                    <div className="text-base sm:text-lg font-bold text-ink-900 tabular-nums mt-0.5">
+                      {formatNumber(cycle.yield_estimate.high_kg)} {t('cycleDetail.yieldUnitKg')}
+                    </div>
+                    <div className="text-xs text-ink-600 tabular-nums">
+                      {formatNumber(cycle.yield_estimate.high_qtl, { maximumFractionDigits: 1 })}{' '}
+                      {t('cycleDetail.yieldUnitQtl')}
+                    </div>
+                  </div>
+                </div>
+                <p
+                  data-testid="cycle-yield-basis-line"
+                  className="text-xs sm:text-sm text-ink-700 font-medium"
+                >
+                  {cycle.yield_estimate.basis_line[
+                    i18n.language === 'mr' || i18n.language === 'hi' ? i18n.language : 'en'
+                  ] || cycle.yield_estimate.basis_line.en}
+                </p>
+              </div>
+            </SectionCard>
+          ) : null}
+
           <div
             className={`grid grid-cols-2 gap-4 ${
               cycle.has_partnership ? 'lg:grid-cols-5' : 'lg:grid-cols-4'

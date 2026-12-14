@@ -26,6 +26,11 @@ import { createXlsxBuffer, type XlsxCellValue } from '../utils/xlsx.js';
 import { createZipBuffer } from '../utils/zip.js';
 import { escapeCsvCell, formatAuditRowsAsCsv, recordAudit } from './auditService.js';
 import { assertOwnerFarmCountLimit, assertPlanLimit } from './plan.service.js';
+import {
+  mergeFarmReferenceYields,
+  recomputeYieldEstimatesForFarm
+} from './yieldEstimate.service.js';
+import { normalizeYieldCropKey } from '../config/yieldDefaults.js';
 
 export const createFarmSchema = z.object({
   farmName: z.string().trim().min(1, 'Farm name is required'),
@@ -213,13 +218,20 @@ export interface FarmUpdateInput {
     road_distance_factor?: number;
     orchard_year_start_month?: number;
     expense_approval_threshold_paise?: number;
+    reference_yields?: Array<{ crop_key: string; yield_kg_per_acre: number }>;
   };
 }
 
 function serializeFarm(farm: Record<string, unknown>) {
+  const settings = (farm.settings as Record<string, unknown> | undefined) ?? {};
+  const mergedRef = mergeFarmReferenceYields(
+    settings.reference_yields as Array<{ crop_key: string; yield_kg_per_acre: number }> | undefined
+  );
   return {
     ...farm,
-    id: String(farm._id)
+    id: String(farm._id),
+    reference_yield_rows: mergedRef.rows,
+    reference_yield_disclaimer: mergedRef.disclaimer
   };
 }
 
@@ -294,9 +306,30 @@ export async function updateCurrentFarm(req: Request, input: FarmUpdateInput) {
         input.settings.expense_approval_threshold_paise;
     }
     farm.settings = currentSettings;
+    if (input.settings.reference_yields !== undefined) {
+      const deduped = new Map<string, number>();
+      for (const item of input.settings.reference_yields) {
+        const key = normalizeYieldCropKey(item.crop_key);
+        if (!key) continue;
+        const val = Math.round(Number(item.yield_kg_per_acre));
+        if (Number.isFinite(val) && val > 0) {
+          deduped.set(key, val);
+        }
+      }
+      farm.set(
+        'settings.reference_yields',
+        Array.from(deduped.entries()).map(([crop_key, yield_kg_per_acre]) => ({
+          crop_key,
+          yield_kg_per_acre
+        }))
+      );
+    }
   }
 
   await farm.save();
+  if (input.settings?.reference_yields !== undefined && scope.farmId) {
+    await recomputeYieldEstimatesForFarm(scope.farmId);
+  }
   return serializeFarm(farm.toObject() as unknown as Record<string, unknown>);
 }
 

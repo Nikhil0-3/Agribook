@@ -1224,7 +1224,38 @@ export function renderBankIncomePrintHtml(
              formatPdfMoney(report.totals.total_cost_paise, lang, englishNumerals)
            ]
          )}`
-      : ''
+      : '',
+    (() => {
+      const readyYields = report.cycles.filter((c) => c.yield_estimate?.status === 'ready');
+      if (readyYields.length === 0) return '';
+      const heading =
+        lang === 'mr'
+          ? 'अंदाजित काढणी उत्पन्न (फक्त सूचक अंदाज)'
+          : lang === 'hi'
+            ? 'अनुमानित उपज (केवल संकेतक अनुमान)'
+            : 'Estimated harvest (Indicative estimate)';
+      const itemsHtml = readyYields
+        .map((c) => {
+          const est = c.yield_estimate!;
+          const cropTitle = `${pickLocalizedName(c.crop_names, lang, c.crop_name)} (${c.plot_name})`;
+          const rangeText = `${formatLocaleNumber(est.low_kg, lang, englishNumerals)}–${formatLocaleNumber(
+            est.high_kg,
+            lang,
+            englishNumerals
+          )} kg (${formatLocaleNumber(est.low_qtl, lang, englishNumerals)}–${formatLocaleNumber(
+            est.high_qtl,
+            lang,
+            englishNumerals
+          )} qtl)`;
+          const basisText = est.basis_line[lang] || est.basis_line.en;
+          return `<div style="padding:8px 10px;border:1px solid #E8E0D2;border-radius:6px;margin-bottom:6px;">
+            <div style="font-weight:600;color:#10201A;">${escapeHtml(cropTitle)}: ${escapeHtml(rangeText)}</div>
+            <div style="font-size:12px;color:#55655C;margin-top:2px;">${escapeHtml(basisText)}</div>
+          </div>`;
+        })
+        .join('');
+      return `<h2>${escapeHtml(heading)}</h2>${itemsHtml}`;
+    })()
   ].join('\n');
 
   return wrapPrintDocument({
