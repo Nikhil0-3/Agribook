@@ -404,7 +404,9 @@ function PartnershipLedgerView({ statement, cycleId, isSettled }: PartnershipLed
                   <div className="text-caption text-ink-500">
                     {formatDate(s.settled_at)}
                     {s.note ? ` • ${s.note}` : ''}
-                    {` • Rem: ${formatINR(Math.abs(s.balance_after_paise))}`}
+                    {s.settlement_status === 'pending'
+                      ? ` • ${t('statement.proposedAwaitingConfirmation')}`
+                      : ` • Rem: ${formatINR(Math.abs(s.balance_after_paise))}`}
                   </div>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">

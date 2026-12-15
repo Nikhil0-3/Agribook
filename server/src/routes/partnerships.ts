@@ -6,6 +6,7 @@ import ExpenseCategory from '../db/models/ExpenseCategory.js';
 import { resolveWriteFarmId, getScope } from '../db/scope.js';
 import { authenticate, authorize, requireCapability } from '../middleware/auth.js';
 import { webAuthnLimiter } from '../middleware/rateLimit.js';
+import { AppError } from '../utils/errors.js';
 import {
   createWebAuthnSettlementConfirmationOptions,
   verifyWebAuthnSettlementAssertion
@@ -336,6 +337,13 @@ router.post(
   webAuthnLimiter,
   asyncHandler(async (req, res) => {
     const scope = getScope(req);
+    if (scope.role !== 'partner') {
+      throw new AppError(
+        403,
+        'FORBIDDEN',
+        'Only the named partner can confirm this settlement. Owners cannot confirm on the partner\'s behalf.'
+      );
+    }
     const options = await createWebAuthnSettlementConfirmationOptions(
       String(req.params.id ?? ''),
       scope.userId,
@@ -357,6 +365,13 @@ router.post(
   webAuthnLimiter,
   asyncHandler(async (req, res) => {
     const scope = getScope(req);
+    if (scope.role !== 'partner') {
+      throw new AppError(
+        403,
+        'FORBIDDEN',
+        'Only the named partner can confirm this settlement. Owners cannot confirm on the partner\'s behalf.'
+      );
+    }
     const body = confirmSettlementSchema.parse(req.body ?? {});
     if (!body.webauthn_response) {
       await confirmPartnershipSettlement(String(req.params.id ?? ''), { method: 'session' }, {

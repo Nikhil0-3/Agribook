@@ -26,6 +26,7 @@ import {
 } from '../../api/partnerships';
 import { useCapability } from '../../hooks/useCapability';
 import { formatDate, formatPercent } from '../../lib/format';
+import { formatINR } from '../../lib/money';
 import {
   Badge,
   BalanceChip,
@@ -134,9 +135,26 @@ function PartnerCard({
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
-          <BalanceChip amountPaise={0} />
+          <BalanceChip amountPaise={partnership.balance_paise ?? 0} />
         </div>
       </div>
+
+      {partnership.settlement_status === 'pending' ? (() => {
+        const pendingEntry = partnership.settlements?.find(
+          (s) => s.settlement_status === 'pending'
+        );
+        if (!pendingEntry) return null;
+        return (
+          <div className="rounded-[10px] border border-amber-600/30 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-800">
+            {t('statement.proposedSettlementNotice', {
+              amount: formatINR(pendingEntry.amount_paise),
+              date: formatDate(
+                partnership.settlement_proposed_at ?? pendingEntry.settled_at
+              )
+            })}
+          </div>
+        );
+      })() : null}
 
       {detail ? (
         <FairnessPanel

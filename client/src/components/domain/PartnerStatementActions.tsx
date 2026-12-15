@@ -126,7 +126,7 @@ export function PartnerStatementActions({ statement }: PartnerStatementActionsPr
                   </span>
                 </Badge>
               ) : (
-                <Badge tone="warning">{t('statement.awaitingPartnerConfirmation')}</Badge>
+                <Badge tone="warning">{t('statement.proposedAwaitingConfirmation')}</Badge>
               )}
             </div>
 

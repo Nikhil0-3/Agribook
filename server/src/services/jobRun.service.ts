@@ -10,6 +10,7 @@ import { runAnomalyScanJob } from '../jobs/anomalyScan.job.js';
 import { runForecastRefreshJob } from '../jobs/forecastRefresh.job.js';
 import { runYieldRefreshJob } from '../jobs/yieldRefresh.job.js';
 import { AppError } from '../utils/errors.js';
+import { notifyExpiredPendingSettlements } from './ledger.service.js';
 import { expireStaleRequests } from './request.service.js';
 import { sendMonthlyOwnerSummaries } from './notification.service.js';
 
@@ -70,7 +71,14 @@ async function defaultExecuteJob(job: SupportedJobName, options: { force?: boole
     return runMandiRetentionJob();
   }
   if (job === 'expire-requests') {
-    return expireStaleRequests();
+    const [requestsRes, settlementRes] = await Promise.all([
+      expireStaleRequests(),
+      notifyExpiredPendingSettlements()
+    ]);
+    return {
+      ...requestsRes,
+      pending_settlements_notified: settlementRes.notified_count
+    };
   }
   if (job === 'monthly-summary') {
     return sendMonthlyOwnerSummaries();

@@ -302,6 +302,24 @@ export default function PartnerStatement() {
                 {partnership.settlement_note ? ` (${partnership.settlement_note})` : ''}
               </div>
             ) : null}
+            {partnership.settlement_status === 'pending'
+              ? (() => {
+                  const pendingEntry = partnership.settlements?.find(
+                    (s) => s.settlement_status === 'pending'
+                  );
+                  if (!pendingEntry) return null;
+                  return (
+                    <div className="text-sm font-medium text-amber-800">
+                      {t('statement.proposedSettlementNotice', {
+                        amount: formatINR(pendingEntry.amount_paise),
+                        date: formatDate(
+                          partnership.settlement_proposed_at ?? pendingEntry.settled_at
+                        )
+                      })}
+                    </div>
+                  );
+                })()
+              : null}
           </div>
 
           <div className="grid grid-cols-2 gap-8 pt-10 text-sm text-ink-700">

@@ -44,6 +44,7 @@ const partnershipSchema = new Schema(
     },
     settlement_proposed_at: { type: Date, default: null },
     settlement_dispute_deadline_at: { type: Date, default: null },
+    settlement_expired_notified_at: { type: Date, default: null },
     settlement_dispute_reason: { type: String, default: '' },
     settlement_disputed_at: { type: Date, default: null },
     settlement_disputed_by: { type: Schema.Types.ObjectId, ref: 'User', default: null },

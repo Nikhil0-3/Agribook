@@ -429,11 +429,12 @@ export async function renderPartnerStatementPrintHtml(
   const closingText = toLocaleDigits(rawClosingText, lang, englishNumerals);
   const ownerAtLabel = formatPdfDateTime(report.partnership.owner_attested_at, lang, englishNumerals);
   const partnerAtLabel = formatPdfDateTime(report.partnership.partner_attested_at, lang, englishNumerals);
+  const hasPendingSettlement = report.partnership.settlement_status === 'pending';
   const methodSummaryParts = [
-    report.partnership.owner_attested_method
+    !hasPendingSettlement && report.partnership.owner_attested_method
       ? `${labels.farmerShareLabel}: ${report.partnership.owner_attested_method}${ownerAtLabel ? ` (${ownerAtLabel})` : ''}`
       : '',
-    report.partnership.partner_attested_method
+    !hasPendingSettlement && report.partnership.partner_attested_method
       ? `${labels.partnerShareLabel}: ${report.partnership.partner_attested_method}${partnerAtLabel ? ` (${partnerAtLabel})` : ''}`
       : ''
   ].filter(Boolean);
@@ -443,7 +444,13 @@ export async function renderPartnerStatementPrintHtml(
       ? `${labels.attestedBothPartiesLabel}${methodSuffix}`
       : report.partnership.settlement_status === 'disputed'
         ? `${labels.disputedSettlementLabel}: ${report.partnership.settlement_dispute_reason}${methodSuffix}`
-        : `${labels.awaitingPartnerConfirmationLabel}${methodSuffix}`;
+        : hasPendingSettlement
+          ? labels.proposedAwaitingConfirmationLabel
+          : `${labels.awaitingPartnerConfirmationLabel}${methodSuffix}`;
+  const pendingProposalLine =
+    hasPendingSettlement && report.partnership.pending_settlement
+      ? `Settlement of ${formatPdfMoney(report.partnership.pending_settlement.amount_paise, lang, englishNumerals)} proposed on ${formatPdfDate(report.partnership.pending_settlement.proposed_at, lang, englishNumerals)} - awaiting your confirmation`
+      : '';
   const integrityLine = report.integrity.ok
     ? `Integrity: ${report.integrity.verified_count} entries verified, chain intact | Head: ${report.integrity.head_hash}`
     : `Integrity alert: chain broken at entry ${(report.integrity.broken_entry?.index ?? 0) + 1}`;
@@ -491,6 +498,7 @@ export async function renderPartnerStatementPrintHtml(
       <div class="callout-label">${escapeHtml(labels.closingStatementLabel)}</div>
       <div>${escapeHtml(closingText)}</div>
       <div style="margin-top:6px;font-size:12px;color:${report.balance_paise < 0 ? '#A8492B' : '#1F5B3A'};">${escapeHtml(attestationLine)}</div>
+      ${pendingProposalLine ? `<div style="margin-top:4px;font-size:11px;color:#55655C;">${escapeHtml(pendingProposalLine)}</div>` : ''}
     </div>`,
     `<div class="qr-verify-box">
       ${qrSvg}
@@ -1088,7 +1096,9 @@ export function renderSettlementReceiptPrintHtml(
       ? labels.attestedBothPartiesLabel
       : receipt.settlement_status === 'disputed'
         ? labels.disputedSettlementLabel
-        : labels.awaitingPartnerConfirmationLabel;
+        : receipt.settlement_status === 'pending'
+          ? labels.proposedAwaitingConfirmationLabel
+          : labels.awaitingPartnerConfirmationLabel;
 
   const rawDirectionText =
     lang === 'mr'
@@ -1119,7 +1129,13 @@ export function renderSettlementReceiptPrintHtml(
         labels.colDate
       }: ${formatPdfDate(receipt.settled_at, lang, englishNumerals)}`
     }),
-    `<div class="callout ${isReversedDir ? 'negative' : 'ok'}">
+    `<div class="callout ${
+      receipt.settlement_status === 'pending'
+        ? 'warn'
+        : isReversedDir
+          ? 'negative'
+          : 'ok'
+    }">
       <div class="callout-label">${escapeHtml(labels.amountFiguresLabel)}</div>
       <div style="font-size:20px;font-weight:700;">${escapeHtml(
         formatPdfMoney(receipt.amount_paise, lang, englishNumerals)

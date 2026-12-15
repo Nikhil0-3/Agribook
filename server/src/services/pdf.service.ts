@@ -847,24 +847,28 @@ export async function generatePartnerStatementPdfBuffer(
   }
 
   const isNegative = report.balance_paise < 0;
-  doc.rect(MARGIN_PT, y, CONTENT_WIDTH - 80, 62).fill(isNegative ? '#FDF1EE' : '#F4EFE6');
+  const hasPendingSettlement = report.partnership.settlement_status === 'pending';
+  const hasAttestedSettlement = report.partnership.settlement_status === 'attested';
+  const boxHeight = hasPendingSettlement && report.partnership.pending_settlement ? 74 : 62;
+  doc.rect(MARGIN_PT, y, CONTENT_WIDTH - 80, boxHeight).fill(isNegative ? '#FDF1EE' : '#F4EFE6');
   const closingText = lang === 'mr' ? report.summary_sentence_mr : report.summary_sentence;
   const ownerAtLabel = formatPdfDateTime(report.partnership.owner_attested_at, lang);
   const partnerAtLabel = formatPdfDateTime(report.partnership.partner_attested_at, lang);
   const methodSummaryParts = [
-    report.partnership.owner_attested_method
+    !hasPendingSettlement && report.partnership.owner_attested_method
       ? `${labels.farmerShareLabel}: ${report.partnership.owner_attested_method}${ownerAtLabel ? ` (${ownerAtLabel})` : ''}`
       : '',
-    report.partnership.partner_attested_method
+    !hasPendingSettlement && report.partnership.partner_attested_method
       ? `${labels.partnerShareLabel}: ${report.partnership.partner_attested_method}${partnerAtLabel ? ` (${partnerAtLabel})` : ''}`
       : ''
   ].filter(Boolean);
   const methodSuffix = methodSummaryParts.length > 0 ? ` (${methodSummaryParts.join(' | ')})` : '';
-  const attestationLine =
-    report.partnership.settlement_status === 'attested'
-      ? `${labels.attestedBothPartiesLabel}${methodSuffix}`
-      : report.partnership.settlement_status === 'disputed'
-        ? `${labels.disputedSettlementLabel}: ${report.partnership.settlement_dispute_reason}${methodSuffix}`
+  const attestationLine = hasAttestedSettlement
+    ? `${labels.attestedBothPartiesLabel}${methodSuffix}`
+    : report.partnership.settlement_status === 'disputed'
+      ? `${labels.disputedSettlementLabel}: ${report.partnership.settlement_dispute_reason}${methodSuffix}`
+      : hasPendingSettlement
+        ? labels.proposedAwaitingConfirmationLabel
         : `${labels.awaitingPartnerConfirmationLabel}${methodSuffix}`;
 
   drawMixedText(doc, labels.closingStatementLabel, MARGIN_PT + 10, y + 7, {
@@ -881,9 +885,18 @@ export async function generatePartnerStatementPdfBuffer(
   drawMixedText(doc, attestationLine, MARGIN_PT + 10, y + 38, {
     size: 7.8,
     bold: true,
-    color: report.partnership.settlement_status === 'attested' ? '#1F5B3A' : '#A8492B',
+    color: hasAttestedSettlement ? '#1F5B3A' : '#A8492B',
     width: CONTENT_WIDTH - 100
   });
+  if (hasPendingSettlement && report.partnership.pending_settlement) {
+    const ps = report.partnership.pending_settlement;
+    const proposedMsg = `Settlement of ${formatPdfMoney(ps.amount_paise, lang)} proposed on ${formatPdfDate(ps.proposed_at)} - awaiting your confirmation`;
+    drawMixedText(doc, proposedMsg, MARGIN_PT + 10, y + 52, {
+      size: 7.5,
+      color: '#55655C',
+      width: CONTENT_WIDTH - 100
+    });
+  }
 
   const verifyUrl = buildStatementVerifyUrl(report.integrity.head_hash);
   const qrPng = await generateQrPngBuffer(verifyUrl);
@@ -1432,7 +1445,9 @@ export async function generateSettlementReceiptPdfBuffer(
       ? labels.attestedBothPartiesLabel
       : receipt.settlement_status === 'disputed'
         ? labels.disputedSettlementLabel
-        : labels.awaitingPartnerConfirmationLabel;
+        : receipt.settlement_status === 'pending'
+          ? labels.proposedAwaitingConfirmationLabel
+          : labels.awaitingPartnerConfirmationLabel;
 
   const directionSummary =
     receipt.direction === 'partner_pays_farmer'

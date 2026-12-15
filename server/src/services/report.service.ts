@@ -575,8 +575,15 @@ export interface PartnerStatementReport {
     settled_paise: number;
     settlement_note: string;
     settlement_status: '' | 'pending' | 'attested' | 'disputed';
+    settlement_proposed_at: Date | null;
     settlement_dispute_deadline_at: Date | null;
     settlement_dispute_reason: string;
+    pending_settlement: {
+      amount_paise: number;
+      proposed_at: Date;
+      mode: string;
+      note: string;
+    } | null;
     owner_attested_at: Date | null;
     owner_attested_by: string | null;
     owner_attested_method: string;
@@ -633,8 +640,16 @@ interface PartnerStmtAggDoc {
   settled_paise: number;
   settlement_note: string;
   settlement_status?: '' | 'pending' | 'attested' | 'disputed';
+  settlement_proposed_at?: Date | null;
   settlement_dispute_deadline_at?: Date | null;
   settlement_dispute_reason?: string;
+  settlements?: Array<{
+    amount_paise: number;
+    mode: string;
+    settled_at: Date;
+    note?: string;
+    settlement_status: string;
+  }>;
   owner_attested_at?: Date | null;
   owner_attested_by?: mongoose.Types.ObjectId | null;
   owner_attested_method?: string;
@@ -828,8 +843,21 @@ export async function partnerStatement(
       settled_paise: doc.settled_paise ?? 0,
       settlement_note: doc.settlement_note ?? '',
       settlement_status: doc.settlement_status ?? '',
+      settlement_proposed_at: doc.settlement_proposed_at ?? null,
       settlement_dispute_deadline_at: doc.settlement_dispute_deadline_at ?? null,
       settlement_dispute_reason: doc.settlement_dispute_reason ?? '',
+      pending_settlement: (() => {
+        const pendingEntry = (doc.settlements ?? []).find(
+          (s) => s.settlement_status === 'pending' && s.amount_paise > 0
+        );
+        if (!pendingEntry) return null;
+        return {
+          amount_paise: pendingEntry.amount_paise,
+          proposed_at: doc.settlement_proposed_at ?? pendingEntry.settled_at,
+          mode: pendingEntry.mode,
+          note: pendingEntry.note ?? ''
+        };
+      })(),
       owner_attested_at: doc.owner_attested_at ?? null,
       owner_attested_by: doc.owner_attested_by ? doc.owner_attested_by.toString() : null,
       owner_attested_method: doc.owner_attested_method ?? '',

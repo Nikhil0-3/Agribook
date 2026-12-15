@@ -15,7 +15,12 @@ import Sale from '../db/models/Sale.js';
 import SplitRule from '../db/models/SplitRule.js';
 import User from '../db/models/User.js';
 import { createExpense, reverseExpense, updateExpense, voidExpense } from './expense.service.js';
-import { getLedger, recordManualLedgerTransaction, settlePartnership } from './ledger.service.js';
+import {
+  confirmPartnershipSettlement,
+  getLedger,
+  recordManualLedgerTransaction,
+  settlePartnership
+} from './ledger.service.js';
 import { createSaleWithLedger } from './sale.service.js';
 
 describe('expense & partner ledger accounting engine (real test DB)', () => {
@@ -472,8 +477,8 @@ describe('expense & partner ledger accounting engine (real test DB)', () => {
     expect(partnerProfit).toBe(7_250_000);
     expect(farmerProfit).toBe(8_650_000);
 
-    // Settle and assert total debits == total credits (balance 0)
-    const settledStatement = await settlePartnership(
+    // Propose settlement (balance stays unchanged until partner confirms), then partner confirms with WebAuthn
+    const proposedStatement = await settlePartnership(
       partnershipId,
       {
         amountPaise: ledgerBeforeSettle.balance_paise,
@@ -482,6 +487,13 @@ describe('expense & partner ledger accounting engine (real test DB)', () => {
         note: 'Final season settlement'
       },
       actor
+    );
+    expect(proposedStatement.balance_paise).toBe(ledgerBeforeSettle.balance_paise);
+    expect(proposedStatement.partnership.status).toBe('active');
+    const settledStatement = await confirmPartnershipSettlement(
+      partnershipId,
+      { method: 'webauthn' },
+      { farmId, userId: partnerId, role: 'partner' }
     );
     expect(settledStatement.balance_paise).toBe(0);
     expect(settledStatement.total_credit_paise - settledStatement.total_debit_paise).toBe(0);

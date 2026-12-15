@@ -24,6 +24,7 @@ import {
   buildReversalLines,
   buildSaleLedgerLines,
   computePartnerLedgerEntryHash,
+  confirmPartnershipSettlement,
   recordManualLedgerTransaction,
   recordPartnerAdvance,
   settlePartnership,
@@ -812,6 +813,13 @@ describe('ledger property-based invariants', () => {
       { amountPaise: 50_000, mode: 'cash', date: '2026-06-10', note: 'Repay settle', method: 'session' },
       { farmId, userId: farmerId }
     );
+    const afterConfirmTx = await confirmPartnershipSettlement(
+      spId,
+      { method: 'webauthn' },
+      { farmId, userId: partnerId, role: 'partner' }
+    );
+    expect(afterConfirmTx.balance_paise).toBe(0);
+    expect(afterConfirmTx.partnership.status).toBe('closed');
     const chainCheck = await verifyPartnerLedgerChain(spId, { farmId });
     expect(chainCheck.ok).toBe(true);
   }, 180_000);

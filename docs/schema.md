@@ -171,6 +171,7 @@ Generated from Mongoose models in `server/src/db/models/`. Every collection uses
 | `settlement_status` | String | enum: ["", pending, attested, disputed]; default: "" |
 | `settlement_proposed_at` | Date | default: null |
 | `settlement_dispute_deadline_at` | Date | default: null |
+| `settlement_expired_notified_at` | Date | default: null |
 | `settlement_dispute_reason` | String | default: "" |
 | `settlement_disputed_at` | Date | default: null |
 | `settlement_disputed_by` | ObjectId | ref: User; default: null |

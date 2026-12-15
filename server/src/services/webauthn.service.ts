@@ -574,11 +574,7 @@ export async function createWebAuthnSettlementConfirmationOptions(
   if (partnership.partner_user_id.toString() !== userId) {
     throw new AppError(403, 'FORBIDDEN', 'Only the named partner can attest this settlement');
   }
-  if (
-    partnership.settlement_status !== 'pending' &&
-    partnership.settled_at === null &&
-    partnership.settled_paise <= 0
-  ) {
+  if (partnership.settlement_status !== 'pending') {
     throw new AppError(409, 'NO_PENDING_SETTLEMENT', 'No proposed settlement is awaiting confirmation');
   }
 

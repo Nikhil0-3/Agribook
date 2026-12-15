@@ -663,7 +663,7 @@ export async function getLedger(
       settled_at: partnership.settled_at ?? null,
       settled_paise: partnership.settled_paise,
       settlement_note: partnership.settlement_note,
-      balance_paise: partnership.balance_paise ?? computed.balance_paise,
+      balance_paise: computed.balance_paise,
       settlement_status: partnership.settlement_status ?? '',
       settlement_proposed_at: partnership.settlement_proposed_at ?? null,
       settlement_dispute_deadline_at: partnership.settlement_dispute_deadline_at ?? null,
@@ -829,7 +829,7 @@ export async function getCycleLedgers(
         settled_at: partnership.settled_at ?? null,
         settled_paise: partnership.settled_paise,
         settlement_note: partnership.settlement_note,
-        balance_paise: partnership.balance_paise ?? computed.balance_paise,
+        balance_paise: computed.balance_paise,
         settlement_status: partnership.settlement_status ?? '',
         settlement_proposed_at: partnership.settlement_proposed_at ?? null,
         settlement_dispute_deadline_at: partnership.settlement_dispute_deadline_at ?? null,
@@ -1149,48 +1149,20 @@ export async function settlePartnership(
       );
     }
 
-    if (input.amountPaise > 0) {
-      // Positive balance: farmer pays partner (debit). Negative balance: partner pays farmer (credit).
-      const farmerPays = currentBalance >= 0;
-      const narrationParts = [
-        farmerPays
-          ? `Settlement paid to ${partnership.partner_name}`
-          : `Settlement received from ${partnership.partner_name}`,
-        `(${input.mode.toUpperCase()})`,
-        input.note?.trim() ? `- ${input.note.trim()}` : ''
-      ].filter(Boolean);
-
-      await postLedgerLines(
-        partnership._id.toString(),
-        [
-          {
-            farm_id: partnership.farm_id,
-            partnership_id: partnership._id,
-            entry_date: settleDate,
-            type: 'settlement',
-            ref_type: 'settlement',
-            ref_id: partnership._id,
-            debit_paise: farmerPays ? input.amountPaise : 0,
-            credit_paise: farmerPays ? 0 : input.amountPaise,
-            narration: narrationParts.join(' '),
-            created_by: actor.userId,
-            is_reversal: false
-          }
-        ],
-        session
-      );
-    }
-
     const now = new Date();
     const isFullSettlement = input.amountPaise === maxSettlePaise;
-    const balanceAfterPaise =
-      currentBalance >= 0
-        ? currentBalance - input.amountPaise
-        : currentBalance + input.amountPaise;
+    const resolvedOwnerMethod =
+      input.method === 'webauthn' || input.method === 'otp' ? input.method : 'session';
 
+    // Propose only: do NOT post ledger lines, increment settled_paise, close partnership, or reduce balance_paise.
+    // Replace any superseded prior unconfirmed pending proposal so only one proposal awaits confirmation.
+    const existingSettlements = partnership.settlements ?? [];
+    for (let i = existingSettlements.length - 1; i >= 0; i--) {
+      if (existingSettlements[i]?.settlement_status === 'pending') {
+        existingSettlements.splice(i, 1);
+      }
+    }
     if (input.amountPaise > 0) {
-      const ownerMethod =
-        input.method === 'webauthn' || input.method === 'otp' ? input.method : 'session';
       partnership.settlements.push({
         amount_paise: input.amountPaise,
         mode: input.mode,
@@ -1198,28 +1170,22 @@ export async function settlePartnership(
         note: input.note?.trim() ?? '',
         recorded_by: new mongoose.Types.ObjectId(actor.userId),
         balance_before_paise: currentBalance,
-        balance_after_paise: balanceAfterPaise,
+        balance_after_paise: currentBalance,
         settlement_status: 'pending',
         owner_attested_at: now,
-        owner_attested_method: ownerMethod,
+        owner_attested_method: resolvedOwnerMethod,
         partner_attested_at: null,
         partner_attested_method: ''
       });
     }
-    if (isFullSettlement) {
-      partnership.status = 'closed';
-      partnership.end_date = settleDate;
-      partnership.settled_at = settleDate;
-    }
-    const resolvedOwnerMethod =
-      input.method === 'webauthn' || input.method === 'otp' ? input.method : 'session';
-    partnership.settled_paise = (partnership.settled_paise ?? 0) + input.amountPaise;
+
     partnership.settlement_note = input.note?.trim() ?? '';
     partnership.settlement_status = 'pending';
     partnership.settlement_proposed_at = now;
     partnership.settlement_dispute_deadline_at = new Date(
       now.getTime() + SETTLEMENT_DISPUTE_WINDOW_MS
     );
+    partnership.settlement_expired_notified_at = null;
     partnership.settlement_dispute_reason = '';
     partnership.settlement_disputed_at = null;
     partnership.settlement_disputed_by = null;
@@ -1235,7 +1201,7 @@ export async function settlePartnership(
       farmIdStr: txFarmIdStr,
       partnershipObjId: partnership._id.toString(),
       partnerUserId: partnership.partner_user_id.toString(),
-      totalSettledPaise: partnership.settled_paise,
+      totalSettledPaise: partnership.settled_paise ?? 0,
       settlementNote: partnership.settlement_note,
       isFullSettlement,
       maxSettlePaise
@@ -1249,8 +1215,8 @@ export async function settlePartnership(
     entity: 'partnerships',
     entityId: txData.partnershipObjId,
     after: {
-      settled_paise: input.amountPaise,
-      total_settled_paise: txData.totalSettledPaise,
+      proposed_paise: input.amountPaise,
+      settled_paise: txData.totalSettledPaise,
       partial: !txData.isFullSettlement,
       mode: input.mode,
       date: settleDate,
@@ -1262,10 +1228,8 @@ export async function settlePartnership(
   await notify(txData.partnerUserId, {
     farmId: txData.farmIdStr,
     type: 'settlement_ready',
-    title: txData.isFullSettlement ? 'Settlement ready to sign' : 'Partial settlement recorded',
-    body: txData.isFullSettlement
-      ? `Settlement statement (${formatRupeesFromPaise(input.amountPaise)}) is ready for your confirmation.`
-      : `Partial settlement (${formatRupeesFromPaise(input.amountPaise)}) recorded. Remaining balance: ${formatRupeesFromPaise(txData.maxSettlePaise - input.amountPaise)}.`,
+    title: 'Settlement proposed — awaiting your confirmation',
+    body: `Settlement of ${formatRupeesFromPaise(input.amountPaise)} proposed on ${input.date} - awaiting your confirmation`,
     link: `/statements/partner/${txData.partnershipObjId}`
   });
 
@@ -1280,21 +1244,14 @@ export async function confirmPartnershipSettlement(
   if (!mongoose.Types.ObjectId.isValid(partnershipId)) {
     throw new AppError(404, 'NOT_FOUND', 'Partnership not found');
   }
-  const pFilter: Record<string, unknown> = { _id: partnershipId };
-  if (actor.farmId) pFilter.farm_id = actor.farmId;
-
-  const partnership = await Partnership.findOne(pFilter);
-  if (!partnership) {
-    throw new AppError(404, 'NOT_FOUND', 'Partnership not found');
-  }
-  if (partnership.partner_user_id.toString() !== actor.userId) {
-    throw new AppError(403, 'FORBIDDEN', 'Only the named partner can attest this settlement');
-  }
-  if (partnership.settlement_status !== 'pending' && partnership.settled_at === null && partnership.settled_paise <= 0) {
-    throw new AppError(409, 'NO_PENDING_SETTLEMENT', 'No proposed settlement is awaiting confirmation');
+  if (actor.role !== 'partner') {
+    throw new AppError(
+      403,
+      'FORBIDDEN',
+      'Only the named partner can confirm this settlement. Owners cannot confirm on the partner\'s behalf.'
+    );
   }
 
-  const now = new Date();
   const rawMethod = input.method?.trim();
   if (rawMethod !== 'webauthn' && rawMethod !== 'otp') {
     throw new AppError(
@@ -1304,44 +1261,170 @@ export async function confirmPartnershipSettlement(
     );
   }
   const method = rawMethod;
-  partnership.settlement_status = 'attested';
-  partnership.partner_attested_at = now;
-  partnership.partner_attested_by = new mongoose.Types.ObjectId(actor.userId);
-  partnership.partner_attested_method = method;
-  for (const s of partnership.settlements ?? []) {
-    if (s.settlement_status === 'pending') {
+  const now = new Date();
+
+  const txResult = await withTransaction(async (session) => {
+    const pFilter: Record<string, unknown> = { _id: partnershipId };
+    if (actor.farmId) pFilter.farm_id = actor.farmId;
+
+    const partnership = await Partnership.findOne(pFilter).session(session);
+    if (!partnership) {
+      throw new AppError(404, 'NOT_FOUND', 'Partnership not found');
+    }
+    if (partnership.partner_user_id.toString() !== actor.userId) {
+      throw new AppError(
+        403,
+        'FORBIDDEN',
+        'Only the named partner can attest this settlement'
+      );
+    }
+    if (partnership.settlement_status === 'attested') {
+      throw new AppError(
+        409,
+        'ALREADY_ATTESTED',
+        'This settlement has already been confirmed by the partner'
+      );
+    }
+    if (partnership.settlement_status !== 'pending') {
+      throw new AppError(409, 'NO_PENDING_SETTLEMENT', 'No proposed settlement is awaiting confirmation');
+    }
+
+    const txFarmIdStr = partnership.farm_id.toString();
+    const currentRows = await PartnerLedger.find({
+      farm_id: partnership.farm_id,
+      partnership_id: partnership._id,
+      status: { $ne: 'void' }
+    })
+      .session(session)
+      .lean();
+
+    let runningBalance = currentRows.reduce(
+      (bal, r) => bal + r.credit_paise - r.debit_paise,
+      0
+    );
+
+    const pendingItems = (partnership.settlements ?? []).filter(
+      (s) => s.settlement_status === 'pending'
+    );
+    let confirmedAmountPaise = 0;
+    let lastConfirmedDate: Date | null = null;
+
+    for (const s of pendingItems) {
+      if (s.amount_paise > 0) {
+        const maxPermitted = Math.abs(runningBalance);
+        if (s.amount_paise > maxPermitted) {
+          throw new AppError(
+            400,
+            'SETTLEMENT_EXCEEDS_BALANCE',
+            `Proposed settlement amount exceeds current balance. Maximum permitted: ${formatRupeesFromPaise(maxPermitted)} (${maxPermitted} paise)`,
+            {
+              amount_paise: `Maximum permitted is ${formatRupeesFromPaise(maxPermitted)}`,
+              max_amount_paise: String(maxPermitted)
+            }
+          );
+        }
+
+        await assertDateNotPeriodLocked(txFarmIdStr, s.settled_at, session);
+
+        // Positive balance: farmer pays partner (debit). Negative balance: partner pays farmer (credit).
+        const farmerPays = runningBalance >= 0;
+        const narrationParts = [
+          farmerPays
+            ? `Settlement paid to ${partnership.partner_name}`
+            : `Settlement received from ${partnership.partner_name}`,
+          `(${s.mode.toUpperCase()})`,
+          s.note?.trim() ? `- ${s.note.trim()}` : ''
+        ].filter(Boolean);
+
+        await postLedgerLines(
+          partnership._id.toString(),
+          [
+            {
+              farm_id: partnership.farm_id,
+              partnership_id: partnership._id,
+              entry_date: s.settled_at,
+              type: 'settlement',
+              ref_type: 'settlement',
+              ref_id: partnership._id,
+              debit_paise: farmerPays ? s.amount_paise : 0,
+              credit_paise: farmerPays ? 0 : s.amount_paise,
+              narration: narrationParts.join(' '),
+              created_by: actor.userId,
+              is_reversal: false
+            }
+          ],
+          session
+        );
+
+        const nextBalance = farmerPays
+          ? runningBalance - s.amount_paise
+          : runningBalance + s.amount_paise;
+        s.balance_before_paise = runningBalance;
+        s.balance_after_paise = nextBalance;
+        runningBalance = nextBalance;
+        confirmedAmountPaise += s.amount_paise;
+        lastConfirmedDate = s.settled_at;
+        partnership.settled_paise = (partnership.settled_paise ?? 0) + s.amount_paise;
+      }
+
       s.settlement_status = 'attested';
       s.partner_attested_at = now;
       s.partner_attested_method = method;
     }
-  }
-  await partnership.save();
 
-  const farmIdStr = partnership.farm_id.toString();
+    partnership.balance_paise = runningBalance;
+    if (confirmedAmountPaise > 0) {
+      partnership.settled_at = lastConfirmedDate ?? now;
+      if (runningBalance === 0) {
+        partnership.status = 'closed';
+        partnership.end_date = lastConfirmedDate ?? now;
+      }
+    }
+
+    partnership.settlement_status = 'attested';
+    partnership.settlement_expired_notified_at = null;
+    partnership.partner_attested_at = now;
+    partnership.partner_attested_by = new mongoose.Types.ObjectId(actor.userId);
+    partnership.partner_attested_method = method;
+    await partnership.save({ session });
+
+    return {
+      farmIdStr: txFarmIdStr,
+      partnershipObjId: partnership._id.toString(),
+      partnerName: partnership.partner_name,
+      confirmedAmountPaise,
+      newBalancePaise: runningBalance,
+      newStatus: partnership.status
+    };
+  });
+
   await recordAudit({
-    farmId: farmIdStr,
+    farmId: txResult.farmIdStr,
     userId: actor.userId,
     action: 'ATTEST_SETTLEMENT',
     entity: 'partnerships',
-    entityId: partnership._id.toString(),
+    entityId: txResult.partnershipObjId,
     after: {
       settlement_status: 'attested',
+      confirmed_amount_paise: txResult.confirmedAmountPaise,
+      balance_paise: txResult.newBalancePaise,
+      partnership_status: txResult.newStatus,
       partner_attested_at: now,
       partner_attested_method: method
     },
     source: actor.role
   });
 
-  const owner = await User.findOne({ farm_id: farmIdStr, role: 'owner', is_active: true })
+  const owner = await User.findOne({ farm_id: txResult.farmIdStr, role: 'owner', is_active: true })
     .select('_id')
     .lean();
   if (owner) {
     await notify(owner._id.toString(), {
-      farmId: farmIdStr,
+      farmId: txResult.farmIdStr,
       type: 'settlement_attested',
       title: 'Partner confirmed settlement',
-      body: `${partnership.partner_name} confirmed the settlement statement.`,
-      link: `/partnerships/${partnership._id.toString()}/statement`
+      body: `${txResult.partnerName} confirmed the settlement statement.`,
+      link: `/partnerships/${txResult.partnershipObjId}/statement`
     });
   }
 
@@ -1380,7 +1463,12 @@ export async function disputePartnershipSettlement(
     if (partnership.partner_user_id.toString() !== actor.userId) {
       throw new AppError(403, 'FORBIDDEN', 'Only the named partner can dispute this settlement');
     }
-    if (partnership.settlement_status === 'disputed' || (!partnership.settlement_status && !partnership.settled_at && (partnership.settled_paise ?? 0) === 0)) {
+    if (
+      partnership.settlement_status === 'disputed' ||
+      (!partnership.settlement_status &&
+        !partnership.settled_at &&
+        (partnership.settled_paise ?? 0) === 0)
+    ) {
       throw new AppError(409, 'NO_ACTIVE_SETTLEMENT', 'No active settlement proposal to dispute');
     }
 
@@ -1403,36 +1491,39 @@ export async function disputePartnershipSettlement(
     const txFarmIdStr = partnership.farm_id.toString();
     const txPartnerName = partnership.partner_name;
 
-    const settleLinesFilter: Record<string, unknown> = {
-      farm_id: partnership.farm_id,
-      partnership_id: partnership._id,
-      type: 'settlement',
-      is_reversal: false,
-      status: { $ne: 'void' }
-    };
-    if (partnership.settlement_proposed_at) {
-      settleLinesFilter.created_at = { $gte: partnership.settlement_proposed_at };
+    // Pending proposals never posted ledger lines or closed the partnership, so balance & ledger remain untouched.
+    if (partnership.settlement_status === 'attested') {
+      const settleLinesFilter: Record<string, unknown> = {
+        farm_id: partnership.farm_id,
+        partnership_id: partnership._id,
+        type: 'settlement',
+        is_reversal: false,
+        status: { $ne: 'void' }
+      };
+      if (partnership.settlement_proposed_at) {
+        settleLinesFilter.created_at = { $gte: partnership.settlement_proposed_at };
+      }
+      const linesToReverse = await PartnerLedger.find(settleLinesFilter).session(session).lean();
+      if (linesToReverse.length > 0) {
+        const reversedPaise = linesToReverse.reduce(
+          (sum, row) => sum + row.debit_paise + row.credit_paise,
+          0
+        );
+        const reversalInputs = buildReversalLines(
+          linesToReverse,
+          `Disputed by partner: ${cleanReason}`,
+          actor.userId
+        );
+        await postLedgerLines(partnership._id.toString(), reversalInputs, session);
+        partnership.settled_paise = Math.max(0, (partnership.settled_paise ?? 0) - reversedPaise);
+      }
+      partnership.status = 'active';
+      partnership.settled_at = null;
+      partnership.end_date = null;
     }
 
-    const linesToReverse = await PartnerLedger.find(settleLinesFilter).session(session).lean();
-    if (linesToReverse.length > 0) {
-      const reversedPaise = linesToReverse.reduce(
-        (sum, row) => sum + row.debit_paise + row.credit_paise,
-        0
-      );
-      const reversalInputs = buildReversalLines(
-        linesToReverse,
-        `Disputed by partner: ${cleanReason}`,
-        actor.userId
-      );
-      await postLedgerLines(partnership._id.toString(), reversalInputs, session);
-      partnership.settled_paise = Math.max(0, (partnership.settled_paise ?? 0) - reversedPaise);
-    }
-
-    partnership.status = 'active';
-    partnership.settled_at = null;
-    partnership.end_date = null;
     partnership.settlement_status = 'disputed';
+    partnership.settlement_expired_notified_at = null;
     partnership.settlement_dispute_reason = cleanReason;
     partnership.settlement_disputed_at = now;
     partnership.settlement_disputed_by = new mongoose.Types.ObjectId(actor.userId);
@@ -1485,6 +1576,59 @@ export async function disputePartnershipSettlement(
     role: actor.role,
     userId: actor.userId
   });
+}
+
+/**
+ * Checks for pending settlement proposals whose 7-day response window has elapsed without partner action.
+ * Never auto-attests and never applies ledger entries — leaves status pending and notifies the owner once.
+ */
+export async function notifyExpiredPendingSettlements(
+  now = new Date()
+): Promise<{ notified_count: number }> {
+  const overdue = await Partnership.find({
+    settlement_status: 'pending',
+    settlement_dispute_deadline_at: { $lt: now },
+    $or: [
+      { settlement_expired_notified_at: null },
+      { settlement_expired_notified_at: { $exists: false } }
+    ]
+  })
+    .select('_id farm_id partner_name settlement_dispute_deadline_at')
+    .lean();
+
+  let notifiedCount = 0;
+  for (const p of overdue) {
+    const claimed = await Partnership.findOneAndUpdate(
+      {
+        _id: p._id,
+        settlement_status: 'pending',
+        $or: [
+          { settlement_expired_notified_at: null },
+          { settlement_expired_notified_at: { $exists: false } }
+        ]
+      },
+      { $set: { settlement_expired_notified_at: now } },
+      { new: true }
+    ).lean();
+    if (!claimed) continue;
+
+    const farmIdStr = p.farm_id.toString();
+    const owner = await User.findOne({ farm_id: p.farm_id, role: 'owner', is_active: true })
+      .select('_id')
+      .lean();
+    if (owner) {
+      await notify(owner._id.toString(), {
+        farmId: farmIdStr,
+        type: 'settlement_unconfirmed_expired',
+        title: 'Pending settlement unconfirmed after 7 days',
+        body: `${p.partner_name} has not confirmed the proposed settlement after 7 days. The settlement remains pending and balances are unchanged.`,
+        link: `/partnerships/${p._id.toString()}/statement`
+      });
+      notifiedCount += 1;
+    }
+  }
+
+  return { notified_count: notifiedCount };
 }
 
 export interface PartnerDirectoryEntry {

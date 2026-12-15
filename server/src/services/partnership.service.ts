@@ -5,6 +5,7 @@ import mongoose from 'mongoose';
 import CropCycle from '../db/models/CropCycle.js';
 import Expense from '../db/models/Expense.js';
 import ExpenseCategory from '../db/models/ExpenseCategory.js';
+import PartnerLedger from '../db/models/PartnerLedger.js';
 import Partnership from '../db/models/Partnership.js';
 import SplitRule from '../db/models/SplitRule.js';
 import User from '../db/models/User.js';
@@ -266,14 +267,37 @@ export async function listCyclePartnerships(req: Request, cycleId: string) {
     .sort({ created_at: 1 })
     .lean();
 
+  const partnershipIds = rows.map((p) => p._id);
+  const ledgerBalanceAgg =
+    partnershipIds.length > 0
+      ? await PartnerLedger.aggregate<{ _id: mongoose.Types.ObjectId; balance_paise: number }>([
+          {
+            $match: {
+              partnership_id: { $in: partnershipIds },
+              status: { $ne: 'void' }
+            }
+          },
+          {
+            $group: {
+              _id: '$partnership_id',
+              balance_paise: { $sum: { $subtract: ['$credit_paise', '$debit_paise'] } }
+            }
+          }
+        ])
+      : [];
+  const computedBalanceMap = new Map(
+    ledgerBalanceAgg.map((b) => [b._id.toString(), b.balance_paise ?? 0])
+  );
+
   return rows.map((p) => {
     const partnerObj = p.partner_user_id as unknown as {
       _id?: { toString(): string };
       name?: string;
       phone?: string;
     } | null;
+    const pid = p._id.toString();
     return {
-      id: p._id.toString(),
+      id: pid,
       farm_id: p.farm_id.toString(),
       cycle_id: p.cycle_id.toString(),
       partner_user_id: partnerObj?._id?.toString() ?? String(p.partner_user_id),
@@ -287,7 +311,9 @@ export async function listCyclePartnerships(req: Request, cycleId: string) {
       settled_at: p.settled_at,
       settled_paise: p.settled_paise,
       settlement_note: p.settlement_note,
-      balance_paise: p.balance_paise ?? 0,
+      settlement_status: p.settlement_status ?? '',
+      settlement_proposed_at: p.settlement_proposed_at ?? null,
+      balance_paise: computedBalanceMap.get(pid) ?? 0,
       opening_balance_set: Boolean(p.opening_balance_set),
       opening_balance_paise: p.opening_balance_paise ?? 0,
       opening_balance_note: p.opening_balance_note ?? '',
@@ -523,15 +549,31 @@ export async function createPartnership(
 
 export async function getPartnershipById(req: Request, partnershipId: string) {
   const partnership = await assertPartnershipAccess(req, partnershipId);
-  const [partnerUser, cycleExpenseCount, rules] = await Promise.all([
+  const [partnerUser, cycleExpenseCount, rules, ledgerBalanceAgg] = await Promise.all([
     User.findById(partnership.partner_user_id).select('name phone').lean(),
     Expense.countDocuments({
       farm_id: partnership.farm_id,
       cycle_id: partnership.cycle_id,
       status: { $ne: 'void' }
     }),
-    getPartnershipRules(req, partnershipId)
+    getPartnershipRules(req, partnershipId),
+    PartnerLedger.aggregate<{ _id: mongoose.Types.ObjectId; balance_paise: number }>([
+      {
+        $match: {
+          farm_id: partnership.farm_id,
+          partnership_id: partnership._id,
+          status: { $ne: 'void' }
+        }
+      },
+      {
+        $group: {
+          _id: '$partnership_id',
+          balance_paise: { $sum: { $subtract: ['$credit_paise', '$debit_paise'] } }
+        }
+      }
+    ])
   ]);
+  const computedBalancePaise = ledgerBalanceAgg[0]?.balance_paise ?? 0;
 
   return {
     id: partnership._id.toString(),
@@ -548,7 +590,9 @@ export async function getPartnershipById(req: Request, partnershipId: string) {
     settled_at: partnership.settled_at,
     settled_paise: partnership.settled_paise,
     settlement_note: partnership.settlement_note,
-    balance_paise: partnership.balance_paise ?? 0,
+    settlement_status: partnership.settlement_status ?? '',
+    settlement_proposed_at: partnership.settlement_proposed_at ?? null,
+    balance_paise: computedBalancePaise,
     opening_balance_set: Boolean(partnership.opening_balance_set),
     opening_balance_paise: partnership.opening_balance_paise ?? 0,
     opening_balance_note: partnership.opening_balance_note ?? '',

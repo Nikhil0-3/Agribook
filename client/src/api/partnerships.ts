@@ -49,6 +49,8 @@ export interface PartnershipListItem {
   settled_at: string | null;
   settled_paise: number;
   settlement_note: string;
+  settlement_status?: '' | 'pending' | 'attested' | 'disputed';
+  settlement_proposed_at?: string | null;
   invite?: PartnerInviteInfo;
   balance_paise?: number;
   opening_balance_set?: boolean;
