@@ -298,6 +298,13 @@ router.get(
   requireAnyCapability('worker.read', 'attendance.read'),
   asyncHandler(async (req, res) => {
     const scope = getScope(req);
+    if (scope.role === 'partner') {
+      throw new AppError(
+        403,
+        'FORBIDDEN',
+        'Partners cannot access worker advances or worker payment records'
+      );
+    }
     const workerId = String(req.params.id ?? '');
     if (scope.role === 'worker' && scope.userId !== workerId) {
       throw new AppError(404, 'NOT_FOUND', 'Worker not found');
@@ -314,6 +321,13 @@ router.get(
   requireAnyCapability('worker.read', 'attendance.read'),
   asyncHandler(async (req, res) => {
     const scope = getScope(req);
+    if (scope.role === 'partner') {
+      throw new AppError(
+        403,
+        'FORBIDDEN',
+        'Partners cannot access worker advances or worker payment records'
+      );
+    }
     const workerId = String(req.params.id ?? '');
     if (scope.role === 'worker' && scope.userId !== workerId) {
       throw new AppError(404, 'NOT_FOUND', 'Worker not found');
@@ -330,6 +344,13 @@ router.get(
   requireAnyCapability('worker.read', 'attendance.read'),
   asyncHandler(async (req, res) => {
     const scope = getScope(req);
+    if (scope.role === 'partner') {
+      throw new AppError(
+        403,
+        'FORBIDDEN',
+        'Partners cannot access worker rate or wage records'
+      );
+    }
     const workerId = String(req.params.id ?? '');
     if (scope.role === 'worker' && scope.userId !== workerId) {
       throw new AppError(404, 'NOT_FOUND', 'Worker not found');

@@ -269,6 +269,7 @@ router.get(
     const categoryId = typeof req.query.category_id === 'string' ? req.query.category_id : '';
     const amountPaise = Number(req.query.amount_paise ?? 0);
     const expenseDateStr = typeof req.query.expense_date === 'string' ? req.query.expense_date : '';
+    const description = typeof req.query.description === 'string' ? req.query.description : undefined;
     const excludeId = typeof req.query.exclude_id === 'string' ? req.query.exclude_id : undefined;
 
     if (!cycleId || !categoryId || !Number.isInteger(amountPaise) || amountPaise <= 0 || !expenseDateStr) {
@@ -282,6 +283,7 @@ router.get(
       categoryId,
       amountPaise,
       expenseDate: parseDateInput(expenseDateStr),
+      description,
       excludeId
     });
     ok(res, { duplicate: matches.length > 0, matches });

@@ -206,23 +206,45 @@ describe('auth service & login rate-limiting integration', () => {
     expect(userObj?.role).toBe('owner');
   });
 
-  it('returns 429 after five wrong PINs for one phone while another phone still logs in', async () => {
+  it('locks out after five wrong PINs on the sixth attempt per phone number (not IP) with remaining seconds and auto-unlock time', async () => {
     for (let i = 0; i < 5; i += 1) {
-      const attempt = await postJson(baseUrl, '/auth/login', {
-        phone: rateLimitPhone,
-        pin: '9999',
-        farmSlug: farmASlug
+      const attempt = await fetch(`${baseUrl}/auth/login`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Forwarded-For': `10.0.0.${i + 10}`
+        },
+        body: JSON.stringify({
+          phone: rateLimitPhone,
+          pin: '9999',
+          farmSlug: farmASlug
+        })
       });
       expect(attempt.status).toBe(401);
     }
 
-    const blocked = await postJson(baseUrl, '/auth/login', {
-      phone: rateLimitPhone,
-      pin: '9999',
-      farmSlug: farmASlug
+    const blocked = await fetch(`${baseUrl}/auth/login`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Forwarded-For': '10.0.0.99'
+      },
+      body: JSON.stringify({
+        phone: rateLimitPhone,
+        pin: '9999',
+        farmSlug: farmASlug
+      })
     });
+    const blockedBody = (await blocked.json()) as {
+      error?: { code?: string; message?: string; fields?: Record<string, string> };
+    };
     expect(blocked.status).toBe(429);
-    expect(blocked.body.error?.code).toBe('RATE_LIMITED');
+    expect(Number(blocked.headers.get('retry-after'))).toBeGreaterThan(0);
+    expect(blockedBody.error?.code).toBe('RATE_LIMITED');
+    expect(Number(blockedBody.error?.fields?.retry_after_seconds)).toBeGreaterThan(0);
+    expect(blockedBody.error?.fields?.auto_unlock).toBe('true');
+    expect(Date.parse(blockedBody.error?.fields?.unlock_at ?? '')).toBeGreaterThan(Date.now());
+    expect(blockedBody.error?.message).toContain('auto-unlocks at');
 
     const otherPhoneRes = await postJson(baseUrl, '/auth/login', {
       phone: ownerPhone,

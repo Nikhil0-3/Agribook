@@ -313,7 +313,8 @@ export function ExpenseEntrySheet({
         cycle_id: cycleId,
         category_id: categoryId,
         amount_paise: amountPaise,
-        expense_date: expenseDate
+        expense_date: expenseDate,
+        description: description.trim()
       })
         .then((res) => {
           if (!cancelled) {
@@ -328,7 +329,7 @@ export function ExpenseEntrySheet({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [open, editingExpense, sharedAreaMode, cycleId, categoryId, amountPaise, expenseDate]);
+  }, [open, editingExpense, sharedAreaMode, cycleId, categoryId, amountPaise, expenseDate, description]);
 
   useEffect(() => {
     if (!open || !sharedAreaMode || amountPaise <= 0 || selectedAreaCycleIds.length < 2) {
@@ -558,6 +559,18 @@ export function ExpenseEntrySheet({
         return;
       }
 
+      const preSaveDup = await checkExpenseDuplicate({
+        cycle_id: cycleId,
+        category_id: categoryId,
+        amount_paise: amountPaise,
+        expense_date: expenseDate,
+        description: description.trim()
+      }).catch(() => null);
+      if (preSaveDup?.duplicate) {
+        setDuplicateCheck(preSaveDup);
+        notify.warning(t('expensesPage.duplicateWarningTitle'));
+      }
+
       const res = await createExpense.mutateAsync({
         client_uuid: clientUuid,
         cycle_id: cycleId,
@@ -571,6 +584,13 @@ export function ExpenseEntrySheet({
         bill_photo_key: pendingRetryPhotoId ? '' : billPhotoKey,
         expense_date: expenseDate
       });
+
+      if (res && typeof res === 'object' && 'duplicate_warning' in res) {
+        const warnObj = (res as { duplicate_warning?: { message?: string } }).duplicate_warning;
+        if (warnObj?.message) {
+          notify.warning(warnObj.message);
+        }
+      }
 
       if (pendingRetryPhotoId && !isPartnerPendingOutcome(res) && res.id) {
         useOfflineStore.getState().setFailedPhotoUpload({

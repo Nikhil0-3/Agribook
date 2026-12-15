@@ -14,7 +14,7 @@ export default function VerifyStatement() {
   const { t } = useTranslation();
 
   const [manualHash, setManualHash] = useState(hash);
-  const { data: result, isLoading, isError } = useVerifyStatementHash(hash);
+  const { data: result, isLoading, isError, error } = useVerifyStatementHash(hash);
 
   const handleLookup = (e: React.FormEvent) => {
     e.preventDefault();
@@ -59,9 +59,17 @@ export default function VerifyStatement() {
               {t('verifyPage.checkingMsg')}
             </div>
           ) : isError || !result ? (
-            <div className="rounded-card border border-red-600/30 bg-red-50 p-4 flex items-center gap-3 text-red-700">
-              <ShieldAlert className="w-5 h-5 shrink-0" aria-hidden="true" />
-              <span className="text-sm font-semibold">{t('verifyPage.failedHeadline')}</span>
+            <div
+              className="rounded-card border border-red-600/30 bg-red-50 p-4 space-y-1 text-red-700"
+              data-testid="statement-verify-not-found"
+            >
+              <div className="flex items-center gap-2.5">
+                <ShieldAlert className="w-5 h-5 shrink-0" aria-hidden="true" />
+                <span className="text-sm font-bold">{t('verifyPage.failedHeadline')}</span>
+              </div>
+              <p className="text-xs text-red-700 pl-7">
+                {error instanceof Error ? error.message : t('verifyPage.failedHeadline')}
+              </p>
             </div>
           ) : (
             <div

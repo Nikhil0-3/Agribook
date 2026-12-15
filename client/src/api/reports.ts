@@ -425,6 +425,7 @@ export function useVerifyStatementHash(hash?: string) {
   return useQuery({
     queryKey: ['verify-statement', hash ?? ''],
     enabled: Boolean(hash && hash.trim().length > 0),
+    retry: false,
     queryFn: async () => {
       const { data } = await apiClient.get<ApiEnvelope<StatementVerificationResult>>(
         `/verify/${encodeURIComponent(hash!.trim())}`

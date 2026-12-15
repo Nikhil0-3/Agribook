@@ -18,6 +18,7 @@ Four apps share one API: farmer (owner), partner, worker, super admin.
 11. A settled cycle is read-only. Corrections after that are reversals, never edits.
 12. Active Pre-Harvest Interval (PHI) spray windows block harvesting (`POST /cycles/:id/harvest`) until `safe_harvest_date`, returning HTTP `409 SPRAY_PHI_BLOCKED` with `fields.safe_harvest_date`. Recording sales (`POST /sales`, `POST /revenue`) of already-harvested produce is allowed during an active PHI window and returns a `phi_warning` naming `safe_harvest_date` (surfaced as a warning banner and toast).
 13. Owner marks saved from the Attendance sheet are immediately approved (`status: 'approved'`), creating the corresponding Labour expense and worker balance ledger entry in the same action; worker self-marks and partner submissions enter as `'draft'` until the owner clicks Approve.
+14. Partners retain `expense.read` for crop expenses in partnered cycles and `attendance.read`, while worker advances, worker payment rows, and worker wage ledgers/statements are strictly forbidden to the partner role (`403 FORBIDDEN`; `partner` never holds `worker.read`).
 
 ## Stack
 

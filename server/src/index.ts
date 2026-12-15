@@ -123,6 +123,17 @@ export function createApp() {
   const v1 = express.Router();
   v1.use('/health', healthRoutes);
   v1.use('/brand', brandRoutes);
+  v1.get(
+    '/verify/:hash',
+    asyncHandler(async (req, res) => {
+      const result = await verifyStatementByHash(String(req.params.hash ?? ''));
+      if (!result.verified) {
+        fail(res, 404, 'VERIFICATION_NOT_FOUND', result.status);
+        return;
+      }
+      ok(res, result);
+    })
+  );
   v1.use('/auth', authRoutes);
   v1.use('/plots', plotRoutes);
   v1.use('/cycles', cycleRoutes);
@@ -150,13 +161,6 @@ export function createApp() {
   v1.use('/jobs', jobRoutes);
   v1.use('/sprays', sprayRoutes);
   v1.use('/assistant', assistantRoutes);
-  v1.get(
-    '/verify/:hash',
-    asyncHandler(async (req, res) => {
-      const result = await verifyStatementByHash(String(req.params.hash ?? ''));
-      ok(res, result);
-    })
-  );
 
   app.use('/api/v1', v1);
 

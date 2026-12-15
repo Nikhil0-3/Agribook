@@ -49,6 +49,13 @@ router.get(
   '/',
   requireAnyCapability('worker.read', 'attendance.read'),
   asyncHandler(async (req, res) => {
+    if (getScope(req).role === 'partner') {
+      throw new AppError(
+        403,
+        'FORBIDDEN',
+        'Partners cannot access worker advances or worker payment records'
+      );
+    }
     const { page, limit, skip } = parsePagination(req);
     const extra: Record<string, unknown> = { status: { $ne: 'void' } };
 
@@ -99,6 +106,13 @@ router.get(
   '/:id',
   requireAnyCapability('worker.read', 'attendance.read'),
   asyncHandler(async (req, res) => {
+    if (getScope(req).role === 'partner') {
+      throw new AppError(
+        403,
+        'FORBIDDEN',
+        'Partners cannot access worker advances or worker payment records'
+      );
+    }
     const payment = await ownOnly(
       req,
       scopedOne(WorkerPayment, req, { _id: req.params.id }),

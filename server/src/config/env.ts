@@ -170,7 +170,7 @@ function parseEnv() {
 
   const trustProxy = data.TRUST_PROXY;
   const rateLimitGlobal = data.RATE_LIMIT_GLOBAL ?? (isProduction ? 300 : 5000);
-  const rateLimitLogin = data.RATE_LIMIT_LOGIN ?? (isProduction ? 5 : 50);
+  const rateLimitLogin = data.RATE_LIMIT_LOGIN ?? 5;
   const rateLimitLoginWindowMs = data.RATE_LIMIT_LOGIN_WINDOW_MS ?? 15 * 60 * 1000;
   const allowedOrigins = data.CLIENT_ORIGIN.split(',')
     .map((origin) => origin.trim())

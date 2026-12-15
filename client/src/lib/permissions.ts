@@ -49,7 +49,6 @@ export const ROLE_PERMISSIONS: Record<UserRole, readonly Capability[]> = {
     'cycle.read',
     'expense.read',
     'attendance.read',
-    'worker.read',
     'sale.read',
     'partnership.read'
   ],

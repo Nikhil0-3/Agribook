@@ -56,7 +56,7 @@ import {
 import { compareCyclePrices } from '../services/sale.service.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { AppError } from '../utils/errors.js';
-import { ok } from '../utils/respond.js';
+import { fail, ok } from '../utils/respond.js';
 
 const router = Router();
 
@@ -65,6 +65,10 @@ router.get(
   '/verify/:hash',
   asyncHandler(async (req, res) => {
     const result = await verifyStatementByHash(String(req.params.hash ?? ''));
+    if (!result.verified) {
+      fail(res, 404, 'VERIFICATION_NOT_FOUND', result.status);
+      return;
+    }
     ok(res, result);
   })
 );
@@ -404,6 +408,9 @@ router.get(
   '/worker/:id.pdf',
   requireAnyCapability('report.read', 'worker.read', 'attendance.read'),
   asyncHandler(async (req, res) => {
+    if (getScope(req).role === 'partner') {
+      throw new AppError(403, 'FORBIDDEN', 'Partners cannot access worker statements or advances');
+    }
     const workerId = String(req.params.id ?? '');
     const lang = parseReportLang(req.query.lang);
     const from = queryStr(req, 'from');
@@ -433,6 +440,9 @@ router.get(
   '/worker/:id/print',
   requireAnyCapability('report.read', 'worker.read', 'attendance.read'),
   asyncHandler(async (req, res) => {
+    if (getScope(req).role === 'partner') {
+      throw new AppError(403, 'FORBIDDEN', 'Partners cannot access worker statements or advances');
+    }
     const workerId = String(req.params.id ?? '');
     const lang = parseReportLang(req.query.lang ?? 'mr');
     const from = queryStr(req, 'from');
@@ -454,6 +464,9 @@ router.get(
   '/worker/:id',
   requireAnyCapability('report.read', 'worker.read', 'attendance.read'),
   asyncHandler(async (req, res) => {
+    if (getScope(req).role === 'partner') {
+      throw new AppError(403, 'FORBIDDEN', 'Partners cannot access worker statements or advances');
+    }
     const report = await workerStatement(req, String(req.params.id ?? ''), {
       from: queryStr(req, 'from'),
       to: queryStr(req, 'to')

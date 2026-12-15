@@ -37,11 +37,14 @@ export function createTimedLoginLimiter(options?: {
     skipSuccessfulRequests: true,
     standardHeaders: 'draft-7',
     legacyHeaders: false,
+    validate: { keyGeneratorIpFallback: false },
     keyGenerator: (req: Request) => {
-      const ip = ipKeyGenerator(req.ip ?? 'unknown');
       const body = (req.body ?? {}) as Record<string, unknown>;
       const identifier = String(body.phone ?? body.username ?? '').trim().toLowerCase();
-      return `${ip}:${identifier}`;
+      if (identifier) {
+        return `login:phone:${identifier}`;
+      }
+      return `login:ip:${ipKeyGenerator(req.ip ?? 'unknown')}`;
     },
     handler: (req: Request, res: Response) => {
       const remainingSeconds = computeRemainingSeconds(req, windowMs);

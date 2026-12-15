@@ -638,10 +638,10 @@ describe('bank-ready income statement & crop insurance claim documents (EN/MR/HI
     expect(verifyIns.data.farm_name).toBe(`Sahyadri Agro Farm ${tag}`);
 
     const forgedRes = await fetch(`${baseUrl}/reports/verify/${'0'.repeat(64)}`);
-    expect(forgedRes.status).toBe(200);
-    const forgedJson = (await forgedRes.json()) as { data: { verified: boolean; farm_name: string | null } };
-    expect(forgedJson.data.verified).toBe(false);
-    expect(forgedJson.data.farm_name).toBeNull();
+    expect(forgedRes.status).toBe(404);
+    const forgedJson = (await forgedRes.json()) as { error: { code: string; message: string } };
+    expect(forgedJson.error.code).toBe('VERIFICATION_NOT_FOUND');
+    expect(forgedJson.error.message.length).toBeGreaterThan(0);
 
     const crossBank = await fetch(`${baseUrl}/reports/bank-income/${cycleAId}/pdf`, {
       headers: { Authorization: `Bearer ${ownerBToken}` }

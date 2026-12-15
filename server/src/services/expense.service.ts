@@ -138,6 +138,7 @@ export async function findDuplicateExpenseMatches(params: {
   categoryId: string;
   amountPaise: number;
   expenseDate: Date;
+  description?: string;
   excludeId?: string;
   session?: ClientSession | null;
 }) {
@@ -175,11 +176,17 @@ export async function findDuplicateExpenseMatches(params: {
   let q = Expense.find(filter)
     .select('_id expense_date amount_paise description status created_at')
     .sort({ created_at: -1 })
-    .limit(5)
+    .limit(20)
     .lean();
   if (params.session) q = q.session(params.session);
   const docs = await q;
-  return docs.map((d) => ({
+  const hasDescParam = params.description !== undefined;
+  const normalizedDesc = (params.description ?? '').trim().toLowerCase();
+  const filteredDocs = hasDescParam
+    ? docs.filter((d) => (d.description ?? '').trim().toLowerCase() === normalizedDesc)
+    : docs;
+
+  return filteredDocs.slice(0, 5).map((d) => ({
     id: d._id.toString(),
     expense_date: d.expense_date,
     amount_paise: d.amount_paise,
@@ -259,6 +266,7 @@ async function createExpenseInsideSession(
     categoryId: category._id.toString(),
     amountPaise: body.amount_paise,
     expenseDate,
+    description: body.description,
     session
   });
 

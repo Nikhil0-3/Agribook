@@ -575,6 +575,7 @@ export async function checkExpenseDuplicate(params: {
   category_id: string;
   amount_paise: number;
   expense_date: string;
+  description?: string;
 }): Promise<DuplicateExpenseCheckResult> {
   const res = await apiClient.get<ApiEnvelope<DuplicateExpenseCheckResult>>(
     '/expenses/check-duplicate',
