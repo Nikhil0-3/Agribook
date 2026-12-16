@@ -70,6 +70,35 @@ function formatCompactMarketDay(iso: string | null | undefined, language: string
   return formatDate(iso, { day: 'numeric', month: 'short', timeZone: 'UTC' }, language);
 }
 
+function getTodayUtcYmd(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function isSameUtcDay(iso: string | null | undefined, targetYmd: string): boolean {
+  if (!iso) return false;
+  return String(iso).slice(0, 10) === targetYmd;
+}
+
+function computeGapDays(currIso: string | null | undefined, prevIso: string | null | undefined): number {
+  if (!currIso || !prevIso) return 0;
+  const currMs = Date.parse(`${String(currIso).slice(0, 10)}T00:00:00Z`);
+  const prevMs = Date.parse(`${String(prevIso).slice(0, 10)}T00:00:00Z`);
+  if (!Number.isFinite(currMs) || !Number.isFinite(prevMs) || currMs <= prevMs) return 0;
+  return Math.round((currMs - prevMs) / (24 * 60 * 60 * 1000));
+}
+
+function resolveVsHeaderDate(rows: ReadonlyArray<MarketPriceRow>): string | null {
+  const counts = new Map<string, number>();
+  for (const row of rows) {
+    const prevIso = row.prev_arrival_date ? String(row.prev_arrival_date).slice(0, 10) : null;
+    if (!prevIso) continue;
+    counts.set(prevIso, (counts.get(prevIso) ?? 0) + 1);
+  }
+  if (counts.size === 0) return null;
+  const sorted = Array.from(counts.entries()).sort((a, b) => b[1] - a[1] || b[0].localeCompare(a[0]));
+  return sorted[0]?.[0] ?? null;
+}
+
 export default function Market() {
   const { t, i18n } = useTranslation();
   const { season } = useSeasonFilter();
@@ -119,13 +148,6 @@ export default function Market() {
     },
     marketEnabled && tab === 'mandi'
   );
-
-  // Default arrival date picker to the latest available date from synced data
-  useEffect(() => {
-    if (!selectedDate && searchData?.arrival_date) {
-      setSelectedDate(String(searchData.arrival_date).slice(0, 10));
-    }
-  }, [selectedDate, searchData?.arrival_date]);
 
   const searchItems = useMemo(() => searchData?.items ?? [], [searchData?.items]);
   const quotedItems = useMemo(
@@ -332,6 +354,8 @@ export default function Market() {
     [commodityDetail?.recent_dates]
   );
 
+  const vsHeaderDate = useMemo(() => resolveVsHeaderDate(activeRows), [activeRows]);
+
   const columns = useMemo<TableColumn<MarketPriceRow>[]>(() => {
     const baseCols: TableColumn<MarketPriceRow>[] = [
       {
@@ -395,6 +419,21 @@ export default function Market() {
           render: (row) => {
             const cell = row.recent_days?.[dayIdx];
             if (!cell || !cell.present || cell.modal_paise === null) {
+              const didNotReport =
+                cell?.missing_reason === 'no_arrivals_reported' ||
+                (cell?.missing_reason !== 'no_data' &&
+                  (Boolean(row.recent_days?.some((d) => d.present)) || Boolean(row.prev_arrival_date)));
+              if (didNotReport) {
+                return (
+                  <span
+                    className="text-sm text-ink-400 cursor-help tabular-nums"
+                    title={t('marketPage.noArrivalsReported')}
+                    aria-label={t('marketPage.noArrivalsReported')}
+                  >
+                    —
+                  </span>
+                );
+              }
               return (
                 <span className="text-xs text-ink-400 italic">{t('marketPage.noData')}</span>
               );
@@ -447,26 +486,47 @@ export default function Market() {
       },
       {
         key: 'change',
-        header: t('marketPage.colChange'),
+        header: vsHeaderDate
+          ? t('marketPage.vsDate', { date: formatCompactDay(vsHeaderDate) })
+          : t('marketPage.colChange'),
         align: 'right',
         render: (row) => {
-          if (row.prev_modal_paise === null || row.change_paise === 0) {
+          if (row.prev_modal_paise === null) {
             return <span className="text-ink-500 tabular-nums">—</span>;
           }
           const isUp = row.change_paise > 0;
+          const isDown = row.change_paise < 0;
+          const rowPrevIso = row.prev_arrival_date
+            ? String(row.prev_arrival_date).slice(0, 10)
+            : null;
+          const gapDays = computeGapDays(row.arrival_date, rowPrevIso);
+          const showRowPrevLabel = Boolean(
+            rowPrevIso && (rowPrevIso !== vsHeaderDate || gapDays > 3)
+          );
           return (
-            <span
-              className={`inline-flex items-center justify-end gap-1 font-semibold tabular-nums ${
-                isUp ? 'text-brand-700' : 'text-red-600'
-              }`}
-            >
-              {isUp ? (
-                <ArrowUp className="w-3.5 h-3.5" aria-hidden="true" />
+            <div className="space-y-0.5 text-right tabular-nums">
+              {row.change_paise === 0 ? (
+                <span className="text-ink-500">—</span>
               ) : (
-                <ArrowDown className="w-3.5 h-3.5" aria-hidden="true" />
+                <span
+                  className={`inline-flex items-center justify-end gap-1 font-semibold ${
+                    isUp ? 'text-brand-700' : isDown ? 'text-red-600' : 'text-ink-500'
+                  }`}
+                >
+                  {isUp ? (
+                    <ArrowUp className="w-3.5 h-3.5" aria-hidden="true" />
+                  ) : (
+                    <ArrowDown className="w-3.5 h-3.5" aria-hidden="true" />
+                  )}
+                  {formatINR(Math.abs(row.change_paise))}
+                </span>
               )}
-              {formatINR(Math.abs(row.change_paise))}
-            </span>
+              {showRowPrevLabel && rowPrevIso ? (
+                <div className="text-[11px] text-ink-500 font-normal">
+                  {t('marketPage.vsDate', { date: formatCompactDay(rowPrevIso) })}
+                </div>
+              ) : null}
+            </div>
           );
         }
       },
@@ -484,7 +544,7 @@ export default function Market() {
 
     return baseCols;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [t, selectedMandiName, i18n.language, recentHeaderDates]);
+  }, [t, selectedMandiName, i18n.language, recentHeaderDates, vsHeaderDate]);
 
   const chartSeries = useMemo(() => {
     if (!commodityDetail?.trend) return [];
@@ -516,9 +576,39 @@ export default function Market() {
     return list;
   }, [marketEnabled, t]);
 
-  const activeFallbackFlag = selectedMandiName
-    ? mandiPricesData?.is_fallback_date
-    : commodityDetail?.is_fallback_date ?? searchData?.is_fallback_date;
+  const todayUtcYmd = getTodayUtcYmd();
+
+  const hasTodayOnScreen = useMemo(() => {
+    if (selectedMandiName) {
+      return activeRows.some((r) => isSameUtcDay(r.arrival_date, todayUtcYmd));
+    }
+    if (
+      activeRows.some(
+        (r) =>
+          isSameUtcDay(r.arrival_date, todayUtcYmd) ||
+          Boolean(r.recent_days?.some((d) => isSameUtcDay(d.arrival_date, todayUtcYmd) && d.present))
+      )
+    ) {
+      return true;
+    }
+    return Boolean(
+      recentMarketData?.entries?.some((e) => isSameUtcDay(e.arrival_date, todayUtcYmd) && e.present)
+    );
+  }, [selectedMandiName, activeRows, recentMarketData?.entries, todayUtcYmd]);
+
+  const displayedFallbackDate = selectedMandiName
+    ? mandiPricesData?.arrival_date ?? activeRows[0]?.arrival_date ?? null
+    : commodityDetail?.arrival_date ?? activeRows[0]?.arrival_date ?? null;
+
+  const showStaleBanner = Boolean(
+    !selectedDate &&
+      (selectedMandiName ? !mandiPricesLoading : !detailLoading) &&
+      activeRows.length > 0 &&
+      !hasTodayOnScreen &&
+      displayedFallbackDate
+  );
+
+  const activeFallbackFlag = showStaleBanner;
 
   const displayCommodityName = commodityDetail
     ? (() => {
@@ -633,6 +723,7 @@ export default function Market() {
                     key={crop.commodity_key}
                     className="p-4 flex items-center justify-between gap-3 bg-brand-50/60 border-brand-100 cursor-pointer hover:border-brand-600"
                     onClick={() => {
+                      setSelectedDate('');
                       setSelectedMandiName('');
                       setSelectedCommodityKey(crop.commodity_key);
                     }}
@@ -645,7 +736,14 @@ export default function Market() {
                           : t('marketPage.noNearbyRate')}
                       </div>
                       {crop.arrival_date ? (
-                        <div className="text-[11px] text-ink-500">
+                        <div
+                          data-testid={`your-crop-date-${crop.commodity_key}`}
+                          className={`text-[11px] tabular-nums ${
+                            isSameUtcDay(crop.arrival_date, todayUtcYmd)
+                              ? 'text-ink-500'
+                              : 'text-amber-600 font-medium'
+                          }`}
+                        >
                           {t('marketPage.asOfDate', { date: formatShortDate(crop.arrival_date) })}
                         </div>
                       ) : null}
@@ -711,10 +809,13 @@ export default function Market() {
               ) : null}
             </div>
 
-            {activeFallbackFlag && activeArrivalDate ? (
-              <div className="rounded bg-amber-50 border border-amber-600/20 px-3 py-2 text-xs font-medium text-amber-600">
+            {showStaleBanner && displayedFallbackDate ? (
+              <div
+                data-testid="market-stale-banner"
+                className="rounded bg-amber-50 border border-amber-600/20 px-3 py-2 text-xs font-medium text-amber-600"
+              >
                 {t('marketPage.fallbackDateNotice', {
-                  date: formatShortDate(activeArrivalDate)
+                  date: formatShortDate(displayedFallbackDate)
                 })}
               </div>
             ) : null}
@@ -819,7 +920,10 @@ export default function Market() {
                       <button
                         key={item.commodity_key}
                         type="button"
-                        onClick={() => setSelectedCommodityKey(item.commodity_key)}
+                        onClick={() => {
+                          setSelectedDate('');
+                          setSelectedCommodityKey(item.commodity_key);
+                        }}
                         className={`text-left rounded-lg border p-3 min-h-[44px] flex items-center justify-between gap-2 transition-colors ${
                           isSelected
                             ? 'border-brand-700 bg-brand-50'
@@ -896,7 +1000,15 @@ export default function Market() {
                   hint={t('marketPage.emptyMandiSearchHint')}
                 />
               ) : (
-                <Table columns={columns} rows={activeRows} rowKey={(r) => r.id} />
+                <div className="space-y-2">
+                  <Table columns={columns} rows={activeRows} rowKey={(r) => r.id} />
+                  <p
+                    className="text-xs text-ink-500 px-1"
+                    data-testid="mandi-table-schedule-note"
+                  >
+                    {t('marketPage.tableScheduleNote')}
+                  </p>
+                </div>
               )}
 
               {/* Next 7 days forecast strip (hidden when confidence is insufficient) */}
@@ -1040,6 +1152,14 @@ export default function Market() {
                               <span className="text-xs text-ink-400 tabular-nums">—</span>
                             )}
                           </div>
+                        ) : entry.missing_reason === 'no_arrivals_reported' ? (
+                          <div
+                            className="text-sm text-ink-400 cursor-help pt-1"
+                            title={t('marketPage.noArrivalsReported')}
+                            aria-label={t('marketPage.noArrivalsReported')}
+                          >
+                            —
+                          </div>
                         ) : (
                           <div className="text-sm text-ink-400 italic pt-1">
                             {t('marketPage.noData')}
@@ -1108,7 +1228,15 @@ export default function Market() {
                   />
                 )
               ) : (
-                <Table columns={columns} rows={activeRows} rowKey={(r) => r.id} />
+                <div className="space-y-2">
+                  <Table columns={columns} rows={activeRows} rowKey={(r) => r.id} />
+                  <p
+                    className="text-xs text-ink-500 px-1"
+                    data-testid="mandi-table-schedule-note"
+                  >
+                    {t('marketPage.tableScheduleNote')}
+                  </p>
+                </div>
               )}
 
               {/* Next 7 days forecast strip (hidden when confidence is insufficient) */}

@@ -1523,9 +1523,45 @@ export async function searchMarketCommodities(params: {
 export interface RecentPriceCell {
   arrival_date: string;
   present: boolean;
+  missing_reason?: 'no_arrivals_reported' | 'no_data';
   modal_paise: number | null;
   delta_paise: number | null;
   delta_pct: number | null;
+}
+
+export function resolveVsComparisonDate(
+  rows: ReadonlyArray<{ arrival_date: string | Date; prev_arrival_date?: string | null }>
+): { headerDate: string | null; isMixed: boolean; maxGapDays: number } {
+  const counts = new Map<string, number>();
+  let maxGapDays = 0;
+
+  for (const row of rows) {
+    const prevIso = row.prev_arrival_date?.slice(0, 10) ?? null;
+    if (!prevIso) continue;
+    counts.set(prevIso, (counts.get(prevIso) ?? 0) + 1);
+
+    const currIso =
+      row.arrival_date instanceof Date
+        ? row.arrival_date.toISOString().slice(0, 10)
+        : String(row.arrival_date).slice(0, 10);
+    const currMs = Date.parse(`${currIso}T00:00:00Z`);
+    const prevMs = Date.parse(`${prevIso}T00:00:00Z`);
+    if (Number.isFinite(currMs) && Number.isFinite(prevMs) && currMs > prevMs) {
+      const gap = Math.round((currMs - prevMs) / (24 * 60 * 60 * 1000));
+      if (gap > maxGapDays) maxGapDays = gap;
+    }
+  }
+
+  if (counts.size === 0) {
+    return { headerDate: null, isMixed: false, maxGapDays: 0 };
+  }
+
+  const sorted = Array.from(counts.entries()).sort((a, b) => b[1] - a[1] || b[0].localeCompare(a[0]));
+  return {
+    headerDate: sorted[0]![0],
+    isMixed: counts.size > 1,
+    maxGapDays
+  };
 }
 
 export interface RecentMarketPriceEntry extends RecentPriceCell {
@@ -1618,10 +1654,27 @@ export async function getRecentMarketPrices(params: {
     queryFilter.market = new RegExp(`^${escapeRegex(marketFilter)}$`, 'i');
   }
 
-  const [windowRows, farmCoords, lastSyncAt] = await Promise.all([
+  const [windowRows, farmCoords, lastSyncAt, overallBounds] = await Promise.all([
     MandiPrice.find(queryFilter).sort({ arrival_date: -1, modal_paise: -1, market: 1 }).lean(),
     marketFilter ? Promise.resolve(null) : resolveFarmReferenceCoords(params.farmId),
-    getLatestSucceededSyncAt()
+    getLatestSucceededSyncAt(),
+    MandiPrice.aggregate<{ _id: null; min_date: Date; max_date: Date }>([
+      {
+        $match: marketFilter
+          ? {
+              commodity_key: resolved.canonical_key,
+              market: new RegExp(`^${escapeRegex(marketFilter)}$`, 'i')
+            }
+          : { commodity_key: resolved.canonical_key }
+      },
+      {
+        $group: {
+          _id: null,
+          min_date: { $min: '$arrival_date' },
+          max_date: { $max: '$arrival_date' }
+        }
+      }
+    ])
   ]);
 
   const rowsByDate = new Map<string, typeof windowRows>();
@@ -1676,14 +1729,22 @@ export async function getRecentMarketPrices(params: {
     windowStart
   );
 
+  const overallBound = overallBounds[0] ?? null;
+
   const entries: RecentMarketPriceEntry[] = slots.map((slot) => {
     const dk = slot.toISOString().slice(0, 10);
     const dayRows = rowsByDate.get(dk) ?? [];
     const chosen = chosenByDate.get(dk);
     if (!chosen) {
+      const hasRowsEitherSide = Boolean(
+        overallBound &&
+          (overallBound.min_date.getTime() < slot.getTime() ||
+            overallBound.max_date.getTime() > slot.getTime())
+      );
       return {
         arrival_date: dk,
         present: false,
+        missing_reason: hasRowsEitherSide ? 'no_arrivals_reported' : 'no_data',
         market: primaryMarket,
         district: null,
         modal_paise: null,
@@ -1790,10 +1851,14 @@ export async function getMarketCommodityDetail(params: {
         .lean()
     : [];
 
-  // Previous date prices per market
-  const prevMap = new Map<string, number>();
+  // Previous available arrival date prices per market
+  const prevMap = new Map<string, { modal_paise: number; arrival_date: Date }>();
   if (targetDate && mandiRows.length > 0) {
-    const prevAgg = await MandiPrice.aggregate<{ _id: string; modal_paise: number }>([
+    const prevAgg = await MandiPrice.aggregate<{
+      _id: string;
+      modal_paise: number;
+      arrival_date: Date;
+    }>([
       {
         $match: {
           commodity_key: resolved.canonical_key,
@@ -1802,15 +1867,22 @@ export async function getMarketCommodityDetail(params: {
         }
       },
       { $sort: { arrival_date: -1 } },
-      { $group: { _id: '$market', modal_paise: { $first: '$modal_paise' } } }
+      {
+        $group: {
+          _id: '$market',
+          modal_paise: { $first: '$modal_paise' },
+          arrival_date: { $first: '$arrival_date' }
+        }
+      }
     ]);
     for (const p of prevAgg) {
-      prevMap.set(p._id, p.modal_paise);
+      prevMap.set(p._id, { modal_paise: p.modal_paise, arrival_date: p.arrival_date });
     }
   }
 
   const enriched = mandiRows.map((r) => {
-    const prevPaise = prevMap.get(r.market) ?? null;
+    const prevInfo = prevMap.get(r.market) ?? null;
+    const prevPaise = prevInfo ? prevInfo.modal_paise : null;
     const changePaise = prevPaise !== null ? r.modal_paise - prevPaise : 0;
     const distanceKm = computeDistanceFromFarm(farmCoords, r.market, r.district);
     const roadDistanceKm = computeRoadDistanceKm(distanceKm, roadDistanceFactor);
@@ -1830,6 +1902,7 @@ export async function getMarketCommodityDetail(params: {
       max_paise: r.max_paise,
       modal_paise: r.modal_paise,
       prev_modal_paise: prevPaise,
+      prev_arrival_date: prevInfo ? prevInfo.arrival_date.toISOString().slice(0, 10) : null,
       change_paise: changePaise,
       unit: r.unit,
       fetched_at: r.fetched_at,
@@ -1903,7 +1976,7 @@ export async function getMarketCommodityDetail(params: {
   const recentWindowStart = recentSlots[recentSlots.length - 1]!;
   const detailMarketNames = mandis.map((m) => m.market);
 
-  const [recentWindowRows, priorBeforeWindowMap] =
+  const [recentWindowRows, priorBeforeWindowMap, marketDateBoundsRows] =
     detailMarketNames.length > 0
       ? await Promise.all([
           MandiPrice.find({
@@ -1917,9 +1990,29 @@ export async function getMarketCommodityDetail(params: {
             resolved.canonical_key,
             detailMarketNames,
             recentWindowStart
-          )
+          ),
+          MandiPrice.aggregate<{ _id: string; min_date: Date; max_date: Date; count: number }>([
+            {
+              $match: {
+                commodity_key: resolved.canonical_key,
+                market: { $in: detailMarketNames }
+              }
+            },
+            {
+              $group: {
+                _id: '$market',
+                min_date: { $min: '$arrival_date' },
+                max_date: { $max: '$arrival_date' },
+                count: { $sum: 1 }
+              }
+            }
+          ])
         ])
-      : [[], new Map<string, { modal_paise: number; arrival_date: Date }>()];
+      : [[], new Map<string, { modal_paise: number; arrival_date: Date }>(), []];
+
+  const marketBoundsByMarket = new Map(
+    marketDateBoundsRows.map((b) => [b._id, b])
+  );
 
   const recentByMarketDesc = new Map<string, typeof recentWindowRows>();
   const recentCellByMarketDate = new Map<string, (typeof recentWindowRows)[number]>();
@@ -1934,14 +2027,21 @@ export async function getMarketCommodityDetail(params: {
   const mandisWithHistory = mandis.map((item) => {
     const histDesc = recentByMarketDesc.get(item.market) ?? [];
     const priorFallback = priorBeforeWindowMap.get(item.market) ?? null;
+    const marketBounds = marketBoundsByMarket.get(item.market) ?? null;
 
     const recent_days: RecentPriceCell[] = recentSlots.map((slot, idx) => {
       const dk = recentDates[idx]!;
       const row = recentCellByMarketDate.get(`${item.market}::${dk}`);
       if (!row) {
+        const hasRowsEitherSide = Boolean(
+          marketBounds &&
+            (marketBounds.min_date.getTime() < slot.getTime() ||
+              marketBounds.max_date.getTime() > slot.getTime())
+        );
         return {
           arrival_date: dk,
           present: false,
+          missing_reason: hasRowsEitherSide ? 'no_arrivals_reported' : 'no_data',
           modal_paise: null,
           delta_paise: null,
           delta_pct: null
@@ -2188,12 +2288,13 @@ export async function getMarketPrices(req: Request) {
   ]);
 
   const marketKeys = rows.map((r) => ({ commodity_key: r.commodity_key, market: r.market }));
-  const prevMap = new Map<string, number>();
+  const prevMap = new Map<string, { modal_paise: number; arrival_date: Date }>();
 
   if (marketKeys.length > 0) {
     const prevAgg = await MandiPrice.aggregate<{
       _id: { commodity_key: string; market: string };
       modal_paise: number;
+      arrival_date: Date;
     }>([
       {
         $match: {
@@ -2205,12 +2306,16 @@ export async function getMarketPrices(req: Request) {
       {
         $group: {
           _id: { commodity_key: '$commodity_key', market: '$market' },
-          modal_paise: { $first: '$modal_paise' }
+          modal_paise: { $first: '$modal_paise' },
+          arrival_date: { $first: '$arrival_date' }
         }
       }
     ]);
     for (const p of prevAgg) {
-      prevMap.set(`${p._id.commodity_key}::${p._id.market}`, p.modal_paise);
+      prevMap.set(`${p._id.commodity_key}::${p._id.market}`, {
+        modal_paise: p.modal_paise,
+        arrival_date: p.arrival_date
+      });
     }
   }
 
@@ -2219,12 +2324,14 @@ export async function getMarketPrices(req: Request) {
     if (!maxFetchedAt || r.fetched_at > maxFetchedAt) {
       maxFetchedAt = r.fetched_at;
     }
-    const prevPaise = prevMap.get(`${r.commodity_key}::${r.market}`) ?? null;
+    const prevInfo = prevMap.get(`${r.commodity_key}::${r.market}`) ?? null;
+    const prevPaise = prevInfo ? prevInfo.modal_paise : null;
     const changePaise = prevPaise !== null ? r.modal_paise - prevPaise : 0;
     return {
       ...r,
       id: r._id.toString(),
       prev_modal_paise: prevPaise,
+      prev_arrival_date: prevInfo ? prevInfo.arrival_date.toISOString().slice(0, 10) : null,
       change_paise: changePaise
     };
   });

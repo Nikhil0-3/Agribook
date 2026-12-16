@@ -40,6 +40,7 @@ import {
   parseRadiusKmParam,
   redactMandiUrl,
   resetMandiSyncCooldown,
+  resolveVsComparisonDate,
   searchMarketCommodities,
   syncFarmMandiPrices
 } from './mandi.service.js';
@@ -1308,6 +1309,210 @@ describe('mandi service mapper, upserts, trend, and config guard (real test DB)'
         MandiPrice.deleteMany({ commodity_key: proxyKey }),
         MarketSyncRun.deleteMany({})
       ]);
+    }
+  });
+
+  it('shows no staleness banner when selected commodity has today rows (even if another commodity is stale)', async () => {
+    const prevKey = process.env.APMC_API_KEY;
+    process.env.APMC_API_KEY = 'test-key-present';
+
+    const now = new Date();
+    const todayMidnight = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+    const sevenDaysAgo = new Date(todayMidnight.getTime() - 7 * 24 * 60 * 60 * 1000);
+    const twoDaysAgo = new Date(todayMidnight.getTime() - 2 * 24 * 60 * 60 * 1000);
+
+    const freshComm = `FreshTomato-${tag}`;
+    const staleComm = `StaleMango-${tag}`;
+    const freshKey = freshComm.toLowerCase();
+    const staleKey = staleComm.toLowerCase();
+    const freshMarket = `APMC Pune ${tag}`;
+
+    await MandiPrice.insertMany([
+      {
+        commodity: freshComm,
+        commodity_key: freshKey,
+        market: freshMarket,
+        district: 'Pune',
+        state: 'Maharashtra',
+        arrival_date: todayMidnight,
+        min_paise: 180_000,
+        max_paise: 240_000,
+        modal_paise: 210_000,
+        unit: 'quintal',
+        fetched_at: new Date()
+      },
+      {
+        commodity: freshComm,
+        commodity_key: freshKey,
+        market: freshMarket,
+        district: 'Pune',
+        state: 'Maharashtra',
+        arrival_date: twoDaysAgo,
+        min_paise: 170_000,
+        max_paise: 220_000,
+        modal_paise: 195_000,
+        unit: 'quintal',
+        fetched_at: new Date()
+      },
+      {
+        commodity: staleComm,
+        commodity_key: staleKey,
+        market: `APMC Ratnagiri ${tag}`,
+        district: 'Ratnagiri',
+        state: 'Maharashtra',
+        arrival_date: sevenDaysAgo,
+        min_paise: 400_000,
+        max_paise: 520_000,
+        modal_paise: 460_000,
+        unit: 'quintal',
+        fetched_at: new Date()
+      }
+    ]);
+
+    try {
+      const detail = await getMarketCommodityDetail({
+        farmId,
+        key: freshComm,
+        radius_km: 'all'
+      });
+
+      expect(detail.is_fallback_date).toBe(false);
+      expect(detail.arrival_date?.toISOString().slice(0, 10)).toBe(
+        todayMidnight.toISOString().slice(0, 10)
+      );
+      expect(detail.mandis).toHaveLength(1);
+      // Yesterday slot (dayIdx 1) has rows on both sides (today & 2 days ago) -> dash ("no_arrivals_reported"), not "no_data"
+      expect(detail.mandis[0]?.recent_days?.[1]?.present).toBe(false);
+      expect(detail.mandis[0]?.recent_days?.[1]?.missing_reason).toBe('no_arrivals_reported');
+    } finally {
+      process.env.APMC_API_KEY = prevKey;
+      await MandiPrice.deleteMany({ commodity_key: { $in: [freshKey, staleKey] } });
+    }
+  });
+
+  it('shows staleness banner with the 7-day-old date when selected commodity has no row for today', async () => {
+    const prevKey = process.env.APMC_API_KEY;
+    process.env.APMC_API_KEY = 'test-key-present';
+
+    const now = new Date();
+    const todayMidnight = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+    const sevenDaysAgo = new Date(todayMidnight.getTime() - 7 * 24 * 60 * 60 * 1000);
+    const elevenDaysAgo = new Date(todayMidnight.getTime() - 11 * 24 * 60 * 60 * 1000);
+    const staleComm = `SevenDayMango-${tag}`;
+    const staleKey = staleComm.toLowerCase();
+
+    await MandiPrice.insertMany([
+      {
+        commodity: staleComm,
+        commodity_key: staleKey,
+        market: `APMC Devgad ${tag}`,
+        district: 'Sindhudurg',
+        state: 'Maharashtra',
+        arrival_date: sevenDaysAgo,
+        min_paise: 480_000,
+        max_paise: 560_000,
+        modal_paise: 520_000,
+        unit: 'quintal',
+        fetched_at: new Date()
+      },
+      {
+        commodity: staleComm,
+        commodity_key: staleKey,
+        market: `APMC Devgad ${tag}`,
+        district: 'Sindhudurg',
+        state: 'Maharashtra',
+        arrival_date: elevenDaysAgo,
+        min_paise: 450_000,
+        max_paise: 540_000,
+        modal_paise: 500_000,
+        unit: 'quintal',
+        fetched_at: new Date()
+      }
+    ]);
+
+    try {
+      const detail = await getMarketCommodityDetail({
+        farmId,
+        key: staleComm,
+        radius_km: 'all'
+      });
+
+      expect(detail.is_fallback_date).toBe(true);
+      expect(detail.arrival_date?.toISOString().slice(0, 10)).toBe(
+        sevenDaysAgo.toISOString().slice(0, 10)
+      );
+      expect(detail.mandis).toHaveLength(1);
+    } finally {
+      process.env.APMC_API_KEY = prevKey;
+      await MandiPrice.deleteMany({ commodity_key: staleKey });
+    }
+  });
+
+  it('returns the actual previous available arrival_date on each row and computes the "vs <date>" comparison label', async () => {
+    const prevKey = process.env.APMC_API_KEY;
+    process.env.APMC_API_KEY = 'test-key-present';
+
+    const latestDate = new Date(Date.UTC(2026, 11, 16)); // 16 Dec 2026
+    const priorDate = new Date(Date.UTC(2026, 11, 9)); // 9 Dec 2026 (7-day gap > 3 days)
+    const vsComm = `VsLabelMango-${tag}`;
+    const vsKey = vsComm.toLowerCase();
+    const vsMarket = `APMC Ratnagiri ${tag}`;
+
+    await MandiPrice.insertMany([
+      {
+        commodity: vsComm,
+        commodity_key: vsKey,
+        market: vsMarket,
+        district: 'Ratnagiri',
+        state: 'Maharashtra',
+        arrival_date: latestDate,
+        min_paise: 490_000,
+        max_paise: 570_000,
+        modal_paise: 540_000,
+        unit: 'quintal',
+        fetched_at: new Date()
+      },
+      {
+        commodity: vsComm,
+        commodity_key: vsKey,
+        market: vsMarket,
+        district: 'Ratnagiri',
+        state: 'Maharashtra',
+        arrival_date: priorDate,
+        min_paise: 450_000,
+        max_paise: 530_000,
+        modal_paise: 500_000,
+        unit: 'quintal',
+        fetched_at: new Date()
+      }
+    ]);
+
+    try {
+      const detail = await getMarketCommodityDetail({
+        farmId,
+        key: vsComm,
+        date: '2026-12-16',
+        radius_km: 'all'
+      });
+
+      expect(detail.mandis).toHaveLength(1);
+      expect(detail.mandis[0]?.prev_arrival_date).toBe('2026-12-09');
+      expect(detail.mandis[0]?.prev_modal_paise).toBe(500_000);
+      expect(detail.mandis[0]?.change_paise).toBe(40_000);
+
+      const vsInfo = resolveVsComparisonDate(detail.mandis);
+      expect(vsInfo.headerDate).toBe('2026-12-09');
+      expect(vsInfo.maxGapDays).toBe(7);
+
+      const formattedVs = `vs ${new Date(`${vsInfo.headerDate}T00:00:00Z`).toLocaleDateString('en-IN', {
+        day: 'numeric',
+        month: 'short',
+        timeZone: 'UTC'
+      })}`;
+      expect(formattedVs).toBe('vs 9 Dec');
+    } finally {
+      process.env.APMC_API_KEY = prevKey;
+      await MandiPrice.deleteMany({ commodity_key: vsKey });
     }
   });
 });

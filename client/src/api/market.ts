@@ -6,6 +6,7 @@ import type { ApiEnvelope } from './plotsAndCycles';
 export interface RecentPriceCell {
   arrival_date: string;
   present: boolean;
+  missing_reason?: 'no_arrivals_reported' | 'no_data';
   modal_paise: number | null;
   delta_paise: number | null;
   delta_pct: number | null;
@@ -46,6 +47,7 @@ export interface MarketPriceRow {
   max_paise: number;
   modal_paise: number;
   prev_modal_paise: number | null;
+  prev_arrival_date?: string | null;
   change_paise: number;
   unit: string;
   fetched_at: string;
