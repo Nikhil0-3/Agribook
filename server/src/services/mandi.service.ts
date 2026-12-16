@@ -40,7 +40,7 @@ const MAX_RETRIES = 3;
 const COOLDOWN_MS = 60 * 1000;
 const SIX_HOURS_MS = 6 * 60 * 60 * 1000;
 
-export type MandiSyncSource = 'data.gov.in' | 'agmarknet' | 'none';
+export type MandiSyncSource = 'data.gov.in' | 'data.gov.in-via-proxy' | 'agmarknet' | 'none';
 
 export interface FarmSyncSummary {
   farm_id: string;
@@ -221,7 +221,7 @@ export function resetMandiSyncCooldown(): void {
 }
 
 export function isMarketConfigured(): boolean {
-  return Boolean(getMandiApiKey());
+  return Boolean(getMandiProxyUrl() || getMandiApiKey());
 }
 
 export function assertMarketConfigured(): void {
@@ -232,6 +232,10 @@ export function assertMarketConfigured(): void {
       'Market prices are not configured because MANDI_API_KEY / APMC_API_KEY is missing'
     );
   }
+}
+
+function getMandiProxyUrl(): string {
+  return (process.env.MANDI_PROXY_URL ?? env.MANDI_PROXY_URL ?? '').trim().replace(/\/+$/, '');
 }
 
 function getMandiApiBase(): string {
@@ -265,6 +269,22 @@ export interface DataGovMandiUrlFilters {
   grade?: string;
 }
 
+function buildFilterQueryPairs(filters?: DataGovMandiUrlFilters): Array<[string, string]> {
+  const pairs: Array<[string, string]> = [];
+  const f = filters ?? {};
+  if (f.state?.trim()) {
+    pairs.push(['filters[state.keyword]', f.state.trim()]);
+  }
+  const nonStateFilters = ['district', 'market', 'commodity', 'variety', 'grade'] as const;
+  for (const key of nonStateFilters) {
+    const value = f[key]?.trim();
+    if (value) {
+      pairs.push([`filters[${key}]`, value]);
+    }
+  }
+  return pairs;
+}
+
 /**
  * Builds the data.gov.in resource request URL.
  * Note: data.gov.in requires the `.keyword` suffix ONLY on `filters[state.keyword]`;
@@ -284,23 +304,33 @@ export function buildDataGovMandiUrl(options: {
     ['api-key', options.apiKey],
     ['format', 'json'],
     ['limit', String(options.limit ?? PAGE_LIMIT)],
-    ['offset', String(options.offset ?? 0)]
+    ['offset', String(options.offset ?? 0)],
+    ...buildFilterQueryPairs(options.filters)
   ];
-
-  const f = options.filters ?? {};
-  if (f.state?.trim()) {
-    queryPairs.push(['filters[state.keyword]', f.state.trim()]);
-  }
-  const nonStateFilters = ['district', 'market', 'commodity', 'variety', 'grade'] as const;
-  for (const key of nonStateFilters) {
-    const value = f[key]?.trim();
-    if (value) {
-      queryPairs.push([`filters[${key}]`, value]);
-    }
-  }
 
   const qs = queryPairs.map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join('&');
   return `${base}/resource/${encodeURIComponent(resourceId)}?${qs}`;
+}
+
+/**
+ * Builds the Vercel Mumbai proxy URL without attaching any API key
+ * (the proxy injects MANDI_API_KEY server-side on Vercel).
+ */
+export function buildMandiProxyUrl(options: {
+  proxyUrl?: string;
+  limit?: number;
+  offset?: number;
+  filters?: DataGovMandiUrlFilters;
+}): string {
+  const base = (options.proxyUrl ?? getMandiProxyUrl()).trim().replace(/\/+$/, '');
+  const queryPairs: Array<[string, string]> = [
+    ['limit', String(options.limit ?? PAGE_LIMIT)],
+    ['offset', String(options.offset ?? 0)],
+    ...buildFilterQueryPairs(options.filters)
+  ];
+
+  const qs = queryPairs.map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join('&');
+  return `${base}?${qs}`;
 }
 
 export function redactMandiSecrets(rawText: string, explicitKey?: string): string {
@@ -477,13 +507,25 @@ export async function fetchDataGovMandiPage(options: {
   filters?: DataGovMandiUrlFilters;
   deadlineMs?: number;
 }): Promise<UpstreamPageFetchResult> {
-  const url = buildDataGovMandiUrl({
-    apiKey: options.apiKey,
-    limit: options.limit ?? PAGE_LIMIT,
-    offset: options.offset ?? 0,
-    filters: options.filters
-  });
-  const redactedUrl = redactMandiUrl(url, options.apiKey);
+  const proxyUrl = getMandiProxyUrl();
+  const viaProxy = proxyUrl.length > 0;
+  const sourceTag: 'data.gov.in' | 'data.gov.in-via-proxy' = viaProxy
+    ? 'data.gov.in-via-proxy'
+    : 'data.gov.in';
+  const url = viaProxy
+    ? buildMandiProxyUrl({
+        proxyUrl,
+        limit: options.limit ?? PAGE_LIMIT,
+        offset: options.offset ?? 0,
+        filters: options.filters
+      })
+    : buildDataGovMandiUrl({
+        apiKey: options.apiKey,
+        limit: options.limit ?? PAGE_LIMIT,
+        offset: options.offset ?? 0,
+        filters: options.filters
+      });
+  const redactedUrl = redactMandiUrl(url, viaProxy ? undefined : options.apiKey);
   const deadlineMs = options.deadlineMs ?? Date.now() + SYNC_RUN_BUDGET_MS;
   let attempt = 0;
 
@@ -498,7 +540,7 @@ export async function fetchDataGovMandiPage(options: {
       if (httpStatus === 403) {
         logger.error(
           {
-            source: 'data.gov.in',
+            source: sourceTag,
             url: redactedUrl,
             state: options.filters?.state ?? null,
             offset: options.offset ?? 0,
@@ -516,7 +558,7 @@ export async function fetchDataGovMandiPage(options: {
           attempt += 1;
           logger.warn(
             {
-              source: 'data.gov.in',
+              source: sourceTag,
               url: redactedUrl,
               upstream_status: httpStatus,
               upstream_body_snippet: bodySnippet,
@@ -529,7 +571,7 @@ export async function fetchDataGovMandiPage(options: {
         }
         logger.error(
           {
-            source: 'data.gov.in',
+            source: sourceTag,
             url: redactedUrl,
             state: options.filters?.state ?? null,
             offset: options.offset ?? 0,
@@ -545,7 +587,7 @@ export async function fetchDataGovMandiPage(options: {
 
       logger.info(
         {
-          source: 'data.gov.in',
+          source: sourceTag,
           url: redactedUrl,
           state: options.filters?.state ?? null,
           offset: options.offset ?? 0,
@@ -553,7 +595,7 @@ export async function fetchDataGovMandiPage(options: {
           upstream_body_snippet: bodySnippet,
           records_count: recordsCount
         },
-        'data.gov.in upstream response'
+        viaProxy ? 'data.gov.in proxy upstream response' : 'data.gov.in upstream response'
       );
 
       return { data: response.data, httpStatus, bodySnippet, failedOrNon200: false };
@@ -570,7 +612,7 @@ export async function fetchDataGovMandiPage(options: {
       if (httpStatus === 403) {
         logger.error(
           {
-            source: 'data.gov.in',
+            source: sourceTag,
             url: redactedUrl,
             state: options.filters?.state ?? null,
             offset: options.offset ?? 0,
@@ -589,7 +631,7 @@ export async function fetchDataGovMandiPage(options: {
         attempt += 1;
         logger.warn(
           {
-            source: 'data.gov.in',
+            source: sourceTag,
             url: redactedUrl,
             upstream_status: httpStatus,
             upstream_body_snippet: bodySnippet,
@@ -603,7 +645,7 @@ export async function fetchDataGovMandiPage(options: {
 
       logger.error(
         {
-          source: 'data.gov.in',
+          source: sourceTag,
           url: redactedUrl,
           state: options.filters?.state ?? null,
           offset: options.offset ?? 0,
@@ -702,6 +744,7 @@ export async function syncStateFromApmc(filters: {
     .lean();
 
   const apiKey = getMandiApiKey();
+  const viaProxy = getMandiProxyUrl().length > 0;
   const deadlineMs = filters.deadlineMs ?? Date.now() + SYNC_RUN_BUDGET_MS;
   const fetchedAt = new Date();
   let offset = 0;
@@ -709,7 +752,7 @@ export async function syncStateFromApmc(filters: {
   let upserted = 0;
   let upstreamStatus: number | null = null;
   let upstreamBodySnippet = '';
-  let sourceUsed: MandiSyncSource = 'data.gov.in';
+  let sourceUsed: MandiSyncSource = viaProxy ? 'data.gov.in-via-proxy' : 'data.gov.in';
   let primaryFailedOrNon200 = false;
 
   const commodityKeys = new Set<string>();

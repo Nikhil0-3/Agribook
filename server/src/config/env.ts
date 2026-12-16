@@ -28,6 +28,7 @@ const envSchema = z.object({
     .default('https://api.data.gov.in'),
   MANDI_API_KEY: z.string().trim().optional().default(''),
   MANDI_RESOURCE_ID: z.string().trim().optional().default(''),
+  MANDI_PROXY_URL: z.string().trim().optional().default(''),
   AGMARKNET_API_BASE: z.string().trim().optional().default(''),
   APMC_API_KEY: z.string().optional().default(''),
   APMC_RESOURCE_ID: z

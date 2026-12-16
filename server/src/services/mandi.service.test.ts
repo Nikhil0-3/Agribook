@@ -1,4 +1,6 @@
 import type http from 'node:http';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import axios from 'axios';
 import jwt from 'jsonwebtoken';
 import mongoose from 'mongoose';
@@ -23,6 +25,7 @@ import { runMandiSyncAllFarms } from '../jobs/syncMandi.job.js';
 import {
   assertMarketConfigured,
   buildDataGovMandiUrl,
+  buildMandiProxyUrl,
   computeNetPaise,
   computeRoadDistanceKm,
   computeTransportPaise,
@@ -1137,6 +1140,172 @@ describe('mandi service mapper, upserts, trend, and config guard (real test DB)'
       process.env.AGMARKNET_API_BASE = prevAgmarknetBase;
       await Promise.all([
         MandiPrice.deleteMany({ commodity_key: { $in: [...fixtureKeys, fallbackKey] } }),
+        MarketSyncRun.deleteMany({})
+      ]);
+    }
+  });
+
+  it('builds MANDI_PROXY_URL without API key, logs source "data.gov.in-via-proxy", and verifies Mumbai proxy handler behavior', async () => {
+    const prevProxyUrl = process.env.MANDI_PROXY_URL;
+    const prevMandiKey = process.env.MANDI_API_KEY;
+    const prevApmcKey = process.env.APMC_API_KEY;
+    const prevMandiBase = process.env.MANDI_API_BASE;
+    const prevMandiRes = process.env.MANDI_RESOURCE_ID;
+
+    const secretServerKey = 'should-never-leave-server-secret-555';
+    const proxyEndpoint = 'https://agribook.vercel.app/api/mandi-proxy';
+
+    // 1. Unit test for proxy URL construction
+    const builtProxyUrl = buildMandiProxyUrl({
+      proxyUrl: `${proxyEndpoint}/`,
+      limit: 1000,
+      offset: 2000,
+      filters: { state: 'Maharashtra', district: 'Pune' }
+    });
+    expect(builtProxyUrl).toBe(
+      'https://agribook.vercel.app/api/mandi-proxy?limit=1000&offset=2000&filters[state.keyword]=Maharashtra&filters[district]=Pune'
+    );
+    expect(builtProxyUrl).not.toContain('api-key');
+
+    // 2. When MANDI_PROXY_URL is set, server omits the API key even if MANDI_API_KEY is present,
+    // and works even if server has zero API keys configured.
+    process.env.MANDI_PROXY_URL = proxyEndpoint;
+    process.env.MANDI_API_KEY = secretServerKey;
+    process.env.APMC_API_KEY = secretServerKey;
+
+    const proxyCommodity = `ProxyOnion-${tag}`;
+    const proxyKey = proxyCommodity.toLowerCase();
+    const infoSpy = vi.spyOn(logger, 'info');
+    const getSpy = vi.spyOn(axios, 'get').mockResolvedValueOnce({
+      status: 200,
+      data: {
+        total: 1,
+        count: 1,
+        records: [
+          {
+            state: 'Maharashtra',
+            district: 'Nashik',
+            market: `APMC Lasalgaon ${tag}`,
+            commodity: proxyCommodity,
+            variety: 'Red',
+            grade: 'FAQ',
+            arrival_date: '16/12/2026',
+            min_price: 1700,
+            max_price: 2300,
+            modal_price: 2050
+          }
+        ]
+      }
+    });
+
+    try {
+      await MarketSyncRun.deleteMany({});
+      resetMandiSyncCooldown();
+
+      const summary = await syncFarmMandiPrices(farmId, {
+        force: true,
+        enforceCooldown60s: false,
+        mode: 'live'
+      });
+
+      expect(summary.status).toBe('succeeded');
+      expect(summary.source).toBe('data.gov.in-via-proxy');
+      expect(summary.rows_upserted).toBe(1);
+      expect(getSpy).toHaveBeenCalledTimes(1);
+
+      const calledUrl = String(getSpy.mock.calls[0]?.[0] ?? '');
+      expect(calledUrl).toContain('https://agribook.vercel.app/api/mandi-proxy?');
+      expect(calledUrl).toContain('filters[state.keyword]=Maharashtra');
+      expect(calledUrl).not.toContain('api-key');
+      expect(calledUrl).not.toContain(secretServerKey);
+
+      const callConfig = getSpy.mock.calls[0]?.[1] as { headers?: Record<string, string> } | undefined;
+      expect(JSON.stringify(callConfig ?? {})).not.toContain(secretServerKey);
+
+      expect(
+        infoSpy.mock.calls.some(
+          ([payload]) =>
+            typeof payload === 'object' &&
+            payload !== null &&
+            (payload as { source?: string }).source === 'data.gov.in-via-proxy'
+        )
+      ).toBe(true);
+
+      // Works with MANDI_API_KEY & APMC_API_KEY completely cleared when MANDI_PROXY_URL is set
+      process.env.MANDI_API_KEY = '';
+      process.env.APMC_API_KEY = '';
+      expect(() => assertMarketConfigured()).not.toThrow();
+
+      // 3. Test Vercel proxy function api/mandi-proxy.ts directly
+      const proxyPath = pathToFileURL(path.resolve(process.cwd(), '../api/mandi-proxy.ts')).href;
+      const proxyMod = (await import(/* @vite-ignore */ proxyPath)) as {
+        config: { regions: string[] };
+        GET: (request: Request) => Promise<Response>;
+      };
+      expect(proxyMod.config).toEqual({ regions: ['bom1'] });
+
+      process.env.MANDI_API_BASE = 'https://api.data.gov.in';
+      process.env.MANDI_RESOURCE_ID = '9ef84268-d588-465a-a308-a864a43d0070';
+      process.env.MANDI_API_KEY = 'vercel-env-secret-key';
+
+      const upstreamRaw = JSON.stringify({
+        total: 1,
+        count: 1,
+        records: [{ commodity: 'Tomato', market: 'APMC Pune', modal_price: 2100 }]
+      });
+      const fetchMock = vi
+        .spyOn(globalThis, 'fetch')
+        .mockResolvedValueOnce(
+          new Response(upstreamRaw, { status: 200, headers: { 'Content-Type': 'application/json' } })
+        );
+
+      try {
+        const proxyRes = await proxyMod.GET(
+          new Request(
+            'https://agribook.vercel.app/api/mandi-proxy?limit=50&offset=100&filters[state.keyword]=Maharashtra&api-key=evil-client-key'
+          )
+        );
+        expect(proxyRes.status).toBe(200);
+        expect(proxyRes.headers.get('cache-control')).toContain('no-store');
+        expect(await proxyRes.text()).toBe(upstreamRaw);
+
+        const upstreamCalled = String(fetchMock.mock.calls[0]?.[0] ?? '');
+        expect(upstreamCalled).toContain(
+          'https://api.data.gov.in/resource/9ef84268-d588-465a-a308-a864a43d0070?'
+        );
+        expect(upstreamCalled).toContain('api-key=vercel-env-secret-key');
+        expect(upstreamCalled).not.toContain('evil-client-key');
+        expect(upstreamCalled).toContain('limit=50');
+        expect(upstreamCalled).toContain('offset=100');
+        expect(upstreamCalled).toContain('filters[state.keyword]=Maharashtra');
+
+        // Upstream non-200 maps to 502 UPSTREAM_FAILED without leaking api key
+        fetchMock.mockResolvedValueOnce(
+          new Response('Bad gateway vercel-env-secret-key', { status: 503 })
+        );
+        const failRes = await proxyMod.GET(
+          new Request('https://agribook.vercel.app/api/mandi-proxy?limit=1000&offset=0')
+        );
+        expect(failRes.status).toBe(502);
+        const failBody = (await failRes.json()) as {
+          error: { code: string; message: string };
+        };
+        expect(failBody.error.code).toBe('UPSTREAM_FAILED');
+        expect(failBody.error.message).not.toContain('vercel-env-secret-key');
+      } finally {
+        fetchMock.mockRestore();
+      }
+    } finally {
+      infoSpy.mockRestore();
+      getSpy.mockRestore();
+      resetMandiSyncCooldown();
+      process.env.MANDI_PROXY_URL = prevProxyUrl;
+      process.env.MANDI_API_KEY = prevMandiKey;
+      process.env.APMC_API_KEY = prevApmcKey;
+      process.env.MANDI_API_BASE = prevMandiBase;
+      process.env.MANDI_RESOURCE_ID = prevMandiRes;
+      await Promise.all([
+        MandiPrice.deleteMany({ commodity_key: proxyKey }),
         MarketSyncRun.deleteMany({})
       ]);
     }

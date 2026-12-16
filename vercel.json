@@ -1,6 +1,7 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": "vite",
+  "regions": ["bom1"],
   "buildCommand": "npm run build --workspace client",
   "outputDirectory": "client/dist",
   "headers": [
@@ -24,7 +25,7 @@
   ],
   "rewrites": [
     {
-      "source": "/api/(.*)",
+      "source": "/api/((?!mandi-proxy$).*)",
       "destination": "https://agribook-api.onrender.com/api/$1"
     },
     {

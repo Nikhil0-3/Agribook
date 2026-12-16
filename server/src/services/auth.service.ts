@@ -258,7 +258,8 @@ export async function issueSessionForUser(
     capabilities,
     pending_requests_count: pendingRequestsCount,
     market_enabled: Boolean(
-      (env.MANDI_API_KEY && env.MANDI_API_KEY.trim()) ||
+      (env.MANDI_PROXY_URL && env.MANDI_PROXY_URL.trim()) ||
+        (env.MANDI_API_KEY && env.MANDI_API_KEY.trim()) ||
         (env.APMC_API_KEY && env.APMC_API_KEY.trim())
     ),
     weather_api_enabled: Boolean(env.WEATHER_API_KEY && env.WEATHER_API_KEY.trim()),
@@ -920,7 +921,8 @@ export async function getAuthContext(userId: string) {
     capabilities,
     pending_requests_count: pendingRequestsCount,
     market_enabled: Boolean(
-      (env.MANDI_API_KEY && env.MANDI_API_KEY.trim()) ||
+      (env.MANDI_PROXY_URL && env.MANDI_PROXY_URL.trim()) ||
+        (env.MANDI_API_KEY && env.MANDI_API_KEY.trim()) ||
         (env.APMC_API_KEY && env.APMC_API_KEY.trim())
     ),
     weather_api_enabled: Boolean(env.WEATHER_API_KEY && env.WEATHER_API_KEY.trim()),
