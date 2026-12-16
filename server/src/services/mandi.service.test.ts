@@ -22,6 +22,7 @@ import { runMandiRetentionJob } from '../jobs/mandiRetention.job.js';
 import { runMandiSyncAllFarms } from '../jobs/syncMandi.job.js';
 import {
   assertMarketConfigured,
+  buildDataGovMandiUrl,
   computeNetPaise,
   computeRoadDistanceKm,
   computeTransportPaise,
@@ -34,6 +35,7 @@ import {
   mapApmcRecord,
   parseApmcArrivalDate,
   parseRadiusKmParam,
+  redactMandiUrl,
   resetMandiSyncCooldown,
   searchMarketCommodities,
   syncFarmMandiPrices
@@ -425,9 +427,14 @@ describe('mandi service mapper, upserts, trend, and config guard (real test DB)'
     process.env.APMC_API_KEY = 'test-key-present';
     resetMandiSyncCooldown();
 
-    const getSpy = vi.spyOn(axios, 'get').mockImplementation(async (_url, config) => {
+    const getSpy = vi.spyOn(axios, 'get').mockImplementation(async (url, config) => {
       const params = (config as { params?: Record<string, unknown> } | undefined)?.params ?? {};
-      if (params.offset === 0) {
+      const parsedOffset =
+        typeof url === 'string'
+          ? new URL(url, 'https://api.data.gov.in').searchParams.get('offset')
+          : null;
+      const offsetVal = parsedOffset !== null ? Number(parsedOffset) : Number(params.offset ?? 0);
+      if (offsetVal === 0) {
         return {
           data: {
             total: 2,
@@ -907,6 +914,8 @@ describe('mandi service mapper, upserts, trend, and config guard (real test DB)'
       expect(runs[0]?.rows_upserted).toBe(0);
       expect(runs[0]?.upstream_status).toBe(200);
       expect(runs[0]?.upstream_body_snippet).toContain('No fresh records');
+      // 200 with 0 records must NOT trigger Agmarknet fallback (2 total calls: initial + zero-row)
+      expect(getSpy).toHaveBeenCalledTimes(2);
     } finally {
       infoSpy.mockRestore();
       warnSpy.mockRestore();
@@ -915,6 +924,219 @@ describe('mandi service mapper, upserts, trend, and config guard (real test DB)'
       process.env.APMC_API_KEY = prevKey;
       await Promise.all([
         MandiPrice.deleteMany({ commodity_key: zeroTagKey }),
+        MarketSyncRun.deleteMany({})
+      ]);
+    }
+  });
+
+  it('uses data.gov.in primary with filters[state.keyword], explicit dd/mm/yyyy parse, integer paise mapping, redacts API key, and handles 403/fallback', async () => {
+    const prevMandiBase = process.env.MANDI_API_BASE;
+    const prevMandiKey = process.env.MANDI_API_KEY;
+    const prevMandiRes = process.env.MANDI_RESOURCE_ID;
+    const prevAgmarknetBase = process.env.AGMARKNET_API_BASE;
+
+    const secretKey = 'fixture-secret-mandi-key-987654';
+    process.env.MANDI_API_BASE = 'https://api.data.gov.in';
+    process.env.MANDI_API_KEY = secretKey;
+    process.env.MANDI_RESOURCE_ID = '9ef84268-d588-465a-a308-a864a43d0070';
+    process.env.AGMARKNET_API_BASE = 'http://164.100.61.198/SearchCmmMkt.aspx';
+
+    const recordedFixture = [
+      {
+        state: 'Maharashtra',
+        district: 'Chattrapati Sambhajinagar',
+        market: `APMC Vaijpur ${tag}`,
+        commodity: `FixtureWheat-${tag}`,
+        variety: 'Other',
+        grade: 'FAQ',
+        arrival_date: '16/12/2026',
+        min_price: 2700,
+        max_price: 3260,
+        modal_price: 2880
+      },
+      {
+        state: 'Maharashtra',
+        district: 'Chandrapur',
+        market: `APMC Sindevahi ${tag}`,
+        commodity: `FixturePaddy-${tag}`,
+        variety: 'Common',
+        grade: 'FAQ',
+        arrival_date: '15/12/2026',
+        min_price: '2600',
+        max_price: '2650.5',
+        modal_price: '2625.25'
+      },
+      {
+        state: 'Maharashtra',
+        district: 'Pune',
+        market: `APMC Pune ${tag}`,
+        commodity: `FixtureTomato-${tag}`,
+        variety: 'Hybrid',
+        grade: 'Local',
+        arrival_date: '31/12/2026',
+        min_price: 1500,
+        max_price: 2300,
+        modal_price: 1900
+      }
+    ];
+
+    // Verify URL construction: state uses filters[state.keyword]; other filters have no .keyword suffix
+    const constructedUrl = buildDataGovMandiUrl({
+      apiKey: secretKey,
+      limit: 1000,
+      offset: 0,
+      filters: {
+        state: 'Maharashtra',
+        district: 'Pune',
+        market: 'APMC Pune',
+        commodity: 'Tomato',
+        variety: 'Hybrid',
+        grade: 'FAQ'
+      }
+    });
+    expect(constructedUrl).toContain(
+      'https://api.data.gov.in/resource/9ef84268-d588-465a-a308-a864a43d0070'
+    );
+    expect(constructedUrl).toContain('format=json');
+    expect(constructedUrl).toContain('limit=1000');
+    expect(constructedUrl).toContain('offset=0');
+    expect(constructedUrl).toContain('filters[state.keyword]=Maharashtra');
+    expect(constructedUrl).not.toContain('filters[state]=');
+    expect(constructedUrl).toContain('filters[district]=Pune');
+    expect(constructedUrl).toContain('filters[market]=APMC%20Pune');
+    expect(constructedUrl).toContain('filters[commodity]=Tomato');
+    expect(constructedUrl).toContain('filters[variety]=Hybrid');
+    expect(constructedUrl).toContain('filters[grade]=FAQ');
+
+    // Verify URL redaction hides secret key
+    const redacted = redactMandiUrl(constructedUrl, secretKey);
+    expect(redacted).not.toContain(secretKey);
+    expect(redacted).toContain('api-key=[REDACTED]');
+
+    // Verify explicit dd/mm/yyyy parse (must reject invalid calendar dates instead of rolling via Date.parse)
+    expect(parseApmcArrivalDate('16/12/2026')?.toISOString()).toBe('2026-12-16T00:00:00.000Z');
+    expect(parseApmcArrivalDate('31/12/2026')?.toISOString()).toBe('2026-12-31T00:00:00.000Z');
+    expect(parseApmcArrivalDate('31/02/2026')).toBeNull();
+    expect(parseApmcArrivalDate('16/13/2026')).toBeNull();
+
+    const infoSpy = vi.spyOn(logger, 'info');
+    const warnSpy = vi.spyOn(logger, 'warn');
+    const errorSpy = vi.spyOn(logger, 'error');
+    const getSpy = vi.spyOn(axios, 'get').mockResolvedValueOnce({
+      status: 200,
+      data: {
+        total: 3,
+        count: 3,
+        records: recordedFixture
+      }
+    });
+
+    const fixtureKeys = [
+      `fixturewheat-${tag}`.toLowerCase(),
+      `fixturepaddy-${tag}`.toLowerCase(),
+      `fixturetomato-${tag}`.toLowerCase()
+    ];
+    const fallbackMarket = `APMC AgmarknetFallback ${tag}`;
+    const fallbackKey = `fallbackonion-${tag}`.toLowerCase();
+
+    try {
+      await MarketSyncRun.deleteMany({});
+      resetMandiSyncCooldown();
+
+      const summary = await syncFarmMandiPrices(farmId, {
+        force: true,
+        enforceCooldown60s: false,
+        mode: 'live'
+      });
+
+      expect(summary.status).toBe('succeeded');
+      expect(summary.source).toBe('data.gov.in');
+      expect(summary.rows_upserted).toBe(3);
+      expect(getSpy).toHaveBeenCalledTimes(1);
+      expect(String(getSpy.mock.calls[0]?.[0])).toContain('filters[state.keyword]=Maharashtra');
+
+      const stored = await MandiPrice.find({ commodity_key: { $in: fixtureKeys } })
+        .sort({ commodity_key: 1 })
+        .lean();
+      expect(stored).toHaveLength(3);
+
+      const paddy = stored.find((r) => r.commodity_key === `fixturepaddy-${tag}`.toLowerCase());
+      expect(paddy?.arrival_date.toISOString()).toBe('2026-12-15T00:00:00.000Z');
+      expect(paddy?.min_paise).toBe(260_000);
+      expect(paddy?.max_paise).toBe(265_050);
+      expect(paddy?.modal_paise).toBe(262_525);
+      expect(paddy?.variety).toBe('Common');
+      expect(paddy?.grade).toBe('FAQ');
+      expect(Number.isInteger(paddy?.modal_paise)).toBe(true);
+
+      // 403 rejection logs explicit message, keeps key redacted, and tries Agmarknet fallback
+      getSpy.mockReset();
+      getSpy
+        .mockResolvedValueOnce({
+          status: 403,
+          data: { message: `Invalid api-key ${secretKey}` }
+        })
+        .mockResolvedValueOnce({
+          status: 200,
+          data: {
+            records: [
+              {
+                state: 'Maharashtra',
+                district: 'Nashik',
+                market: fallbackMarket,
+                commodity: `FallbackOnion-${tag}`,
+                variety: 'Red',
+                grade: 'FAQ',
+                arrival_date: '16/12/2026',
+                min_price: 1100,
+                max_price: 1500,
+                modal_price: 1350
+              }
+            ]
+          }
+        });
+
+      const fallbackSummary = await syncFarmMandiPrices(farmId, {
+        force: true,
+        enforceCooldown60s: false,
+        mode: 'live'
+      });
+
+      expect(fallbackSummary.status).toBe('succeeded');
+      expect(fallbackSummary.source).toBe('agmarknet');
+      expect(fallbackSummary.rows_upserted).toBe(1);
+      expect(getSpy).toHaveBeenCalledTimes(2);
+      expect(String(getSpy.mock.calls[1]?.[0])).toContain('164.100.61.198');
+
+      expect(
+        errorSpy.mock.calls.some(
+          ([payload, msg]) =>
+            msg === 'data.gov.in rejected the API key' &&
+            typeof payload === 'object' &&
+            payload !== null &&
+            (payload as { upstream_status?: number }).upstream_status === 403
+        )
+      ).toBe(true);
+
+      // Assert API key NEVER appears in any logger call
+      const allLogText = JSON.stringify([
+        ...infoSpy.mock.calls,
+        ...warnSpy.mock.calls,
+        ...errorSpy.mock.calls
+      ]);
+      expect(allLogText).not.toContain(secretKey);
+    } finally {
+      infoSpy.mockRestore();
+      warnSpy.mockRestore();
+      errorSpy.mockRestore();
+      getSpy.mockRestore();
+      resetMandiSyncCooldown();
+      process.env.MANDI_API_BASE = prevMandiBase;
+      process.env.MANDI_API_KEY = prevMandiKey;
+      process.env.MANDI_RESOURCE_ID = prevMandiRes;
+      process.env.AGMARKNET_API_BASE = prevAgmarknetBase;
+      await Promise.all([
+        MandiPrice.deleteMany({ commodity_key: { $in: [...fixtureKeys, fallbackKey] } }),
         MarketSyncRun.deleteMany({})
       ]);
     }

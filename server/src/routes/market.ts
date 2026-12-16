@@ -250,6 +250,7 @@ router.post(
           role: scope.role,
           farm_id: farmId,
           mode,
+          source: summary.source,
           status: summary.status,
           duration_ms: summary.duration_ms,
           rows: summary.rows_upserted,

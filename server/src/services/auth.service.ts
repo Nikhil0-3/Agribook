@@ -257,7 +257,10 @@ export async function issueSessionForUser(
     farm,
     capabilities,
     pending_requests_count: pendingRequestsCount,
-    market_enabled: Boolean(env.APMC_API_KEY && env.APMC_API_KEY.trim()),
+    market_enabled: Boolean(
+      (env.MANDI_API_KEY && env.MANDI_API_KEY.trim()) ||
+        (env.APMC_API_KEY && env.APMC_API_KEY.trim())
+    ),
     weather_api_enabled: Boolean(env.WEATHER_API_KEY && env.WEATHER_API_KEY.trim()),
     assistant_enabled:
       getAssistantEnvConfig().enabled && (role === 'owner' || role === 'partner')
@@ -916,7 +919,10 @@ export async function getAuthContext(userId: string) {
     farm,
     capabilities,
     pending_requests_count: pendingRequestsCount,
-    market_enabled: Boolean(env.APMC_API_KEY && env.APMC_API_KEY.trim()),
+    market_enabled: Boolean(
+      (env.MANDI_API_KEY && env.MANDI_API_KEY.trim()) ||
+        (env.APMC_API_KEY && env.APMC_API_KEY.trim())
+    ),
     weather_api_enabled: Boolean(env.WEATHER_API_KEY && env.WEATHER_API_KEY.trim()),
     assistant_enabled:
       getAssistantEnvConfig().enabled && (role === 'owner' || role === 'partner')

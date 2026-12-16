@@ -21,6 +21,14 @@ const envSchema = z.object({
   JWT_SECRET: requiredNonEmpty('JWT_SECRET'),
   JWT_REFRESH_SECRET: requiredNonEmpty('JWT_REFRESH_SECRET'),
   CLIENT_ORIGIN: requiredNonEmpty('CLIENT_ORIGIN'),
+  MANDI_API_BASE: z
+    .string()
+    .trim()
+    .optional()
+    .default('https://api.data.gov.in'),
+  MANDI_API_KEY: z.string().trim().optional().default(''),
+  MANDI_RESOURCE_ID: z.string().trim().optional().default(''),
+  AGMARKNET_API_BASE: z.string().trim().optional().default(''),
   APMC_API_KEY: z.string().optional().default(''),
   APMC_RESOURCE_ID: z
     .string()

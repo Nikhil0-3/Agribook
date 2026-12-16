@@ -29,19 +29,25 @@ import { buildMeta, parseDateInput, parsePagination } from '../utils/pagination.
 import { recordAudit } from './auditService.js';
 import { convertRateToPerQuintalPaise } from './sale.service.js';
 
+const DEFAULT_MANDI_API_BASE = 'https://api.data.gov.in';
 const DEFAULT_RESOURCE_ID = '9ef84268-d588-465a-a308-a864a43d0070';
-const MAX_PAGES_STATE = 15;
+const DEFAULT_AGMARKNET_FALLBACK_URL = 'http://164.100.61.198/SearchCmmMkt.aspx';
+const MAX_PAGES_STATE = 200;
 const PAGE_LIMIT = 1000;
-const RETRY_DELAY_MS = 2000;
+const SYNC_RUN_BUDGET_MS = 5 * 60 * 1000;
+const RETRY_DELAY_MS = process.env.NODE_ENV === 'test' ? 10 : 2000;
 const MAX_RETRIES = 3;
 const COOLDOWN_MS = 60 * 1000;
 const SIX_HOURS_MS = 6 * 60 * 60 * 1000;
+
+export type MandiSyncSource = 'data.gov.in' | 'agmarknet' | 'none';
 
 export interface FarmSyncSummary {
   farm_id: string;
   skipped: boolean;
   cooldown_active: boolean;
   cooldown_remaining_seconds: number;
+  source: MandiSyncSource;
   pages_fetched: number;
   distinct_commodities: number;
   distinct_markets: number;
@@ -62,6 +68,7 @@ export interface GlobalMandiSyncSummary {
   skipped: boolean;
   cooldown_active: boolean;
   cooldown_remaining_seconds: number;
+  source: MandiSyncSource;
   states: string[];
   pages_fetched: number;
   rows_upserted: number;
@@ -214,7 +221,7 @@ export function resetMandiSyncCooldown(): void {
 }
 
 export function isMarketConfigured(): boolean {
-  return Boolean((process.env.APMC_API_KEY ?? env.APMC_API_KEY)?.trim());
+  return Boolean(getMandiApiKey());
 }
 
 export function assertMarketConfigured(): void {
@@ -222,20 +229,103 @@ export function assertMarketConfigured(): void {
     throw new AppError(
       503,
       'MARKET_NOT_CONFIGURED',
-      'Market prices are not configured because APMC_API_KEY is missing'
+      'Market prices are not configured because MANDI_API_KEY / APMC_API_KEY is missing'
     );
   }
 }
 
-function getApmcApiKey(): string {
+function getMandiApiBase(): string {
+  const raw = (process.env.MANDI_API_BASE ?? env.MANDI_API_BASE ?? '').trim();
+  return (raw || DEFAULT_MANDI_API_BASE).replace(/\/+$/, '');
+}
+
+function getMandiApiKey(): string {
+  const mandiKey = (process.env.MANDI_API_KEY ?? env.MANDI_API_KEY ?? '').trim();
+  if (mandiKey) return mandiKey;
   return (process.env.APMC_API_KEY ?? env.APMC_API_KEY ?? '').trim();
 }
 
-function getApmcBaseUrl(): string {
-  const resId =
-    (process.env.APMC_RESOURCE_ID ?? env.APMC_RESOURCE_ID ?? '').trim() || DEFAULT_RESOURCE_ID;
-  return `https://api.data.gov.in/resource/${resId}`;
+function getMandiResourceId(): string {
+  const mandiRes = (process.env.MANDI_RESOURCE_ID ?? env.MANDI_RESOURCE_ID ?? '').trim();
+  if (mandiRes) return mandiRes;
+  return (process.env.APMC_RESOURCE_ID ?? env.APMC_RESOURCE_ID ?? '').trim() || DEFAULT_RESOURCE_ID;
 }
+
+function getAgmarknetFallbackUrl(): string {
+  const raw = (process.env.AGMARKNET_API_BASE ?? env.AGMARKNET_API_BASE ?? '').trim();
+  return raw || DEFAULT_AGMARKNET_FALLBACK_URL;
+}
+
+export interface DataGovMandiUrlFilters {
+  state?: string;
+  district?: string;
+  market?: string;
+  commodity?: string;
+  variety?: string;
+  grade?: string;
+}
+
+/**
+ * Builds the data.gov.in resource request URL.
+ * Note: data.gov.in requires the `.keyword` suffix ONLY on `filters[state.keyword]`;
+ * all other filters (district, market, commodity, variety, grade) must omit `.keyword`.
+ */
+export function buildDataGovMandiUrl(options: {
+  baseUrl?: string;
+  resourceId?: string;
+  apiKey: string;
+  limit?: number;
+  offset?: number;
+  filters?: DataGovMandiUrlFilters;
+}): string {
+  const base = (options.baseUrl ?? getMandiApiBase()).replace(/\/+$/, '');
+  const resourceId = (options.resourceId ?? getMandiResourceId()).trim();
+  const queryPairs: Array<[string, string]> = [
+    ['api-key', options.apiKey],
+    ['format', 'json'],
+    ['limit', String(options.limit ?? PAGE_LIMIT)],
+    ['offset', String(options.offset ?? 0)]
+  ];
+
+  const f = options.filters ?? {};
+  if (f.state?.trim()) {
+    queryPairs.push(['filters[state.keyword]', f.state.trim()]);
+  }
+  const nonStateFilters = ['district', 'market', 'commodity', 'variety', 'grade'] as const;
+  for (const key of nonStateFilters) {
+    const value = f[key]?.trim();
+    if (value) {
+      queryPairs.push([`filters[${key}]`, value]);
+    }
+  }
+
+  const qs = queryPairs.map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join('&');
+  return `${base}/resource/${encodeURIComponent(resourceId)}?${qs}`;
+}
+
+export function redactMandiSecrets(rawText: string, explicitKey?: string): string {
+  let redacted = rawText.replace(/([?&]api-key=)[^&\s]*/gi, '$1[REDACTED]');
+  const secrets = [
+    explicitKey,
+    process.env.MANDI_API_KEY,
+    env.MANDI_API_KEY,
+    process.env.APMC_API_KEY,
+    env.APMC_API_KEY
+  ]
+    .map((s) => (s ?? '').trim())
+    .filter((s) => s.length >= 4);
+
+  for (const secret of secrets) {
+    redacted = redacted.split(secret).join('[REDACTED]');
+    const encoded = encodeURIComponent(secret);
+    if (encoded !== secret) {
+      redacted = redacted.split(encoded).join('[REDACTED]');
+    }
+  }
+  return redacted;
+}
+
+export const redactMandiUrl = redactMandiSecrets;
 
 function escapeRegex(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -256,23 +346,37 @@ export function parseApmcArrivalDate(rawDate: unknown): Date | null {
     const month = Number(ddmmyyyy[2]);
     const year = Number(ddmmyyyy[3]);
     if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
-      return new Date(Date.UTC(year, month - 1, day, 0, 0, 0, 0));
+      const utc = new Date(Date.UTC(year, month - 1, day, 0, 0, 0, 0));
+      if (
+        utc.getUTCFullYear() === year &&
+        utc.getUTCMonth() === month - 1 &&
+        utc.getUTCDate() === day
+      ) {
+        return utc;
+      }
     }
+    return null;
   }
 
-  const yyyymmdd = s.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  const yyyymmdd = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
   if (yyyymmdd) {
     const year = Number(yyyymmdd[1]);
     const month = Number(yyyymmdd[2]);
     const day = Number(yyyymmdd[3]);
-    return new Date(Date.UTC(year, month - 1, day, 0, 0, 0, 0));
+    if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+      const utc = new Date(Date.UTC(year, month - 1, day, 0, 0, 0, 0));
+      if (
+        utc.getUTCFullYear() === year &&
+        utc.getUTCMonth() === month - 1 &&
+        utc.getUTCDate() === day
+      ) {
+        return utc;
+      }
+    }
+    return null;
   }
 
-  const parsed = new Date(s);
-  if (Number.isNaN(parsed.getTime())) return null;
-  return new Date(
-    Date.UTC(parsed.getUTCFullYear(), parsed.getUTCMonth(), parsed.getUTCDate(), 0, 0, 0, 0)
-  );
+  return null;
 }
 
 function rupeesToPaise(val: unknown): number {
@@ -338,14 +442,19 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function buildBodySnippet(payload: unknown): string {
+function buildBodySnippet(payload: unknown, apiKey?: string): string {
   if (payload === undefined || payload === null) return '';
-  if (typeof payload === 'string') return payload.slice(0, 200);
-  try {
-    return JSON.stringify(payload).slice(0, 200);
-  } catch {
-    return String(payload).slice(0, 200);
+  let text: string;
+  if (typeof payload === 'string') {
+    text = payload;
+  } else {
+    try {
+      text = JSON.stringify(payload);
+    } catch {
+      text = String(payload);
+    }
   }
+  return redactMandiSecrets(text, apiKey).slice(0, 200);
 }
 
 interface ApmcPagePayload {
@@ -358,53 +467,135 @@ interface UpstreamPageFetchResult {
   data: ApmcPagePayload | null;
   httpStatus: number | null;
   bodySnippet: string;
+  failedOrNon200: boolean;
 }
 
-async function fetchApmcPageWithBackoff(
-  params: Record<string, string | number>
-): Promise<UpstreamPageFetchResult> {
-  const url = getApmcBaseUrl();
+export async function fetchDataGovMandiPage(options: {
+  apiKey: string;
+  limit?: number;
+  offset?: number;
+  filters?: DataGovMandiUrlFilters;
+  deadlineMs?: number;
+}): Promise<UpstreamPageFetchResult> {
+  const url = buildDataGovMandiUrl({
+    apiKey: options.apiKey,
+    limit: options.limit ?? PAGE_LIMIT,
+    offset: options.offset ?? 0,
+    filters: options.filters
+  });
+  const redactedUrl = redactMandiUrl(url, options.apiKey);
+  const deadlineMs = options.deadlineMs ?? Date.now() + SYNC_RUN_BUDGET_MS;
   let attempt = 0;
 
   while (true) {
     try {
       const response = await axios.get<ApmcPagePayload>(url, {
-        params,
         timeout: 20_000
       });
       const httpStatus = typeof response?.status === 'number' ? response.status : 200;
-      const bodySnippet = buildBodySnippet(response?.data);
+      const bodySnippet = buildBodySnippet(response?.data, options.apiKey);
+
+      if (httpStatus === 403) {
+        logger.error(
+          {
+            source: 'data.gov.in',
+            url: redactedUrl,
+            state: options.filters?.state ?? null,
+            offset: options.offset ?? 0,
+            upstream_status: 403,
+            upstream_body_snippet: bodySnippet
+          },
+          'data.gov.in rejected the API key'
+        );
+        return { data: null, httpStatus: 403, bodySnippet, failedOrNon200: true };
+      }
+
+      if (httpStatus < 200 || httpStatus >= 300) {
+        const shouldRetry = httpStatus === 429 || httpStatus >= 500;
+        if (shouldRetry && attempt < MAX_RETRIES && Date.now() + RETRY_DELAY_MS < deadlineMs) {
+          attempt += 1;
+          logger.warn(
+            {
+              source: 'data.gov.in',
+              url: redactedUrl,
+              upstream_status: httpStatus,
+              upstream_body_snippet: bodySnippet,
+              attempt
+            },
+            'data.gov.in returned transient error status, retrying after backoff'
+          );
+          await sleep(RETRY_DELAY_MS);
+          continue;
+        }
+        logger.error(
+          {
+            source: 'data.gov.in',
+            url: redactedUrl,
+            state: options.filters?.state ?? null,
+            offset: options.offset ?? 0,
+            upstream_status: httpStatus,
+            upstream_body_snippet: bodySnippet
+          },
+          'data.gov.in returned non-200 status'
+        );
+        return { data: null, httpStatus, bodySnippet, failedOrNon200: true };
+      }
+
       const recordsCount = Array.isArray(response?.data?.records) ? response.data.records.length : 0;
 
       logger.info(
         {
-          state: params['filters[state]'] ?? null,
-          offset: params.offset,
+          source: 'data.gov.in',
+          url: redactedUrl,
+          state: options.filters?.state ?? null,
+          offset: options.offset ?? 0,
           upstream_status: httpStatus,
           upstream_body_snippet: bodySnippet,
           records_count: recordsCount
         },
-        'APMC upstream response'
+        'data.gov.in upstream response'
       );
 
-      return { data: response.data, httpStatus, bodySnippet };
+      return { data: response.data, httpStatus, bodySnippet, failedOrNon200: false };
     } catch (err) {
       const httpStatus = axios.isAxiosError(err) ? (err.response?.status ?? null) : null;
       const bodySnippet = axios.isAxiosError(err)
-        ? buildBodySnippet(err.response?.data ?? err.message)
-        : buildBodySnippet(err instanceof Error ? err.message : String(err));
+        ? buildBodySnippet(err.response?.data ?? err.message, options.apiKey)
+        : buildBodySnippet(err instanceof Error ? err.message : String(err), options.apiKey);
+      const safeErr = redactMandiSecrets(
+        err instanceof Error ? err.message : String(err),
+        options.apiKey
+      );
+
+      if (httpStatus === 403) {
+        logger.error(
+          {
+            source: 'data.gov.in',
+            url: redactedUrl,
+            state: options.filters?.state ?? null,
+            offset: options.offset ?? 0,
+            upstream_status: 403,
+            upstream_body_snippet: bodySnippet
+          },
+          'data.gov.in rejected the API key'
+        );
+        return { data: null, httpStatus: 403, bodySnippet, failedOrNon200: true };
+      }
+
       const shouldRetry =
         httpStatus === 429 || (httpStatus !== null && httpStatus >= 500) || httpStatus === null;
 
-      if (shouldRetry && attempt < MAX_RETRIES) {
+      if (shouldRetry && attempt < MAX_RETRIES && Date.now() + RETRY_DELAY_MS < deadlineMs) {
         attempt += 1;
         logger.warn(
           {
+            source: 'data.gov.in',
+            url: redactedUrl,
             upstream_status: httpStatus,
             upstream_body_snippet: bodySnippet,
             attempt
           },
-          'APMC API transient error, retrying after 2s backoff'
+          'data.gov.in transient error, retrying after backoff'
         );
         await sleep(RETRY_DELAY_MS);
         continue;
@@ -412,22 +603,89 @@ async function fetchApmcPageWithBackoff(
 
       logger.error(
         {
-          state: params['filters[state]'] ?? null,
-          offset: params.offset,
+          source: 'data.gov.in',
+          url: redactedUrl,
+          state: options.filters?.state ?? null,
+          offset: options.offset ?? 0,
           upstream_status: httpStatus,
           upstream_body_snippet: bodySnippet,
-          err: err instanceof Error ? err.message : String(err)
+          err: safeErr
         },
-        'APMC API request failed'
+        'data.gov.in request failed'
       );
-      return { data: null, httpStatus, bodySnippet };
+      return { data: null, httpStatus, bodySnippet, failedOrNon200: true };
     }
+  }
+}
+
+async function fetchAgmarknetFallback(options: {
+  state?: string;
+  apiKey: string;
+}): Promise<UpstreamPageFetchResult> {
+  const fallbackUrl = getAgmarknetFallbackUrl();
+  const redactedUrl = redactMandiUrl(fallbackUrl, options.apiKey);
+  try {
+    const response = await axios.get<ApmcPagePayload>(fallbackUrl, {
+      params: options.state?.trim() ? { state: options.state.trim() } : undefined,
+      timeout: 5_000
+    });
+    const httpStatus = typeof response?.status === 'number' ? response.status : 200;
+    const bodySnippet = buildBodySnippet(response?.data, options.apiKey);
+    if (httpStatus < 200 || httpStatus >= 300) {
+      logger.warn(
+        {
+          source: 'agmarknet',
+          url: redactedUrl,
+          state: options.state ?? null,
+          upstream_status: httpStatus,
+          upstream_body_snippet: bodySnippet
+        },
+        'Agmarknet fallback returned non-200 status'
+      );
+      return { data: null, httpStatus, bodySnippet, failedOrNon200: true };
+    }
+    const records = Array.isArray(response?.data?.records) ? response.data.records : [];
+    logger.info(
+      {
+        source: 'agmarknet',
+        url: redactedUrl,
+        state: options.state ?? null,
+        upstream_status: httpStatus,
+        upstream_body_snippet: bodySnippet,
+        records_count: records.length
+      },
+      'Agmarknet fallback upstream response'
+    );
+    return { data: response.data, httpStatus, bodySnippet, failedOrNon200: false };
+  } catch (err) {
+    const httpStatus = axios.isAxiosError(err) ? (err.response?.status ?? null) : null;
+    const bodySnippet = axios.isAxiosError(err)
+      ? buildBodySnippet(err.response?.data ?? err.message, options.apiKey)
+      : buildBodySnippet(err instanceof Error ? err.message : String(err), options.apiKey);
+    const safeErr = redactMandiSecrets(
+      err instanceof Error ? err.message : String(err),
+      options.apiKey
+    );
+    logger.warn(
+      {
+        source: 'agmarknet',
+        url: redactedUrl,
+        state: options.state ?? null,
+        upstream_status: httpStatus,
+        upstream_body_snippet: bodySnippet,
+        err: safeErr
+      },
+      'Agmarknet fallback request failed'
+    );
+    return { data: null, httpStatus, bodySnippet, failedOrNon200: true };
   }
 }
 
 export async function syncStateFromApmc(filters: {
   state?: string;
+  deadlineMs?: number;
 }): Promise<{
+  source: MandiSyncSource;
   pages_fetched: number;
   upserted: number;
   distinct_commodities: number;
@@ -443,51 +701,24 @@ export async function syncStateFromApmc(filters: {
     .select('canonical_key canonical_name names category aliases')
     .lean();
 
-  const apiKey = getApmcApiKey();
+  const apiKey = getMandiApiKey();
+  const deadlineMs = filters.deadlineMs ?? Date.now() + SYNC_RUN_BUDGET_MS;
   const fetchedAt = new Date();
   let offset = 0;
   let pagesFetched = 0;
-  let total = Infinity;
   let upserted = 0;
   let upstreamStatus: number | null = null;
   let upstreamBodySnippet = '';
+  let sourceUsed: MandiSyncSource = 'data.gov.in';
+  let primaryFailedOrNon200 = false;
 
   const commodityKeys = new Set<string>();
   const rawCommodities = new Set<string>();
   const markets = new Set<string>();
 
-  while (pagesFetched < MAX_PAGES_STATE && offset < total) {
-    const params: Record<string, string | number> = {
-      'api-key': apiKey,
-      format: 'json',
-      limit: PAGE_LIMIT,
-      offset
-    };
-    if (filters.state?.trim()) {
-      params['filters[state]'] = filters.state.trim();
-    }
-
-    const fetchRes = await fetchApmcPageWithBackoff(params);
-    if (
-      upstreamStatus === null ||
-      (upstreamStatus >= 200 &&
-        upstreamStatus < 300 &&
-        (fetchRes.httpStatus === null || fetchRes.httpStatus >= 400))
-    ) {
-      upstreamStatus = fetchRes.httpStatus;
-      upstreamBodySnippet = fetchRes.bodySnippet;
-    }
-
-    const data = fetchRes.data;
-    if (!data || !Array.isArray(data.records) || data.records.length === 0) {
-      break;
-    }
-
-    pagesFetched += 1;
-    total = typeof data.total === 'number' ? data.total : data.records.length;
-
+  const upsertRecordsBatch = async (records: Array<Record<string, unknown>>) => {
     const ops = [];
-    for (const raw of data.records) {
+    for (const raw of records) {
       const mapped = mapApmcRecord(raw, fetchedAt, runtimeMasters);
       if (!mapped) continue;
       commodityKeys.add(mapped.commodity_key);
@@ -510,16 +741,82 @@ export async function syncStateFromApmc(filters: {
       const bulkRes = await MandiPrice.collection.bulkWrite(ops, { ordered: false });
       upserted += (bulkRes.upsertedCount ?? 0) + (bulkRes.modifiedCount ?? 0);
     }
+  };
 
-    offset += data.records.length;
+  while (pagesFetched < MAX_PAGES_STATE) {
+    if (Date.now() >= deadlineMs) {
+      logger.warn(
+        {
+          source: 'data.gov.in',
+          state: filters.state ?? null,
+          pages_fetched: pagesFetched,
+          rows_upserted: upserted
+        },
+        'Mandi sync 5-minute time budget reached; stopping pagination'
+      );
+      break;
+    }
+
+    const fetchRes = await fetchDataGovMandiPage({
+      apiKey,
+      limit: PAGE_LIMIT,
+      offset,
+      filters: filters.state?.trim() ? { state: filters.state.trim() } : undefined,
+      deadlineMs
+    });
+
+    if (
+      upstreamStatus === null ||
+      (upstreamStatus >= 200 &&
+        upstreamStatus < 300 &&
+        (fetchRes.httpStatus === null || fetchRes.httpStatus >= 400))
+    ) {
+      upstreamStatus = fetchRes.httpStatus;
+      upstreamBodySnippet = fetchRes.bodySnippet;
+    }
+
+    if (fetchRes.failedOrNon200) {
+      if (pagesFetched === 0) {
+        primaryFailedOrNon200 = true;
+      }
+      break;
+    }
+
+    const data = fetchRes.data;
+    if (!data || !Array.isArray(data.records) || data.records.length === 0) {
+      break;
+    }
+
+    pagesFetched += 1;
+    await upsertRecordsBatch(data.records);
+
+    offset += PAGE_LIMIT;
     if (data.records.length < PAGE_LIMIT) {
       break;
+    }
+  }
+
+  // Fallback to Agmarknet ONLY when data.gov.in returned non-200 or threw.
+  if (primaryFailedOrNon200 && upserted === 0) {
+    const fallbackRes = await fetchAgmarknetFallback({
+      state: filters.state,
+      apiKey
+    });
+    if (!fallbackRes.failedOrNon200 && Array.isArray(fallbackRes.data?.records)) {
+      sourceUsed = 'agmarknet';
+      upstreamStatus = fallbackRes.httpStatus;
+      upstreamBodySnippet = fallbackRes.bodySnippet;
+      if (fallbackRes.data.records.length > 0) {
+        pagesFetched += 1;
+        await upsertRecordsBatch(fallbackRes.data.records);
+      }
     }
   }
 
   await upsertDiscoveredCommodities(Array.from(rawCommodities));
 
   return {
+    source: upserted > 0 ? sourceUsed : primaryFailedOrNon200 ? 'none' : sourceUsed,
     pages_fetched: pagesFetched,
     upserted,
     distinct_commodities: commodityKeys.size,
@@ -613,6 +910,7 @@ export async function syncGlobalMandiPrices(
         skipped: true,
         cooldown_active: false,
         cooldown_remaining_seconds: 0,
+        source: 'none',
         states: recentRun.states ?? [],
         pages_fetched: 0,
         rows_upserted: 0,
@@ -635,6 +933,7 @@ export async function syncGlobalMandiPrices(
 
   const runPromise = (async (): Promise<GlobalMandiSyncSummary> => {
     const states = await resolveDistinctActiveStates(options.states);
+    const deadlineMs = startedAt + SYNC_RUN_BUDGET_MS;
     const runDoc = await MarketSyncRun.create({
       started_at: new Date(startedAt),
       states,
@@ -649,12 +948,22 @@ export async function syncGlobalMandiPrices(
       let lastFetchedAt = new Date();
       let upstreamStatus: number | null = null;
       let upstreamBodySnippet = '';
+      let primarySource: MandiSyncSource = 'none';
 
       for (const state of states) {
-        const res = await syncStateFromApmc({ state });
+        if (Date.now() >= deadlineMs) {
+          logger.warn({ states, pages_fetched: totalPages }, 'Mandi sync 5-minute run budget exhausted');
+          break;
+        }
+        const res = await syncStateFromApmc({ state, deadlineMs });
         totalPages += res.pages_fetched;
         totalUpserted += res.upserted;
         totalMarkets += res.distinct_markets;
+        if (res.upserted > 0 && res.source !== 'none') {
+          primarySource = res.source;
+        } else if (primarySource === 'none') {
+          primarySource = res.source;
+        }
         for (const c of res.commodities) {
           commoditySet.add(c);
         }
@@ -703,6 +1012,7 @@ export async function syncGlobalMandiPrices(
         skipped: false,
         cooldown_active: false,
         cooldown_remaining_seconds: Math.round(COOLDOWN_MS / 1000),
+        source: primarySource,
         states,
         pages_fetched: totalPages,
         rows_upserted: totalUpserted,
@@ -723,6 +1033,7 @@ export async function syncGlobalMandiPrices(
 
       const logPayload = {
         run_id: summary.run_id,
+        source: summary.source,
         status: summary.status,
         states: summary.states,
         pages_fetched: summary.pages_fetched,
@@ -744,7 +1055,8 @@ export async function syncGlobalMandiPrices(
       return summary;
     } catch (err) {
       const finishedAt = new Date();
-      const message = err instanceof Error ? err.message : String(err);
+      const rawMessage = err instanceof Error ? err.message : String(err);
+      const message = redactMandiSecrets(rawMessage);
       await MarketSyncRun.updateOne(
         { _id: runDoc._id },
         {
@@ -815,6 +1127,7 @@ export async function syncFarmMandiPrices(
     skipped: globalSummary.skipped,
     cooldown_active: globalSummary.cooldown_active,
     cooldown_remaining_seconds: globalSummary.cooldown_remaining_seconds,
+    source: globalSummary.source,
     pages_fetched: globalSummary.pages_fetched,
     distinct_commodities: globalSummary.distinct_commodities,
     distinct_markets: globalSummary.distinct_markets,
@@ -840,6 +1153,7 @@ export async function syncFarmMandiPrices(
       after: {
         run_id: globalSummary.run_id,
         mode: options.mode ?? 'manual',
+        source: summary.source,
         status: summary.status,
         pages_fetched: summary.pages_fetched,
         rows_upserted: summary.rows_upserted,

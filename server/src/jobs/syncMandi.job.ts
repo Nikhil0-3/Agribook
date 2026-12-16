@@ -1,12 +1,17 @@
 import cron from 'node-cron';
 import Farm from '../db/models/Farm.js';
-import { isMarketConfigured, syncGlobalMandiPrices } from '../services/mandi.service.js';
+import {
+  isMarketConfigured,
+  syncGlobalMandiPrices,
+  type MandiSyncSource
+} from '../services/mandi.service.js';
 
 let scheduledTask: cron.ScheduledTask | null = null;
 
 export interface MandiSyncAllFarmsSummary {
   market_configured: boolean;
   run_id: string | null;
+  source: MandiSyncSource;
   status: 'succeeded' | 'no_data_from_source' | 'skipped';
   upstream_status: number | null;
   upstream_body_snippet: string;
@@ -27,6 +32,7 @@ export async function runMandiSyncAllFarms(options: { force?: boolean } = {}): P
     return {
       market_configured: false,
       run_id: null,
+      source: 'none',
       status: 'skipped',
       upstream_status: null,
       upstream_body_snippet: '',
@@ -51,6 +57,7 @@ export async function runMandiSyncAllFarms(options: { force?: boolean } = {}): P
   return {
     market_configured: true,
     run_id: globalRes.run_id,
+    source: globalRes.source,
     status: globalRes.status,
     upstream_status: globalRes.upstream_status,
     upstream_body_snippet: globalRes.upstream_body_snippet,
