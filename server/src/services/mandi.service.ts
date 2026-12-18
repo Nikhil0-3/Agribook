@@ -2908,3 +2908,102 @@ export async function getMarketForecast(params: {
     }))
   };
 }
+
+const istYmdFormatter = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Asia/Kolkata',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit'
+});
+
+/**
+ * Returns the calendar date (`YYYY-MM-DD`) in `Asia/Kolkata` (IST), never UTC,
+ * avoiding false staleness between 00:00 and 05:30 IST.
+ */
+export function getTodayIstYmd(now: Date = new Date()): string {
+  return istYmdFormatter.format(now);
+}
+
+export type MarketFreshnessResult =
+  | {
+      httpStatus: 200;
+      payload: {
+        status: 'ok';
+        latest_arrival_date: string;
+        hours_since_sync: number;
+        rows_last_24h: number;
+      };
+    }
+  | {
+      httpStatus: 503;
+      payload: {
+        status: 'stale';
+        latest_arrival_date: string;
+        days_old: number;
+      };
+    }
+  | {
+      httpStatus: 503;
+      payload: {
+        status: 'never_synced';
+      };
+    };
+
+export async function getMarketFreshnessStatus(
+  now: Date = new Date()
+): Promise<MarketFreshnessResult> {
+  const newestRow = await MandiPrice.findOne()
+    .sort({ arrival_date: -1, fetched_at: -1 })
+    .select('arrival_date fetched_at')
+    .lean();
+
+  if (!newestRow) {
+    return {
+      httpStatus: 503,
+      payload: { status: 'never_synced' }
+    };
+  }
+
+  const todayIstYmd = getTodayIstYmd(now);
+  const latestArrivalYmd = newestRow.arrival_date.toISOString().slice(0, 10);
+  const todayIstMs = Date.parse(`${todayIstYmd}T00:00:00.000Z`);
+  const latestArrivalMs = Date.parse(`${latestArrivalYmd}T00:00:00.000Z`);
+  const daysOld = Math.max(0, Math.round((todayIstMs - latestArrivalMs) / 86_400_000));
+
+  // Today (0) or yesterday (1) in IST is healthy; 2+ days old is stale.
+  if (daysOld >= 2) {
+    return {
+      httpStatus: 503,
+      payload: {
+        status: 'stale',
+        latest_arrival_date: latestArrivalYmd,
+        days_old: daysOld
+      }
+    };
+  }
+
+  const twentyFourHoursAgo = new Date(now.getTime() - 24 * 60 * 60 * 1000);
+  const [rowsLast24h, latestSyncRun] = await Promise.all([
+    MandiPrice.countDocuments({ fetched_at: { $gte: twentyFourHoursAgo } }),
+    MarketSyncRun.findOne({ status: 'succeeded' })
+      .sort({ finished_at: -1 })
+      .select('finished_at')
+      .lean()
+  ]);
+
+  const lastSyncRef = latestSyncRun?.finished_at ?? newestRow.fetched_at;
+  const hoursSinceSync = Math.max(
+    0,
+    Math.round(((now.getTime() - lastSyncRef.getTime()) / 3_600_000) * 10) / 10
+  );
+
+  return {
+    httpStatus: 200,
+    payload: {
+      status: 'ok',
+      latest_arrival_date: latestArrivalYmd,
+      hours_since_sync: hoursSinceSync,
+      rows_last_24h: rowsLast24h
+    }
+  };
+}

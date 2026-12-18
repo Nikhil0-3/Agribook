@@ -59,6 +59,116 @@ import {
 } from './report.service.js';
 import { createSaleWithLedger } from './sale.service.js';
 
+function extractPdfText(pdfBuffer: Buffer): string {
+  const pdfLatin1 = pdfBuffer.toString('latin1');
+
+  const inflateObjStream = (objId: string): string => {
+    const objRegex = new RegExp(`(?:^|\\r?\\n)${objId} 0 obj\\b([\\s\\S]*?)endobj`, 'm');
+    const m = objRegex.exec(pdfLatin1);
+    if (!m) return '';
+    const body = m[1]!;
+    const sIdx = body.indexOf('stream');
+    const eIdx = body.indexOf('endstream');
+    if (sIdx === -1 || eIdx === -1) return body;
+    let dataStart = sIdx + 6;
+    if (body[dataStart] === '\r' && body[dataStart + 1] === '\n') dataStart += 2;
+    else if (body[dataStart] === '\n') dataStart += 1;
+    let dataEnd = eIdx;
+    while (dataEnd > dataStart && (body[dataEnd - 1] === '\n' || body[dataEnd - 1] === '\r')) {
+      dataEnd -= 1;
+    }
+    const objStartOffset = m.index + (m[0]!.indexOf(body));
+    const raw = pdfBuffer.subarray(objStartOffset + dataStart, objStartOffset + dataEnd);
+    try {
+      return zlib.inflateSync(raw).toString('latin1');
+    } catch {
+      return raw.toString('latin1');
+    }
+  };
+
+  const parseCMap = (cmapText: string): Map<string, string> => {
+    const map = new Map<string, string>();
+    for (const sec of cmapText.matchAll(/beginbfchar([\s\S]*?)endbfchar/g)) {
+      for (const line of sec[1]!.matchAll(/<([0-9a-fA-F]+)>\s+<([0-9a-fA-F]+)>/g)) {
+        const cp = parseInt(line[2]!.slice(0, 4), 16);
+        if (!Number.isNaN(cp)) map.set(line[1]!.toUpperCase(), String.fromCodePoint(cp));
+      }
+    }
+    for (const sec of cmapText.matchAll(/beginbfrange([\s\S]*?)endbfrange/g)) {
+      for (const line of sec[1]!.matchAll(/<([0-9a-fA-F]+)>\s*<([0-9a-fA-F]+)>\s*\[([^\]]+)\]/g)) {
+        const start = parseInt(line[1]!, 16);
+        const hexLen = line[1]!.length;
+        let idx = 0;
+        for (const entry of line[3]!.matchAll(/<([^>]+)>/g)) {
+          const key = (start + idx).toString(16).toUpperCase().padStart(hexLen, '0');
+          const str = entry[1]!
+            .trim()
+            .split(/\s+/)
+            .map((h) => String.fromCodePoint(parseInt(h, 16)))
+            .join('');
+          map.set(key, str);
+          idx += 1;
+        }
+      }
+      for (const line of sec[1]!.matchAll(/^\s*<([0-9a-fA-F]+)>\s*<([0-9a-fA-F]+)>\s*<([0-9a-fA-F]+)>\s*$/gm)) {
+        const start = parseInt(line[1]!, 16);
+        const end = parseInt(line[2]!, 16);
+        let dst = parseInt(line[3]!, 16);
+        const hexLen = line[1]!.length;
+        for (let g = start; g <= end; g++, dst++) {
+          map.set(g.toString(16).toUpperCase().padStart(hexLen, '0'), String.fromCodePoint(dst));
+        }
+      }
+    }
+    return map;
+  };
+
+  const fontObjMap = new Map<string, Map<string, string>>();
+  for (const m of pdfLatin1.matchAll(/\/(F\d+)\s+(\d+)\s+0\s+R/g)) {
+    const fontName = m[1]!;
+    const fontObjId = m[2]!;
+    const fontObjRegex = new RegExp(`(?:^|\\r?\\n)${fontObjId} 0 obj\\b([\\s\\S]*?)endobj`, 'm');
+    const fontBody = fontObjRegex.exec(pdfLatin1)?.[1] ?? '';
+    const toUni = /\/ToUnicode\s+(\d+)\s+0\s+R/.exec(fontBody)?.[1];
+    if (toUni) {
+      fontObjMap.set(fontName, parseCMap(inflateObjStream(toUni)));
+    }
+  }
+
+  const decodeHex = (hexRaw: string, cmap?: Map<string, string>): string => {
+    if (!cmap || cmap.size === 0) return '';
+    const hex = hexRaw.toUpperCase();
+    let out = '';
+    for (let i = 0; i < hex.length; i += 4) {
+      out += cmap.get(hex.slice(i, i + 4)) ?? '';
+    }
+    return out;
+  };
+
+  const outLines: string[] = [];
+  for (const pageMatch of pdfLatin1.matchAll(/\/Contents\s+(\d+)\s+0\s+R/g)) {
+    const streamText = inflateObjStream(pageMatch[1]!);
+    for (const bt of streamText.matchAll(/\bBT\b([\s\S]*?)\bET\b/g)) {
+      let activeFont = 'F1';
+      let lineBuf = '';
+      for (const op of bt[1]!.matchAll(/\/(F\d+)\s+[\d.]+\s+Tf|\[([\s\S]*?)\]\s*TJ|<([0-9a-fA-F]+)>\s*Tj/g)) {
+        if (op[1]) {
+          activeFont = op[1];
+        } else if (op[2]) {
+          const cmap = fontObjMap.get(activeFont);
+          for (const sub of op[2].matchAll(/<([0-9a-fA-F]+)>/g)) {
+            lineBuf += decodeHex(sub[1]!, cmap);
+          }
+        } else if (op[3]) {
+          lineBuf += decodeHex(op[3], fontObjMap.get(activeFont));
+        }
+      }
+      if (lineBuf.trim()) outLines.push(lineBuf);
+    }
+  }
+  return outLines.join('\n');
+}
+
 function makeReq(params: {
   farmId: string;
   userId: string;
@@ -471,116 +581,6 @@ describe('report aggregations, scoping, settled immutability, and Devanagari PDF
   });
 
   it('maintains exact figure parity across cyclePnl(), English PDF, Marathi print HTML, and partner ledger', async () => {
-    function extractPdfText(pdfBuffer: Buffer): string {
-      const pdfLatin1 = pdfBuffer.toString('latin1');
-
-      const inflateObjStream = (objId: string): string => {
-        const objRegex = new RegExp(`(?:^|\\r?\\n)${objId} 0 obj\\b([\\s\\S]*?)endobj`, 'm');
-        const m = objRegex.exec(pdfLatin1);
-        if (!m) return '';
-        const body = m[1]!;
-        const sIdx = body.indexOf('stream');
-        const eIdx = body.indexOf('endstream');
-        if (sIdx === -1 || eIdx === -1) return body;
-        let dataStart = sIdx + 6;
-        if (body[dataStart] === '\r' && body[dataStart + 1] === '\n') dataStart += 2;
-        else if (body[dataStart] === '\n') dataStart += 1;
-        let dataEnd = eIdx;
-        while (dataEnd > dataStart && (body[dataEnd - 1] === '\n' || body[dataEnd - 1] === '\r')) {
-          dataEnd -= 1;
-        }
-        const objStartOffset = m.index + (m[0]!.indexOf(body));
-        const raw = pdfBuffer.subarray(objStartOffset + dataStart, objStartOffset + dataEnd);
-        try {
-          return zlib.inflateSync(raw).toString('latin1');
-        } catch {
-          return raw.toString('latin1');
-        }
-      };
-
-      const parseCMap = (cmapText: string): Map<string, string> => {
-        const map = new Map<string, string>();
-        for (const sec of cmapText.matchAll(/beginbfchar([\s\S]*?)endbfchar/g)) {
-          for (const line of sec[1]!.matchAll(/<([0-9a-fA-F]+)>\s+<([0-9a-fA-F]+)>/g)) {
-            const cp = parseInt(line[2]!.slice(0, 4), 16);
-            if (!Number.isNaN(cp)) map.set(line[1]!.toUpperCase(), String.fromCodePoint(cp));
-          }
-        }
-        for (const sec of cmapText.matchAll(/beginbfrange([\s\S]*?)endbfrange/g)) {
-          for (const line of sec[1]!.matchAll(/<([0-9a-fA-F]+)>\s*<([0-9a-fA-F]+)>\s*\[([^\]]+)\]/g)) {
-            const start = parseInt(line[1]!, 16);
-            const hexLen = line[1]!.length;
-            let idx = 0;
-            for (const entry of line[3]!.matchAll(/<([^>]+)>/g)) {
-              const key = (start + idx).toString(16).toUpperCase().padStart(hexLen, '0');
-              const str = entry[1]!
-                .trim()
-                .split(/\s+/)
-                .map((h) => String.fromCodePoint(parseInt(h, 16)))
-                .join('');
-              map.set(key, str);
-              idx += 1;
-            }
-          }
-          for (const line of sec[1]!.matchAll(/^\s*<([0-9a-fA-F]+)>\s*<([0-9a-fA-F]+)>\s*<([0-9a-fA-F]+)>\s*$/gm)) {
-            const start = parseInt(line[1]!, 16);
-            const end = parseInt(line[2]!, 16);
-            let dst = parseInt(line[3]!, 16);
-            const hexLen = line[1]!.length;
-            for (let g = start; g <= end; g++, dst++) {
-              map.set(g.toString(16).toUpperCase().padStart(hexLen, '0'), String.fromCodePoint(dst));
-            }
-          }
-        }
-        return map;
-      };
-
-      const fontObjMap = new Map<string, Map<string, string>>();
-      for (const m of pdfLatin1.matchAll(/\/(F\d+)\s+(\d+)\s+0\s+R/g)) {
-        const fontName = m[1]!;
-        const fontObjId = m[2]!;
-        const fontObjRegex = new RegExp(`(?:^|\\r?\\n)${fontObjId} 0 obj\\b([\\s\\S]*?)endobj`, 'm');
-        const fontBody = fontObjRegex.exec(pdfLatin1)?.[1] ?? '';
-        const toUni = /\/ToUnicode\s+(\d+)\s+0\s+R/.exec(fontBody)?.[1];
-        if (toUni) {
-          fontObjMap.set(fontName, parseCMap(inflateObjStream(toUni)));
-        }
-      }
-
-      const decodeHex = (hexRaw: string, cmap?: Map<string, string>): string => {
-        if (!cmap || cmap.size === 0) return '';
-        const hex = hexRaw.toUpperCase();
-        let out = '';
-        for (let i = 0; i < hex.length; i += 4) {
-          out += cmap.get(hex.slice(i, i + 4)) ?? '';
-        }
-        return out;
-      };
-
-      const outLines: string[] = [];
-      for (const pageMatch of pdfLatin1.matchAll(/\/Contents\s+(\d+)\s+0\s+R/g)) {
-        const streamText = inflateObjStream(pageMatch[1]!);
-        for (const bt of streamText.matchAll(/\bBT\b([\s\S]*?)\bET\b/g)) {
-          let activeFont = 'F1';
-          let lineBuf = '';
-          for (const op of bt[1]!.matchAll(/\/(F\d+)\s+[\d.]+\s+Tf|\[([\s\S]*?)\]\s*TJ|<([0-9a-fA-F]+)>\s*Tj/g)) {
-            if (op[1]) {
-              activeFont = op[1];
-            } else if (op[2]) {
-              const cmap = fontObjMap.get(activeFont);
-              for (const sub of op[2].matchAll(/<([0-9a-fA-F]+)>/g)) {
-                lineBuf += decodeHex(sub[1]!, cmap);
-              }
-            } else if (op[3]) {
-              lineBuf += decodeHex(op[3], fontObjMap.get(activeFont));
-            }
-          }
-          if (lineBuf.trim()) outLines.push(lineBuf);
-        }
-      }
-      return outLines.join('\n');
-    }
-
     // Create a seeded 8,000 kg @ Rs 25 Tomato cycle with 41,000 expenses and 100% partner-borne labour
     const parityCycle = await CropCycle.create({
       farm_id: farmId,
@@ -776,101 +776,6 @@ describe('report aggregations, scoping, settled immutability, and Devanagari PDF
   });
 
   it('generated settlement statement and receipt PDFs contain both attestation method and formatted timestamp', async () => {
-    const extractTextFromPdf = (pdfBuffer: Buffer): string => {
-      const pdfLatin1 = pdfBuffer.toString('latin1');
-      const inflateObjStream = (objId: string): string => {
-        const objRegex = new RegExp(`(?:^|\\r?\\n)${objId} 0 obj\\b([\\s\\S]*?)endobj`, 'm');
-        const m = objRegex.exec(pdfLatin1);
-        if (!m) return '';
-        const body = m[1]!;
-        const sIdx = body.indexOf('stream');
-        const eIdx = body.indexOf('endstream');
-        if (sIdx === -1 || eIdx === -1) return body;
-        let dataStart = sIdx + 6;
-        if (body[dataStart] === '\r' && body[dataStart + 1] === '\n') dataStart += 2;
-        else if (body[dataStart] === '\n') dataStart += 1;
-        let dataEnd = eIdx;
-        while (dataEnd > dataStart && (body[dataEnd - 1] === '\n' || body[dataEnd - 1] === '\r')) {
-          dataEnd -= 1;
-        }
-        const objStartOffset = m.index + m[0]!.indexOf(body);
-        const raw = pdfBuffer.subarray(objStartOffset + dataStart, objStartOffset + dataEnd);
-        try {
-          return zlib.inflateSync(raw).toString('latin1');
-        } catch {
-          return raw.toString('latin1');
-        }
-      };
-      const parseCMap = (cmapText: string): Map<string, string> => {
-        const map = new Map<string, string>();
-        for (const sec of cmapText.matchAll(/beginbfchar([\s\S]*?)endbfchar/g)) {
-          for (const line of sec[1]!.matchAll(/<([0-9a-fA-F]+)>\s+<([0-9a-fA-F]+)>/g)) {
-            const cp = parseInt(line[2]!.slice(0, 4), 16);
-            if (!Number.isNaN(cp)) map.set(line[1]!.toUpperCase(), String.fromCodePoint(cp));
-          }
-        }
-        for (const sec of cmapText.matchAll(/beginbfrange([\s\S]*?)endbfrange/g)) {
-          for (const line of sec[1]!.matchAll(/<([0-9a-fA-F]+)>\s*<([0-9a-fA-F]+)>\s*\[([^\]]+)\]/g)) {
-            const start = parseInt(line[1]!, 16);
-            const hexLen = line[1]!.length;
-            let idx = 0;
-            for (const entry of line[3]!.matchAll(/<([^>]+)>/g)) {
-              const key = (start + idx).toString(16).toUpperCase().padStart(hexLen, '0');
-              const str = entry[1]!
-                .trim()
-                .split(/\s+/)
-                .map((h) => String.fromCodePoint(parseInt(h, 16)))
-                .join('');
-              map.set(key, str);
-              idx += 1;
-            }
-          }
-          for (const line of sec[1]!.matchAll(/^\s*<([0-9a-fA-F]+)>\s*<([0-9a-fA-F]+)>\s*<([0-9a-fA-F]+)>\s*$/gm)) {
-            const start = parseInt(line[1]!, 16);
-            const end = parseInt(line[2]!, 16);
-            let dst = parseInt(line[3]!, 16);
-            const hexLen = line[1]!.length;
-            for (let g = start; g <= end; g++, dst++) {
-              map.set(g.toString(16).toUpperCase().padStart(hexLen, '0'), String.fromCodePoint(dst));
-            }
-          }
-        }
-        return map;
-      };
-      const fontObjMap = new Map<string, Map<string, string>>();
-      for (const m of pdfLatin1.matchAll(/\/(F\d+)\s+(\d+)\s+0\s+R/g)) {
-        const fontBody = new RegExp(`(?:^|\\r?\\n)${m[2]!} 0 obj\\b([\\s\\S]*?)endobj`, 'm').exec(pdfLatin1)?.[1] ?? '';
-        const toUni = /\/ToUnicode\s+(\d+)\s+0\s+R/.exec(fontBody)?.[1];
-        if (toUni) fontObjMap.set(m[1]!, parseCMap(inflateObjStream(toUni)));
-      }
-      const decodeHex = (hexRaw: string, cmap?: Map<string, string>): string => {
-        if (!cmap || cmap.size === 0) return '';
-        const hex = hexRaw.toUpperCase();
-        let out = '';
-        for (let i = 0; i < hex.length; i += 4) out += cmap.get(hex.slice(i, i + 4)) ?? '';
-        return out;
-      };
-      const outLines: string[] = [];
-      for (const pageMatch of pdfLatin1.matchAll(/\/Contents\s+(\d+)\s+0\s+R/g)) {
-        const streamText = inflateObjStream(pageMatch[1]!);
-        for (const bt of streamText.matchAll(/\bBT\b([\s\S]*?)\bET\b/g)) {
-          let activeFont = 'F1';
-          let lineBuf = '';
-          for (const op of bt[1]!.matchAll(/\/(F\d+)\s+[\d.]+\s+Tf|\[([\s\S]*?)\]\s*TJ|<([0-9a-fA-F]+)>\s*Tj/g)) {
-            if (op[1]) activeFont = op[1];
-            else if (op[2]) {
-              const cmap = fontObjMap.get(activeFont);
-              for (const sub of op[2].matchAll(/<([0-9a-fA-F]+)>/g)) lineBuf += decodeHex(sub[1]!, cmap);
-            } else if (op[3]) {
-              lineBuf += decodeHex(op[3], fontObjMap.get(activeFont));
-            }
-          }
-          if (lineBuf.trim()) outLines.push(lineBuf);
-        }
-      }
-      return outLines.join('\n');
-    };
-
     const ownerReq = makeReq({ farmId, userId: farmerId, role: 'owner' });
     const baseStmt = await partnerStatement(ownerReq, partnershipId);
     const ownerAt = new Date('2026-09-02T09:15:00.000Z');
@@ -891,7 +796,7 @@ describe('report aggregations, scoping, settled immutability, and Devanagari PDF
     };
 
     const stmtPdf = await generatePartnerStatementPdfBuffer(attestedStmt, 'en');
-    const stmtText = extractTextFromPdf(stmtPdf).replace(/\s+/g, ' ');
+    const stmtText = extractPdfText(stmtPdf).replace(/\s+/g, ' ');
     expect(stmtText).toContain('session');
     expect(stmtText).toContain('webauthn');
     expect(stmtText).toContain(expectedOwnerTs);
@@ -926,10 +831,22 @@ describe('report aggregations, scoping, settled immutability, and Devanagari PDF
       },
       'en'
     );
-    const receiptText = extractTextFromPdf(receiptPdf).replace(/\s+/g, ' ');
+    const receiptText = extractPdfText(receiptPdf).replace(/\s+/g, ' ');
     expect(receiptText).toContain('session');
     expect(receiptText).toContain('webauthn');
     expect(receiptText).toContain(expectedOwnerTs);
     expect(receiptText).toContain(expectedPartnerTs);
+  });
+
+  it('embeds ToUnicode CMaps so extractPdfText returns non-empty text for English cycle P&L PDFs', async () => {
+    const ownerReq = makeReq({ farmId, userId: farmerId, role: 'owner' });
+    const pnl = await cyclePnl(ownerReq, cycleId);
+    const enPdfBuf = await generateCyclePnlPdfBuffer(pnl, 'en');
+
+    expect(enPdfBuf.toString('latin1')).toMatch(/\/ToUnicode\s+\d+\s+0\s+R/);
+    const enPdfText = extractPdfText(enPdfBuf);
+    expect(enPdfText.trim().length).toBeGreaterThan(0);
+    expect(enPdfText).toContain('Crop Cycle Profit & Loss Statement');
+    expect(enPdfText).toContain('Net Revenue');
   });
 });

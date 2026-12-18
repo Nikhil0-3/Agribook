@@ -33,6 +33,7 @@ import {
   getLatestSucceededSyncAt,
   getMarketTrend,
   getRecentMarketPrices,
+  getTodayIstYmd,
   listMarketMandis,
   listMarketSyncRuns,
   mapApmcRecord,
@@ -1513,6 +1514,96 @@ describe('mandi service mapper, upserts, trend, and config guard (real test DB)'
     } finally {
       process.env.APMC_API_KEY = prevKey;
       await MandiPrice.deleteMany({ commodity_key: vsKey });
+    }
+  });
+
+  it('serves GET /api/v1/health/market publicly with 200 ok for fresh IST rows, 503 stale for 3-day-old rows, and 503 never_synced when empty', async () => {
+    const app = createApp();
+    const server: http.Server = await new Promise((resolve) => {
+      const s = app.listen(0, '127.0.0.1', () => resolve(s));
+    });
+    const port = (server.address() as { port: number }).port;
+    const endpoint = `http://127.0.0.1:${port}/api/v1/health/market`;
+
+    // Verify IST calendar date between 00:00 and 05:30 IST (19:30 UTC is already next day in IST)
+    expect(getTodayIstYmd(new Date('2026-12-18T19:30:00.000Z'))).toBe('2026-12-19');
+
+    const todayIstStr = getTodayIstYmd();
+    const todayIstUtcMidnight = new Date(`${todayIstStr}T00:00:00.000Z`);
+    const threeDaysAgo = new Date(todayIstUtcMidnight.getTime() - 3 * 24 * 60 * 60 * 1000);
+    const axiosGetSpy = vi.spyOn(axios, 'get');
+
+    try {
+      // Case 1: Empty collection -> 503 never_synced
+      await Promise.all([MandiPrice.deleteMany({}), MarketSyncRun.deleteMany({})]);
+      const emptyRes = await fetch(endpoint);
+      expect(emptyRes.status).toBe(503);
+      const emptyBody = (await emptyRes.json()) as { data: { status: string } };
+      expect(emptyBody.data).toEqual({ status: 'never_synced' });
+
+      // Case 2: Rows 3 days old -> 503 stale with days_old = 3
+      const staleDateStr = threeDaysAgo.toISOString().slice(0, 10);
+      await MandiPrice.create({
+        commodity: `HealthStaleTomato-${tag}`,
+        commodity_key: `healthstaletomato-${tag}`.toLowerCase(),
+        market: `APMC Pune ${tag}`,
+        district: 'Pune',
+        state: 'Maharashtra',
+        arrival_date: threeDaysAgo,
+        min_paise: 150_000,
+        max_paise: 210_000,
+        modal_paise: 180_000,
+        unit: 'quintal',
+        fetched_at: new Date(Date.now() - 72 * 60 * 60 * 1000)
+      });
+
+      const staleRes = await fetch(endpoint);
+      expect(staleRes.status).toBe(503);
+      const staleBody = (await staleRes.json()) as {
+        data: { status: string; latest_arrival_date: string; days_old: number };
+      };
+      expect(staleBody.data).toEqual({
+        status: 'stale',
+        latest_arrival_date: staleDateStr,
+        days_old: 3
+      });
+
+      // Case 3: Fresh row dated today in IST -> 200 ok with latest_arrival_date, hours_since_sync, rows_last_24h
+      await MandiPrice.create({
+        commodity: `HealthFreshTomato-${tag}`,
+        commodity_key: `healthfreshtomato-${tag}`.toLowerCase(),
+        market: `APMC Pune ${tag}`,
+        district: 'Pune',
+        state: 'Maharashtra',
+        arrival_date: todayIstUtcMidnight,
+        min_paise: 200_000,
+        max_paise: 260_000,
+        modal_paise: 230_000,
+        unit: 'quintal',
+        fetched_at: new Date()
+      });
+
+      const okRes = await fetch(endpoint);
+      expect(okRes.status).toBe(200);
+      const okBody = (await okRes.json()) as {
+        data: {
+          status: string;
+          latest_arrival_date: string;
+          hours_since_sync: number;
+          rows_last_24h: number;
+        };
+      };
+      expect(okBody.data.status).toBe('ok');
+      expect(okBody.data.latest_arrival_date).toBe(todayIstStr);
+      expect(typeof okBody.data.hours_since_sync).toBe('number');
+      expect(okBody.data.rows_last_24h).toBe(1);
+
+      // Zero outbound HTTP calls from the health check
+      expect(axiosGetSpy).not.toHaveBeenCalled();
+    } finally {
+      axiosGetSpy.mockRestore();
+      await Promise.all([MandiPrice.deleteMany({}), MarketSyncRun.deleteMany({})]);
+      await new Promise<void>((resolve) => server.close(() => resolve()));
     }
   });
 });

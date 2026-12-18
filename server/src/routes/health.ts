@@ -1,6 +1,8 @@
 import { Router } from 'express';
 import mongoose from 'mongoose';
 import { createRequire } from 'module';
+import { getMarketFreshnessStatus } from '../services/mandi.service.js';
+import { asyncHandler } from '../utils/asyncHandler.js';
 import { fail, ok } from '../utils/respond.js';
 
 const require = createRequire(import.meta.url);
@@ -39,5 +41,20 @@ router.get('/ready', async (_req, res) => {
     });
   }
 });
+
+router.get(
+  '/market',
+  asyncHandler(async (_req, res) => {
+    if (mongoose.connection.readyState !== 1 || !mongoose.connection.db) {
+      fail(res, 503, 'SERVICE_UNAVAILABLE', 'Database is unreachable', {
+        db: 'disconnected'
+      });
+      return;
+    }
+
+    const result = await getMarketFreshnessStatus();
+    ok(res, result.payload, undefined, result.httpStatus);
+  })
+);
 
 export default router;

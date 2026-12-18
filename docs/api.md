@@ -16,6 +16,8 @@ All money fields use integer paise (`*_paise`). Dates accept `YYYY-MM-DD` (store
 | Method | Path | Capability / Auth | Description |
 | --- | --- | --- | --- |
 | `GET` | `/api/v1/health` | Public | Returns `{ status, db, version, uptime }`. |
+| `GET` | `/api/v1/health/ready` | Public | Readiness probe pinging MongoDB (`200` or `503`). |
+| `GET` | `/api/v1/health/market` | Public | MongoDB-only mandi freshness check meant for an external uptime monitor (`200 ok`, `503 stale` / `never_synced`). |
 
 ## Auth & Users
 
@@ -475,6 +477,8 @@ All `/api/v1/market/*` mandi endpoints return `503 MARKET_NOT_CONFIGURED` when `
   - Liveness probe returning `200` `{ status: "ok", db, version, uptime }`.
 - `GET /health/ready` & `GET /api/v1/health/ready` (Public)
   - Readiness probe pinging MongoDB; returns `200` `{ status: "ready", db: "connected", version, uptime }` when reachable or `503 SERVICE_UNAVAILABLE` when MongoDB is unreachable.
+- `GET /health/market` & `GET /api/v1/health/market` (Public)
+  - Meant for an external uptime monitor; checks MongoDB (`MandiPrice` / `MarketSyncRun`) with no network calls using `Asia/Kolkata` today, returning `200` `{ status: "ok", latest_arrival_date, hours_since_sync, rows_last_24h }` when dated today or yesterday in IST, `503` `{ status: "stale", latest_arrival_date, days_old }` when 2+ days old, or `503` `{ status: "never_synced" }` when empty.
 - `GET /api/v1/brand/logo.png` (Public)
   - Serves the `512 × 512` brand PNG (`image/png`) with `Cache-Control: public, max-age=31536000, immutable`.
 
