@@ -1,4 +1,4 @@
-import { useEffect, type RefObject } from 'react';
+import { useEffect, useRef, type RefObject } from 'react';
 
 const FOCUSABLE_SELECTOR = [
   'a[href]',
@@ -34,6 +34,9 @@ export function useFocusTrap({
   onClose,
   lockScroll = true
 }: UseFocusTrapOptions): void {
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
   useEffect(() => {
     if (!active) return;
 
@@ -56,9 +59,9 @@ export function useFocusTrap({
     const rafId = window.requestAnimationFrame(focusInitial);
 
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && onClose) {
+      if (e.key === 'Escape' && onCloseRef.current) {
         e.stopPropagation();
-        onClose();
+        onCloseRef.current();
         return;
       }
 
@@ -102,5 +105,5 @@ export function useFocusTrap({
         });
       }
     };
-  }, [active, containerRef, lockScroll, onClose]);
+  }, [active, containerRef, lockScroll]);
 }
