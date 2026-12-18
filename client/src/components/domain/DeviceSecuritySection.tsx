@@ -40,22 +40,10 @@ import {
 } from '../../lib/webPush';
 import { Badge, Button, Card, Checkbox, ConfirmDialog, SectionCard, notify } from '../ui';
 
-export function DeviceSecuritySection({ showPush = true }: { showPush?: boolean }) {
+export function PushRemindersSection() {
   const { t } = useTranslation();
-  const queryClient = useQueryClient();
   const user = useAuthStore((s) => s.user);
   const accessToken = useAuthStore((s) => s.accessToken);
-
-  const [webAuthnSupported] = useState(() => isBasicWebAuthnSupported());
-  const [localBiometric, setLocalBiometric] = useState(() => getStoredBiometricDevice(user?.id));
-  const [serverCredCount, setServerCredCount] = useState(0);
-  const [registeredAt, setRegisteredAt] = useState<string | null>(
-    () => getStoredBiometricDevice(user?.id)?.registeredAt ?? null
-  );
-  const [registeringBio, setRegisteringBio] = useState(false);
-  const [forgetConfirmOpen, setForgetConfirmOpen] = useState(false);
-  const [forgettingBio, setForgettingBio] = useState(false);
-
   const [pushSupported] = useState(() => isWebPushSupported());
   const [permState, setPermState] = useState<NotificationPermission | 'unsupported'>(() =>
     getNotificationPermissionState()
@@ -64,107 +52,15 @@ export function DeviceSecuritySection({ showPush = true }: { showPush?: boolean 
   const [togglingPush, setTogglingPush] = useState(false);
   const [enablingBrowserPush, setEnablingBrowserPush] = useState(false);
   const [sendingTestPush, setSendingTestPush] = useState(false);
-  const [logoutAllOpen, setLogoutAllOpen] = useState(false);
-
-  const { data: sessionOverview } = useUserSessions(Boolean(accessToken && user?.id));
-  const revokeSession = useRevokeUserSession();
-  const logoutAllDevices = useLogoutAllDevices();
-
-  const { data: serverCreds } = useQuery({
-    queryKey: ['webauthn', 'credentials', user?.id],
-    enabled: Boolean(accessToken && user?.id),
-    queryFn: () => listServerWebAuthnCredentials(accessToken!)
-  });
 
   useEffect(() => {
-    const currentLocal = getStoredBiometricDevice(user?.id);
-    setLocalBiometric(currentLocal);
-    setRegisteredAt(currentLocal?.registeredAt ?? null);
-    if (!user || !serverCreds) return;
-
-    setServerCredCount(serverCreds.length);
-    const matching = currentLocal
-      ? serverCreds.find((c) => c.credential_id === currentLocal.credentialId)
-      : serverCreds[0];
-    if (matching?.created_at) {
-      setRegisteredAt(matching.created_at);
-    }
-    if (currentLocal && serverCreds.length === 0) {
-      clearStoredBiometricDevice(user.id);
-      setLocalBiometric(null);
-      setRegisteredAt(null);
-    }
-  }, [user, serverCreds]);
-
-  useEffect(() => {
-    if (!accessToken || !user || !showPush) return;
+    if (!accessToken || !user) return;
     void fetchPushStatus()
       .then((status) => setPushStatus(status))
       .catch(() => undefined);
-  }, [accessToken, user, showPush]);
+  }, [accessToken, user]);
 
   if (!user) return null;
-
-  const isRegisteredOnThisDevice =
-    Boolean(localBiometric && localBiometric.userId === user.id) || serverCredCount > 0;
-  const formattedRegisteredDate =
-    registeredAt && !Number.isNaN(new Date(registeredAt).getTime())
-      ? new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).format(new Date(registeredAt))
-      : null;
-
-  const handleEnableBiometric = async () => {
-    if (!accessToken || !user) return;
-    setRegisteringBio(true);
-    try {
-      const staySignedIn =
-        typeof window !== 'undefined' &&
-        window.localStorage.getItem('agribook_stay_signed_in') !== 'false';
-      const saved = await registerBiometricCredential({
-        accessToken,
-        userId: user.id,
-        phone: user.phone,
-        userName: user.name,
-        staySignedIn
-      });
-      setLocalBiometric(saved);
-      setRegisteredAt(saved.registeredAt);
-      setServerCredCount((c) => Math.max(1, c));
-      await queryClient.invalidateQueries({ queryKey: ['webauthn', 'credentials'] });
-      notify.success(t('biometric.enabledToast'));
-    } catch (err) {
-      const isCancelled =
-        err instanceof Error && (err.name === 'NotAllowedError' || err.name === 'AbortError');
-      const normalized = extractNormalizedError(err);
-      void reportWebAuthnFailure({
-        errorName: err instanceof Error ? err.name : normalized.code,
-        reason: normalized.message,
-        stage: 'registration'
-      });
-      if (!isCancelled) {
-        notify.error(normalized.message);
-      }
-    } finally {
-      setRegisteringBio(false);
-    }
-  };
-
-  const handleForgetDevice = async () => {
-    if (!accessToken) return;
-    setForgettingBio(true);
-    try {
-      await forgetCurrentBiometricDevice(accessToken, user.id);
-      setLocalBiometric(null);
-      setRegisteredAt(null);
-      setServerCredCount(0);
-      await queryClient.invalidateQueries({ queryKey: ['webauthn', 'credentials'] });
-      setForgetConfirmOpen(false);
-      notify.success(t('biometric.forgotToast'));
-    } catch (err) {
-      notify.error(extractNormalizedError(err).message);
-    } finally {
-      setForgettingBio(false);
-    }
-  };
 
   const handleTogglePush = async (checked: boolean) => {
     setTogglingPush(true);
@@ -233,6 +129,208 @@ export function DeviceSecuritySection({ showPush = true }: { showPush?: boolean 
   const subscribedCount = pushStatus?.subscriptions.length ?? 0;
 
   return (
+    <SectionCard
+      title={t('pushReminders.sectionTitle')}
+      subtitle={t('pushReminders.sectionSubtitle')}
+    >
+      <div className="space-y-4">
+        <div className="flex items-center justify-between gap-3">
+          <div className="min-w-0 flex-1">
+            <Checkbox
+              label={t('pushReminders.toggleLabel')}
+              description={t('pushReminders.toggleHint')}
+              checked={remindersEnabled}
+              disabled={togglingPush}
+              onChange={(checked) => void handleTogglePush(checked)}
+            />
+          </div>
+          <Badge tone={remindersEnabled ? 'success' : 'neutral'}>
+            {remindersEnabled ? (
+              <span className="inline-flex items-center gap-1">
+                <Bell className="w-3 h-3" aria-hidden="true" />
+                19:00 IST
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1">
+                <BellOff className="w-3 h-3" aria-hidden="true" />
+                {t('pushReminders.badgeOff')}
+              </span>
+            )}
+          </Badge>
+        </div>
+
+        {pushStatus?.paused_for_inactivity ? (
+          <div className="rounded-[12px] border border-amber-600/30 bg-amber-50 p-3 text-xs text-ink-800">
+            {t('pushReminders.pausedNotice')}
+          </div>
+        ) : null}
+
+        {pushSupported && permState === 'default' ? (
+          <div className="rounded-[12px] border border-sand-200 bg-sand-50 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <p className="text-xs text-ink-600">{t('pushReminders.permissionDefaultHint')}</p>
+            <Button
+              type="button"
+              variant="primary"
+              size="sm"
+              loading={enablingBrowserPush}
+              leftIcon={<Bell className="w-4 h-4" aria-hidden="true" />}
+              onClick={() => void handleEnableBrowserReminders()}
+            >
+              {t('pushReminders.enableBrowserBtn')}
+            </Button>
+          </div>
+        ) : null}
+
+        {pushSupported && permState === 'denied' ? (
+          <p className="text-xs text-amber-700">{t('pushReminders.permissionDeniedHint')}</p>
+        ) : null}
+
+        {pushSupported && permState === 'granted' && subscribedCount === 0 ? (
+          <div>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              loading={enablingBrowserPush}
+              leftIcon={<Bell className="w-4 h-4" aria-hidden="true" />}
+              onClick={() => void handleEnableBrowserReminders()}
+            >
+              {t('pushReminders.enableBrowserBtn')}
+            </Button>
+          </div>
+        ) : null}
+
+        {subscribedCount > 0 ? (
+          <div className="flex flex-wrap items-center gap-3">
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              loading={sendingTestPush}
+              leftIcon={<Send className="w-4 h-4" aria-hidden="true" />}
+              onClick={() => void handleSendTestPush()}
+            >
+              {t('pushReminders.testBtn')}
+            </Button>
+          </div>
+        ) : null}
+      </div>
+    </SectionCard>
+  );
+}
+
+export function DeviceSecuritySection({ showPush = true }: { showPush?: boolean }) {
+  const { t } = useTranslation();
+  const queryClient = useQueryClient();
+  const user = useAuthStore((s) => s.user);
+  const accessToken = useAuthStore((s) => s.accessToken);
+
+  const [webAuthnSupported] = useState(() => isBasicWebAuthnSupported());
+  const [localBiometric, setLocalBiometric] = useState(() => getStoredBiometricDevice(user?.id));
+  const [serverCredCount, setServerCredCount] = useState(0);
+  const [registeredAt, setRegisteredAt] = useState<string | null>(
+    () => getStoredBiometricDevice(user?.id)?.registeredAt ?? null
+  );
+  const [registeringBio, setRegisteringBio] = useState(false);
+  const [forgetConfirmOpen, setForgetConfirmOpen] = useState(false);
+  const [forgettingBio, setForgettingBio] = useState(false);
+
+  const [logoutAllOpen, setLogoutAllOpen] = useState(false);
+
+  const { data: sessionOverview } = useUserSessions(Boolean(accessToken && user?.id));
+  const revokeSession = useRevokeUserSession();
+  const logoutAllDevices = useLogoutAllDevices();
+
+  const { data: serverCreds } = useQuery({
+    queryKey: ['webauthn', 'credentials', user?.id],
+    enabled: Boolean(accessToken && user?.id),
+    queryFn: () => listServerWebAuthnCredentials(accessToken!)
+  });
+
+  useEffect(() => {
+    const currentLocal = getStoredBiometricDevice(user?.id);
+    setLocalBiometric(currentLocal);
+    setRegisteredAt(currentLocal?.registeredAt ?? null);
+    if (!user || !serverCreds) return;
+
+    setServerCredCount(serverCreds.length);
+    const matching = currentLocal
+      ? serverCreds.find((c) => c.credential_id === currentLocal.credentialId)
+      : serverCreds[0];
+    if (matching?.created_at) {
+      setRegisteredAt(matching.created_at);
+    }
+    if (currentLocal && serverCreds.length === 0) {
+      clearStoredBiometricDevice(user.id);
+      setLocalBiometric(null);
+      setRegisteredAt(null);
+    }
+  }, [user, serverCreds]);
+
+  if (!user) return null;
+
+  const isRegisteredOnThisDevice =
+    Boolean(localBiometric && localBiometric.userId === user.id) || serverCredCount > 0;
+  const formattedRegisteredDate =
+    registeredAt && !Number.isNaN(new Date(registeredAt).getTime())
+      ? new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).format(new Date(registeredAt))
+      : null;
+
+  const handleEnableBiometric = async () => {
+    if (!accessToken || !user) return;
+    setRegisteringBio(true);
+    try {
+      const staySignedIn =
+        typeof window !== 'undefined' &&
+        window.localStorage.getItem('agribook_stay_signed_in') !== 'false';
+      const saved = await registerBiometricCredential({
+        accessToken,
+        userId: user.id,
+        phone: user.phone,
+        userName: user.name,
+        staySignedIn
+      });
+      setLocalBiometric(saved);
+      setRegisteredAt(saved.registeredAt);
+      setServerCredCount((c) => Math.max(1, c));
+      await queryClient.invalidateQueries({ queryKey: ['webauthn', 'credentials'] });
+      notify.success(t('biometric.enabledToast'));
+    } catch (err) {
+      const isCancelled =
+        err instanceof Error && (err.name === 'NotAllowedError' || err.name === 'AbortError');
+      const normalized = extractNormalizedError(err);
+      void reportWebAuthnFailure({
+        errorName: err instanceof Error ? err.name : normalized.code,
+        reason: normalized.message,
+        stage: 'registration'
+      });
+      if (!isCancelled) {
+        notify.error(normalized.message);
+      }
+    } finally {
+      setRegisteringBio(false);
+    }
+  };
+
+  const handleForgetDevice = async () => {
+    if (!accessToken) return;
+    setForgettingBio(true);
+    try {
+      await forgetCurrentBiometricDevice(accessToken, user.id);
+      setLocalBiometric(null);
+      setRegisteredAt(null);
+      setServerCredCount(0);
+      await queryClient.invalidateQueries({ queryKey: ['webauthn', 'credentials'] });
+      setForgetConfirmOpen(false);
+      notify.success(t('biometric.forgotToast'));
+    } catch (err) {
+      notify.error(extractNormalizedError(err).message);
+    } finally {
+      setForgettingBio(false);
+    }
+  };
+
+  return (
     <div className="space-y-5">
       <SectionCard
         title={t('biometric.sectionTitle')}
@@ -298,95 +396,7 @@ export function DeviceSecuritySection({ showPush = true }: { showPush?: boolean 
         </div>
       </SectionCard>
 
-      {showPush ? (
-        <SectionCard
-          title={t('pushReminders.sectionTitle')}
-          subtitle={t('pushReminders.sectionSubtitle')}
-        >
-          <div className="space-y-4">
-            <div className="flex items-center justify-between gap-3">
-              <div className="min-w-0 flex-1">
-                <Checkbox
-                  label={t('pushReminders.toggleLabel')}
-                  description={t('pushReminders.toggleHint')}
-                  checked={remindersEnabled}
-                  disabled={togglingPush}
-                  onChange={(checked) => void handleTogglePush(checked)}
-                />
-              </div>
-              <Badge tone={remindersEnabled ? 'success' : 'neutral'}>
-                {remindersEnabled ? (
-                  <span className="inline-flex items-center gap-1">
-                    <Bell className="w-3 h-3" aria-hidden="true" />
-                    19:00 IST
-                  </span>
-                ) : (
-                  <span className="inline-flex items-center gap-1">
-                    <BellOff className="w-3 h-3" aria-hidden="true" />
-                    {t('pushReminders.badgeOff')}
-                  </span>
-                )}
-              </Badge>
-            </div>
-
-            {pushStatus?.paused_for_inactivity ? (
-              <div className="rounded-[12px] border border-amber-600/30 bg-amber-50 p-3 text-xs text-ink-800">
-                {t('pushReminders.pausedNotice')}
-              </div>
-            ) : null}
-
-            {pushSupported && permState === 'default' ? (
-              <div className="rounded-[12px] border border-sand-200 bg-sand-50 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <p className="text-xs text-ink-600">{t('pushReminders.permissionDefaultHint')}</p>
-                <Button
-                  type="button"
-                  variant="primary"
-                  size="sm"
-                  loading={enablingBrowserPush}
-                  leftIcon={<Bell className="w-4 h-4" aria-hidden="true" />}
-                  onClick={() => void handleEnableBrowserReminders()}
-                >
-                  {t('pushReminders.enableBrowserBtn')}
-                </Button>
-              </div>
-            ) : null}
-
-            {pushSupported && permState === 'denied' ? (
-              <p className="text-xs text-amber-700">{t('pushReminders.permissionDeniedHint')}</p>
-            ) : null}
-
-            {pushSupported && permState === 'granted' && subscribedCount === 0 ? (
-              <div>
-                <Button
-                  type="button"
-                  variant="secondary"
-                  size="sm"
-                  loading={enablingBrowserPush}
-                  leftIcon={<Bell className="w-4 h-4" aria-hidden="true" />}
-                  onClick={() => void handleEnableBrowserReminders()}
-                >
-                  {t('pushReminders.enableBrowserBtn')}
-                </Button>
-              </div>
-            ) : null}
-
-            {subscribedCount > 0 ? (
-              <div className="flex flex-wrap items-center gap-3">
-                <Button
-                  type="button"
-                  variant="secondary"
-                  size="sm"
-                  loading={sendingTestPush}
-                  leftIcon={<Send className="w-4 h-4" aria-hidden="true" />}
-                  onClick={() => void handleSendTestPush()}
-                >
-                  {t('pushReminders.testBtn')}
-                </Button>
-              </div>
-            ) : null}
-          </div>
-        </SectionCard>
-      ) : null}
+      {showPush ? <PushRemindersSection /> : null}
 
       <ConfirmDialog
         open={forgetConfirmOpen}

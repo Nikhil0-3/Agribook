@@ -3,10 +3,29 @@ import { create } from 'zustand';
 export type ThemeMode = 'light' | 'dark';
 
 const UI_PREFS_STORAGE_KEY = 'agribook_ui_prefs_v1';
+export const SIDEBAR_PIN_STORAGE_KEY = 'agribook_sidebar_pinned_v1';
 
 interface StoredUiPrefs {
   theme: ThemeMode;
   largeText: boolean;
+}
+
+export function readStoredSidebarPinned(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.localStorage.getItem(SIDEBAR_PIN_STORAGE_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+export function persistSidebarPinned(pinned: boolean): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(SIDEBAR_PIN_STORAGE_KEY, pinned ? 'true' : 'false');
+  } catch {
+    // Ignore storage quota issues
+  }
 }
 
 function readStoredUiPrefs(): StoredUiPrefs {
@@ -48,6 +67,7 @@ export function syncDocumentUiPreferences(): void {
 }
 
 const initialPrefs = readStoredUiPrefs();
+const initialSidebarPinned = readStoredSidebarPinned();
 
 export interface PlanLimitAlertState {
   message: string;
@@ -60,10 +80,13 @@ export interface PlanLimitAlertState {
 }
 
 interface UiState {
+  sidebarPinned: boolean;
   sidebarCollapsed: boolean;
   theme: ThemeMode;
   largeText: boolean;
   planLimitAlert: PlanLimitAlertState | null;
+  setSidebarPinned: (pinned: boolean) => void;
+  toggleSidebarPin: () => void;
   setSidebarCollapsed: (collapsed: boolean) => void;
   toggleSidebarCollapsed: () => void;
   expandSidebar: () => void;
@@ -77,15 +100,27 @@ interface UiState {
 }
 
 export const useUiStore = create<UiState>((set) => ({
-  sidebarCollapsed: true,
+  sidebarPinned: initialSidebarPinned,
+  sidebarCollapsed: !initialSidebarPinned,
   theme: initialPrefs.theme,
   largeText: initialPrefs.largeText,
   planLimitAlert: null,
+  setSidebarPinned: (pinned) => {
+    persistSidebarPinned(pinned);
+    set({ sidebarPinned: pinned, sidebarCollapsed: !pinned });
+  },
+  toggleSidebarPin: () =>
+    set((state) => {
+      const nextPinned = !state.sidebarPinned;
+      persistSidebarPinned(nextPinned);
+      return { sidebarPinned: nextPinned, sidebarCollapsed: !nextPinned };
+    }),
   setSidebarCollapsed: (collapsed) => set({ sidebarCollapsed: collapsed }),
   toggleSidebarCollapsed: () =>
     set((state) => ({ sidebarCollapsed: !state.sidebarCollapsed })),
   expandSidebar: () => set({ sidebarCollapsed: false }),
-  collapseSidebar: () => set({ sidebarCollapsed: true }),
+  collapseSidebar: () =>
+    set((state) => ({ sidebarCollapsed: !state.sidebarPinned })),
   setTheme: (theme) =>
     set((state) => {
       persistUiPrefs({ theme, largeText: state.largeText });

@@ -63,6 +63,8 @@
     "design": "डिझाईन प्रणाली",
     "expandSidebar": "मेनू मोठा करा",
     "collapseSidebar": "मेनू छोटा करा",
+    "pinSidebar": "साइडबार पिन करा",
+    "unpinSidebar": "साइडबार अनपिन करा",
     "openMenu": "मेनू उघडा",
     "notifications": "सूचना",
     "seasonLabel": "चालू हंगाम",
@@ -1373,7 +1375,18 @@
     "yearEndCloseBtn": "पीक वर्ष बंद करा",
     "yearEndClosedMsg": "पीक वर्ष {{year}} बंद करून लॉक केले",
     "activeBadge": "सक्रिय",
-    "unlockedBadge": "अनलॉक"
+    "unlockedBadge": "अनलॉक",
+    "tabsLabel": "सेटिंग्ज विभाग",
+    "tabs": {
+      "account": "खाते",
+      "farm": "शेत",
+      "money": "आर्थिक",
+      "plan": "प्लॅन",
+      "security": "डिव्हाइसेस आणि सुरक्षा",
+      "notifications": "सूचना",
+      "data": "डेटा"
+    },
+    "changePinLinkBtn": "पिन बदला"
   },
   "planUsage": {
     "cardTitle": "प्लॅन आणि वापर",

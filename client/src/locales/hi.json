@@ -63,6 +63,8 @@
     "design": "डिज़ाइन प्रणाली",
     "expandSidebar": "साइडबार फैलाएं",
     "collapseSidebar": "साइडबार समेटें",
+    "pinSidebar": "साइडबार पिन करें",
+    "unpinSidebar": "साइडबार अनपिन करें",
     "openMenu": "मेनू खोलें",
     "notifications": "सूचनाएं",
     "seasonLabel": "सक्रिय मौसम",
@@ -1373,7 +1375,18 @@
     "yearEndCloseBtn": "फसल वर्ष बंद करें",
     "yearEndClosedMsg": "फसल वर्ष {{year}} बंद और लॉक हुआ",
     "activeBadge": "सक्रिय",
-    "unlockedBadge": "अनलॉक"
+    "unlockedBadge": "अनलॉक",
+    "tabsLabel": "सेटिंग्स अनुभाग",
+    "tabs": {
+      "account": "खाता",
+      "farm": "खेत",
+      "money": "पैसा",
+      "plan": "प्लान",
+      "security": "डिवाइस और सुरक्षा",
+      "notifications": "सूचनाएं",
+      "data": "डेटा"
+    },
+    "changePinLinkBtn": "पिन बदलें"
   },
   "planUsage": {
     "cardTitle": "प्लान और उपयोग",

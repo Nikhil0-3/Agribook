@@ -63,6 +63,8 @@
     "design": "Design System",
     "expandSidebar": "Expand sidebar",
     "collapseSidebar": "Collapse sidebar",
+    "pinSidebar": "Pin sidebar open",
+    "unpinSidebar": "Unpin sidebar",
     "openMenu": "Open menu",
     "notifications": "Notifications",
     "seasonLabel": "Active Season",
@@ -1373,7 +1375,18 @@
     "yearEndCloseBtn": "Close Crop Year",
     "yearEndClosedMsg": "Crop year {{year}} closed and locked",
     "activeBadge": "Active",
-    "unlockedBadge": "Unlocked"
+    "unlockedBadge": "Unlocked",
+    "tabsLabel": "Settings sections",
+    "tabs": {
+      "account": "Account",
+      "farm": "Farm",
+      "money": "Money",
+      "plan": "Plan",
+      "security": "Devices & Security",
+      "notifications": "Notifications",
+      "data": "Data"
+    },
+    "changePinLinkBtn": "Change PIN"
   },
   "planUsage": {
     "cardTitle": "Plan and usage",

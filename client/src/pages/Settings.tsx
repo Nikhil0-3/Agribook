@@ -1,10 +1,15 @@
 import React, { useEffect, useState } from 'react';
 import {
   Activity,
+  Bell,
   CheckCircle2,
+  ChevronDown,
   ClipboardCheck,
+  CreditCard,
+  Database,
   Download,
   FileSearch,
+  IndianRupee,
   KeyRound,
   Languages,
   Lock,
@@ -13,14 +18,16 @@ import {
   Plus,
   Save,
   Shield,
+  Sprout,
   Star,
   Trash2,
   Type,
   Unlock,
+  User as UserIcon,
   UserMinus,
   UserPlus
 } from 'lucide-react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import {
   useCreateFarmUser,
@@ -54,7 +61,10 @@ import { CreditProfileCard } from '../components/domain/CreditProfileCard';
 import { PinFieldMap, type PinFieldSavePayload } from '../components/domain/PinFieldMap';
 import { PlanAndUsageCard } from '../components/domain/PlanAndUsageCard';
 import { ReferenceYieldsCard } from '../components/domain/ReferenceYieldsCard';
-import { DeviceSecuritySection } from '../components/domain/DeviceSecuritySection';
+import {
+  DeviceSecuritySection,
+  PushRemindersSection
+} from '../components/domain/DeviceSecuritySection';
 import {
   LastResetMeta,
   ResetCredentialsModal,
@@ -72,15 +82,41 @@ import {
   SectionCard,
   Select,
   Switch,
+  Tabs,
   notify
 } from '../components/ui';
+import { useMediaQuery } from '../hooks/useMediaQuery';
+import { cn } from '../lib/cn';
 import { enumLabel } from '../lib/enums';
 import { setEnglishNumeralsPreference } from '../lib/format';
 import { useAuthStore } from '../stores/authStore';
 import { useUiStore } from '../stores/uiStore';
 
+export const SETTINGS_TAB_ORDER = [
+  'account',
+  'farm',
+  'money',
+  'plan',
+  'security',
+  'notifications',
+  'data'
+] as const;
+
+export type SettingsTabId = (typeof SETTINGS_TAB_ORDER)[number];
+
+export function parseSettingsTab(raw: string | null): SettingsTabId {
+  if (raw && (SETTINGS_TAB_ORDER as readonly string[]).includes(raw)) {
+    return raw as SettingsTabId;
+  }
+  return 'account';
+}
+
 export default function Settings() {
   const { t } = useTranslation();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const isTabLayout = useMediaQuery('(min-width: 768px)');
+  const activeTab = parseSettingsTab(searchParams.get('tab'));
+  const [openAccordion, setOpenAccordion] = useState<SettingsTabId | null>(activeTab);
   const currentUser = useAuthStore((s) => s.user);
   const farm = useAuthStore((s) => s.farm);
   const refreshAuthContext = useAuthStore((s) => s.refreshAuthContext);
@@ -89,6 +125,35 @@ export default function Settings() {
   const largeText = useUiStore((s) => s.largeText);
   const setLargeText = useUiStore((s) => s.setLargeText);
   const isOwner = currentUser?.role === 'owner';
+
+  useEffect(() => {
+    const raw = searchParams.get('tab');
+    if (raw !== activeTab) {
+      const next = new URLSearchParams(searchParams);
+      next.set('tab', activeTab);
+      setSearchParams(next, { replace: true });
+    }
+  }, [activeTab, searchParams, setSearchParams]);
+
+  useEffect(() => {
+    setOpenAccordion(activeTab);
+  }, [activeTab]);
+
+  const handleSelectTab = (tabId: string) => {
+    const parsed = parseSettingsTab(tabId);
+    const next = new URLSearchParams(searchParams);
+    next.set('tab', parsed);
+    setSearchParams(next);
+    setOpenAccordion(parsed);
+  };
+
+  const handleToggleAccordion = (tabId: SettingsTabId) => {
+    if (openAccordion === tabId) {
+      setOpenAccordion(null);
+      return;
+    }
+    handleSelectTab(tabId);
+  };
 
   const [farmName, setFarmName] = useState(farm?.name ?? '');
   const [village, setVillage] = useState(String(farm?.village ?? ''));
@@ -349,14 +414,21 @@ export default function Settings() {
     }
   };
 
-  return (
-    <div className="space-y-6 max-w-3xl">
-      <PageHeader title={t('settingsPage.title')} subtitle={t('settingsPage.subtitle')} />
+  const tabConfigs = [
+    { value: 'account' as const, label: t('settingsPage.tabs.account'), icon: UserIcon },
+    { value: 'farm' as const, label: t('settingsPage.tabs.farm'), icon: Sprout },
+    { value: 'money' as const, label: t('settingsPage.tabs.money'), icon: IndianRupee },
+    { value: 'plan' as const, label: t('settingsPage.tabs.plan'), icon: CreditCard },
+    { value: 'security' as const, label: t('settingsPage.tabs.security'), icon: Shield },
+    { value: 'notifications' as const, label: t('settingsPage.tabs.notifications'), icon: Bell },
+    { value: 'data' as const, label: t('settingsPage.tabs.data'), icon: Database }
+  ];
 
-      <SectionCard
-        title={t('settingsPage.appearanceTitle')}
-        subtitle={t('settingsPage.appearanceSubtitle')}
-      >
+  const appearanceSection = (
+    <SectionCard
+      title={t('settingsPage.appearanceTitle')}
+      subtitle={t('settingsPage.appearanceSubtitle')}
+    >
         <div className="space-y-3">
           <div className="flex items-start gap-3 rounded-card border border-sand-200 bg-sand-50 px-4 py-3">
             <Moon className="w-5 h-5 text-brand-700 shrink-0 mt-2.5" aria-hidden="true" />
@@ -407,15 +479,11 @@ export default function Settings() {
             />
           </div>
         </div>
-      </SectionCard>
+    </SectionCard>
+  );
 
-      {isOwner ? <PlanAndUsageCard /> : null}
-
-      {isOwner ? <CreditProfileCard /> : null}
-
-      {isOwner ? <ReferenceYieldsCard /> : null}
-
-      <SectionCard title={t('settingsPage.farmSectionTitle')}>
+  const farmProfileSection = (
+    <SectionCard title={t('settingsPage.farmSectionTitle')}>
         <form onSubmit={(e) => void handleSaveFarm(e)} className="space-y-4">
           <Input
             label={t('adminApp.cols.farmName')}
@@ -506,9 +574,11 @@ export default function Settings() {
           </Button>
         </form>
       </SectionCard>
+  );
 
-      <SectionCard
-        title={t('settingsPage.placesTitle')}
+  const placesSection = (
+    <SectionCard
+      title={t('settingsPage.placesTitle')}
         action={
           <div className="flex flex-wrap items-center gap-2">
             <Button
@@ -585,14 +655,12 @@ export default function Settings() {
           ))}
         </div>
       </SectionCard>
+  );
 
-      <DeviceSecuritySection showPush />
-
-      <NotificationPreferencesSection />
-
-      {isOwner && currentUser ? (
-        <SectionCard
-          title={t('resetCredentials.teamSectionTitle')}
+  const accountAndTeamSection =
+    isOwner && currentUser ? (
+      <SectionCard
+        title={t('resetCredentials.teamSectionTitle')}
           subtitle={t('resetCredentials.teamSectionSubtitle')}
           action={
             <Button
@@ -632,22 +700,34 @@ export default function Settings() {
                   }
                 />
               </div>
-              <Button
-                type="button"
-                variant="secondary"
-                size="sm"
-                leftIcon={<KeyRound className="w-4 h-4" aria-hidden="true" />}
-                onClick={() =>
-                  setResetTarget({
-                    id: currentUser.id,
-                    name: currentUser.name,
-                    phone: currentUser.phone,
-                    role: currentUser.role
-                  })
-                }
-              >
-                {t('resetCredentials.resetPinBtn')}
-              </Button>
+              <div className="flex flex-wrap items-center gap-2">
+                <Link to="/change-pin">
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    leftIcon={<KeyRound className="w-4 h-4" aria-hidden="true" />}
+                  >
+                    {t('settingsPage.changePinLinkBtn')}
+                  </Button>
+                </Link>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  leftIcon={<KeyRound className="w-4 h-4" aria-hidden="true" />}
+                  onClick={() =>
+                    setResetTarget({
+                      id: currentUser.id,
+                      name: currentUser.name,
+                      phone: currentUser.phone,
+                      role: currentUser.role
+                    })
+                  }
+                >
+                  {t('resetCredentials.resetPinBtn')}
+                </Button>
+              </div>
             </Card>
 
             {/* Farm Partner & Team users */}
@@ -738,10 +818,36 @@ export default function Settings() {
             </div>
           </div>
         </SectionCard>
-      ) : null}
+    ) : currentUser ? (
+      <SectionCard
+        title={t('resetCredentials.yourAccountLabel')}
+        subtitle={t('resetCredentials.teamSectionSubtitle')}
+      >
+        <Card variant="sand" className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="min-w-0 space-y-1">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="font-semibold text-ink-900">{currentUser.name}</span>
+              <span className="text-xs text-ink-500 tabular-nums">{currentUser.phone}</span>
+              <Badge tone="success">{enumLabel(t, 'role', currentUser.role)}</Badge>
+            </div>
+            <LastResetMeta lastReset={currentUser.last_reset} />
+          </div>
+          <Link to="/change-pin">
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              leftIcon={<KeyRound className="w-4 h-4" aria-hidden="true" />}
+            >
+              {t('settingsPage.changePinLinkBtn')}
+            </Button>
+          </Link>
+        </Card>
+      </SectionCard>
+    ) : null;
 
-      {isOwner ? (
-        <SectionCard title={t('settingsPage.periodLocksTitle')} subtitle={t('settingsPage.periodLocksSubtitle')}>
+  const periodLocksSection = isOwner ? (
+    <SectionCard title={t('settingsPage.periodLocksTitle')} subtitle={t('settingsPage.periodLocksSubtitle')}>
           <div className="space-y-4">
             <form onSubmit={(e) => void handleCreateLock(e)} className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <Select
@@ -828,10 +934,10 @@ export default function Settings() {
             ) : null}
           </div>
         </SectionCard>
-      ) : null}
+  ) : null;
 
-      {isOwner ? (
-        <SectionCard title={t('settingsPage.yearEndCloseTitle')} subtitle={t('settingsPage.yearEndCloseHint')}>
+  const yearEndClosingSection = isOwner ? (
+    <SectionCard title={t('settingsPage.yearEndCloseTitle')} subtitle={t('settingsPage.yearEndCloseHint')}>
           <div className="space-y-4">
             <form onSubmit={(e) => void handleCloseYear(e)} className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <Input
@@ -896,10 +1002,10 @@ export default function Settings() {
             ) : null}
           </div>
         </SectionCard>
-      ) : null}
+  ) : null;
 
-      {isOwner ? (
-        <SectionCard title={t('settingsPage.exportSectionTitle')}>
+  const exportSection = isOwner ? (
+    <SectionCard title={t('settingsPage.exportSectionTitle')}>
           <div className="space-y-4">
             <p className="text-sm text-ink-600">{t('settingsPage.exportHint')}</p>
             <p className="text-xs text-brand-800 font-medium">
@@ -960,12 +1066,13 @@ export default function Settings() {
             ) : null}
           </div>
         </SectionCard>
-      ) : null}
+  ) : null;
 
-      <SectionCard
-        title={t('farmAuditPage.securityLinksTitle')}
-        subtitle={t('farmAuditPage.securityLinksSubtitle')}
-      >
+  const securityLinksSection = (
+    <SectionCard
+      title={t('farmAuditPage.securityLinksTitle')}
+      subtitle={t('farmAuditPage.securityLinksSubtitle')}
+    >
         <div className="flex flex-wrap gap-3">
           {isOwner ? (
             <>
@@ -1013,6 +1120,120 @@ export default function Settings() {
           </Link>
         </div>
       </SectionCard>
+  );
+
+  const renderTabContent = (tabId: SettingsTabId) => {
+    switch (tabId) {
+      case 'account':
+        return (
+          <>
+            {accountAndTeamSection}
+            {appearanceSection}
+          </>
+        );
+      case 'farm':
+        return (
+          <>
+            {farmProfileSection}
+            {placesSection}
+            {isOwner ? <ReferenceYieldsCard /> : null}
+          </>
+        );
+      case 'money':
+        return (
+          <>
+            {periodLocksSection}
+            {yearEndClosingSection}
+          </>
+        );
+      case 'plan':
+        return (
+          <>
+            {isOwner ? <PlanAndUsageCard /> : null}
+            {isOwner ? <CreditProfileCard /> : null}
+          </>
+        );
+      case 'security':
+        return <DeviceSecuritySection showPush={false} />;
+      case 'notifications':
+        return (
+          <>
+            <PushRemindersSection />
+            <NotificationPreferencesSection />
+          </>
+        );
+      case 'data':
+        return (
+          <>
+            {exportSection}
+            {securityLinksSection}
+          </>
+        );
+    }
+  };
+
+  return (
+    <div className="space-y-6 max-w-4xl">
+      <PageHeader title={t('settingsPage.title')} subtitle={t('settingsPage.subtitle')} />
+
+      {isTabLayout ? (
+        <div className="space-y-5">
+          <Tabs
+            items={tabConfigs.map((tab) => ({ value: tab.value, label: tab.label }))}
+            value={activeTab}
+            onChange={handleSelectTab}
+            ariaLabel={t('settingsPage.tabsLabel')}
+          />
+          <div role="tabpanel" className="space-y-6">
+            {renderTabContent(activeTab)}
+          </div>
+        </div>
+      ) : (
+        <div className="space-y-3" data-testid="settings-mobile-accordion">
+          {tabConfigs.map((tab) => {
+            const Icon = tab.icon;
+            const isOpen = openAccordion === tab.value;
+            return (
+              <div
+                key={tab.value}
+                className="rounded-card border border-sand-200 bg-surface overflow-hidden shadow-card"
+              >
+                <button
+                  type="button"
+                  id={`settings-acc-btn-${tab.value}`}
+                  data-testid={`settings-acc-${tab.value}`}
+                  aria-expanded={isOpen}
+                  aria-controls={`settings-acc-panel-${tab.value}`}
+                  onClick={() => handleToggleAccordion(tab.value)}
+                  className="w-full min-h-[52px] px-4 py-3 flex items-center justify-between gap-3 text-left font-semibold text-ink-900 hover:bg-sand-50 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 focus-visible:ring-inset"
+                >
+                  <span className="flex items-center gap-2.5 min-w-0">
+                    <Icon className="w-4 h-4 text-brand-700 shrink-0" aria-hidden="true" />
+                    <span className="truncate">{tab.label}</span>
+                  </span>
+                  <ChevronDown
+                    className={cn(
+                      'w-4 h-4 text-ink-500 shrink-0 transition-transform duration-150',
+                      isOpen && 'rotate-180'
+                    )}
+                    aria-hidden="true"
+                  />
+                </button>
+                {isOpen ? (
+                  <div
+                    id={`settings-acc-panel-${tab.value}`}
+                    role="region"
+                    aria-labelledby={`settings-acc-btn-${tab.value}`}
+                    className="border-t border-sand-200 p-3 space-y-5 bg-sand-50/40"
+                  >
+                    {renderTabContent(tab.value)}
+                  </div>
+                ) : null}
+              </div>
+            );
+          })}
+        </div>
+      )}
 
       <Modal
         open={addOpen}

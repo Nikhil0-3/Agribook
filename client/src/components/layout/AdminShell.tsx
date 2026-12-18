@@ -30,9 +30,8 @@ export function AdminShell({ children }: AdminShellProps) {
   const logout = useAuthStore((s) => s.logout);
   const isDesktop = useMediaQuery('(min-width: 1024px)');
   const location = useLocation();
-  const collapsed = useUiStore((s) => s.sidebarCollapsed);
-  const toggleCollapsed = useUiStore((s) => s.toggleSidebarCollapsed);
-  const expandSidebar = useUiStore((s) => s.expandSidebar);
+  const sidebarPinned = useUiStore((s) => s.sidebarPinned);
+  const toggleSidebarPin = useUiStore((s) => s.toggleSidebarPin);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const mobileDrawerRef = useRef<HTMLDivElement>(null);
 
@@ -84,15 +83,14 @@ export function AdminShell({ children }: AdminShellProps) {
     <div className="min-h-screen bg-sand-50 text-ink-900 flex flex-col lg:flex-row overflow-x-hidden text-sm">
       {isDesktop ? (
         <DesktopSidebar
-          collapsed={collapsed}
-          onToggleCollapse={toggleCollapsed}
-          onExpand={expandSidebar}
+          pinned={sidebarPinned}
+          onTogglePin={toggleSidebarPin}
           brandTitle={t('app.title')}
           brandSubtitle={t('adminApp.consoleLabel')}
           brandAlt={t('app.title')}
           navLabel="Super Admin"
-          toggleExpandLabel={t('nav.expandSidebar')}
-          toggleCollapseLabel={t('nav.collapseSidebar')}
+          pinLabel={t('nav.pinSidebar')}
+          unpinLabel={t('nav.unpinSidebar')}
           items={sidebarItems}
           user={
             user

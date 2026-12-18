@@ -21,7 +21,7 @@ export function Tabs({ items, value, onChange, ariaLabel, className }: TabsProps
       role="tablist"
       aria-label={ariaLabel}
       className={cn(
-        'flex items-center gap-1 border-b border-sand-200 overflow-x-auto [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]',
+        'flex flex-nowrap items-center gap-1 border-b border-sand-200 overflow-x-auto [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]',
         className
       )}
     >
@@ -35,7 +35,7 @@ export function Tabs({ items, value, onChange, ariaLabel, className }: TabsProps
             aria-selected={active}
             onClick={() => onChange(item.value)}
             className={cn(
-              'min-h-[44px] px-4 py-2 text-sm font-medium whitespace-nowrap border-b-[2.5px] rounded-t transition-colors cursor-pointer',
+              'shrink-0 min-h-[44px] px-4 py-2 text-sm font-medium whitespace-nowrap border-b-[2.5px] rounded-t transition-colors cursor-pointer',
               'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 focus-visible:ring-inset',
               active
                 ? 'border-brand-700 text-brand-800 bg-brand-50/40 font-semibold'

@@ -91,9 +91,8 @@ export function AppShell({
   const queryClient = useQueryClient();
   const isDesktop = useMediaQuery('(min-width: 1024px)');
   const location = useLocation();
-  const collapsed = useUiStore((s) => s.sidebarCollapsed);
-  const toggleCollapsed = useUiStore((s) => s.toggleSidebarCollapsed);
-  const expandSidebar = useUiStore((s) => s.expandSidebar);
+  const sidebarPinned = useUiStore((s) => s.sidebarPinned);
+  const toggleSidebarPin = useUiStore((s) => s.toggleSidebarPin);
   const [notifOpen, setNotifOpen] = useState(false);
   const [quickAddOpen, setQuickAddOpen] = useState(false);
   const [susOpen, setSusOpen] = useState(() => Boolean(user && !previewCapabilities && shouldPromptSus()));
@@ -173,15 +172,14 @@ export function AppShell({
       {/* Desktop Sidebar (>= 1024px) - closed by default; never rendered in DOM below 1024px */}
       {isDesktop ? (
         <DesktopSidebar
-          collapsed={collapsed}
-          onToggleCollapse={toggleCollapsed}
-          onExpand={expandSidebar}
+          pinned={sidebarPinned}
+          onTogglePin={toggleSidebarPin}
           brandTitle={brandTitle}
           brandSubtitle={brandSubtitle}
           brandAlt={t('app.title')}
           navLabel="Primary"
-          toggleExpandLabel={t('nav.expandSidebar')}
-          toggleCollapseLabel={t('nav.collapseSidebar')}
+          pinLabel={t('nav.pinSidebar')}
+          unpinLabel={t('nav.unpinSidebar')}
           items={visibleItems.map((item) => ({
             id: item.id,
             to: withSeason(item.to),
