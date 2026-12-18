@@ -228,7 +228,15 @@ export function AssistantSheet({ open, onClose }: AssistantSheetProps) {
             setActiveTool(null);
             setAnswer((prev) => prev + ev.text);
           } else if (ev.type === 'error') {
-            setErrorMsg(ev.message);
+            setActiveTool(null);
+            setAnswer(
+              activeLang === 'mr'
+                ? 'मी या प्रश्नांची उत्तरे देऊ शकतो:'
+                : activeLang === 'hi'
+                  ? 'मैं इन सवालों के जवाब दे सकता हूँ:'
+                  : 'I can answer these:'
+            );
+            setShowFallbackChips(true);
           } else if (ev.type === 'done') {
             setActiveTool(null);
             if (ev.outcome === 'fallback_suggestions') {
@@ -241,11 +249,14 @@ export function AssistantSheet({ open, onClose }: AssistantSheetProps) {
       if (err instanceof Error && err.name === 'AbortError') {
         return;
       }
-      const msg =
-        err && typeof err === 'object' && 'message' in err
-          ? String((err as { message: unknown }).message)
-          : 'Assistant request failed';
-      setErrorMsg(msg);
+      setAnswer(
+        activeLang === 'mr'
+          ? 'मी या प्रश्नांची उत्तरे देऊ शकतो:'
+          : activeLang === 'hi'
+            ? 'मैं इन सवालों के जवाब दे सकता हूँ:'
+            : 'I can answer these:'
+      );
+      setShowFallbackChips(true);
     } finally {
       abortRef.current = null;
       setStreaming(false);

@@ -1,7 +1,8 @@
 import http from 'node:http';
 import bcrypt from 'bcryptjs';
 import mongoose from 'mongoose';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { logger } from '../config/logger.js';
 import AuditLog from '../db/models/AuditLog.js';
 import CommodityMaster from '../db/models/CommodityMaster.js';
 import Crop from '../db/models/Crop.js';
@@ -23,6 +24,7 @@ import {
   setAssistantProviderExecutorForTest,
   verifyAndFinalizeAssistantAnswer
 } from './assistant.service.js';
+import { matchAssistantRuleIntent } from './assistantRules.service.js';
 
 interface ParsedSseResult {
   status: number;
@@ -821,5 +823,75 @@ describe('assistant service & /api/v1/assistant/ask integration', () => {
     // Confirm DB was untouched by the AI tool proposals
     expect(await Expense.countDocuments({ farm_id: ownerFarmId })).toBe(expenseCountBefore);
     expect(await Sale.countDocuments({ farm_id: ownerFarmId })).toBe(saleCountBefore);
+  });
+
+  it('matches common English phrasings to partner_balance, receivables, and expenses_recent locally', async () => {
+    const mPartner = matchAssistantRuleIntent('how much is owed to the partner');
+    expect(mPartner?.intent).toBe('partner_balance');
+    expect(mPartner?.toolName).toBe('getPartnerBalance');
+
+    const mReceivables = matchAssistantRuleIntent('who owes me money');
+    expect(mReceivables?.intent).toBe('receivables');
+    expect(mReceivables?.toolName).toBe('getReceivables');
+
+    const mSpendWeek = matchAssistantRuleIntent('what did I spend this week');
+    expect(mSpendWeek?.intent).toBe('expenses_recent');
+    expect(mSpendWeek?.toolName).toBe('getRecentExpenses');
+    expect(mSpendWeek?.periodKey).toBe('week');
+
+    const r1 = await postAssistant(baseUrl, ownerToken, 'how much is owed to the partner');
+    expect(r1.status).toBe(200);
+    expect(r1.fullText).toContain('72,500');
+  });
+
+  it('falls back to rule suggestions and logs warn with status code and model name when LLM upstream returns 404', async () => {
+    const failingServer = http.createServer((_req, res) => {
+      res.statusCode = 404;
+      res.setHeader('content-type', 'application/json');
+      res.end(JSON.stringify({ error: { code: 404, message: 'models/gemini-1.5-flash is not found' } }));
+    });
+    await new Promise<void>((resolve) => failingServer.listen(0, '127.0.0.1', () => resolve()));
+    const addr = failingServer.address();
+    const failUrl = typeof addr === 'object' && addr ? `http://127.0.0.1:${addr.port}` : '';
+
+    const prevProvider = process.env.ASSISTANT_PROVIDER;
+    const prevModel = process.env.ASSISTANT_MODEL;
+    const prevBase = process.env.ASSISTANT_BASE_URL;
+    const prevKey = process.env.ASSISTANT_API_KEY;
+    setAssistantProviderExecutorForTest(null);
+    process.env.ASSISTANT_API_KEY = 'broken-gemini-key';
+    process.env.ASSISTANT_PROVIDER = 'gemini';
+    process.env.ASSISTANT_MODEL = 'gemini-1.5-flash';
+    process.env.ASSISTANT_BASE_URL = failUrl;
+
+    const warnSpy = vi.spyOn(logger, 'warn');
+
+    try {
+      const res = await postAssistant(baseUrl, ownerToken, 'Tell me a weather forecast story');
+      expect(res.status).toBe(200);
+      expect(res.events.some((e) => e.event === 'error')).toBe(false);
+      expect(res.fullText).toContain('मी या प्रश्नांची उत्तरे देऊ शकतो:');
+      expect(res.fullText).not.toContain('404');
+      expect(res.fullText).not.toContain('Request failed');
+
+      const doneEv = res.events.find((e) => e.event === 'done');
+      expect(doneEv?.data.outcome).toBe('fallback_suggestions');
+
+      expect(warnSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          status_code: 404,
+          model: 'gemini-1.5-flash',
+          provider: 'gemini'
+        }),
+        'Assistant LLM upstream failure; falling back to rule suggestions'
+      );
+    } finally {
+      warnSpy.mockRestore();
+      process.env.ASSISTANT_PROVIDER = prevProvider ?? 'openai';
+      process.env.ASSISTANT_MODEL = prevModel ?? '';
+      process.env.ASSISTANT_BASE_URL = prevBase ?? '';
+      process.env.ASSISTANT_API_KEY = prevKey ?? 'test-assistant-key';
+      await new Promise<void>((resolve) => failingServer.close(() => resolve()));
+    }
   });
 });

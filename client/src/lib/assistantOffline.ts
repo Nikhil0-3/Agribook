@@ -49,6 +49,8 @@ export const CLIENT_INTENT_KEYWORDS: Record<
 > = {
   receivables: {
     en: [
+      'who owes me money',
+      'owes me money',
       'who owes me',
       'receivables',
       'receivable',
@@ -77,6 +79,9 @@ export const CLIENT_INTENT_KEYWORDS: Record<
   },
   partner_balance: {
     en: [
+      'how much is owed to the partner',
+      'owed to the partner',
+      'owed to partner',
       'partner balance',
       'who owes whom',
       'owes whom',
@@ -125,6 +130,10 @@ export const CLIENT_INTENT_KEYWORDS: Record<
   },
   expenses_recent: {
     en: [
+      'what did i spend this week',
+      'spend this week',
+      'spent this week',
+      'spend today',
       'expenses today',
       'expense today',
       'spent today',
@@ -132,9 +141,12 @@ export const CLIENT_INTENT_KEYWORDS: Record<
       'weekly expenses',
       'recent expenses',
       'total expenses',
+      'did i spend',
       'expenses',
       'expense',
-      'spending'
+      'spending',
+      'spend',
+      'spent'
     ],
     mr: [
       'आजचा खर्च',

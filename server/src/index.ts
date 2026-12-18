@@ -10,9 +10,16 @@ import { logger, startLogRetentionJob, stopLogRotationJob } from './config/logge
 import { auditLogger } from './middleware/audit.js';
 import { errorHandler } from './middleware/errorHandler.js';
 import { globalLimiter } from './middleware/rateLimit.js';
+import { waitForActiveJobRuns } from './services/jobRun.service.js';
 import { verifyStatementByHash } from './services/report.service.js';
 import { asyncHandler } from './utils/asyncHandler.js';
 import { fail, ok } from './utils/respond.js';
+import {
+  isMongoClientClosedError,
+  markServerShuttingDown,
+  trackInFlightRequest,
+  waitForInFlightOperations
+} from './utils/shutdownState.js';
 
 import healthRoutes from './routes/health.js';
 import brandRoutes from './routes/brand.js';
@@ -111,6 +118,7 @@ export function createApp() {
   );
   app.use(compression());
   app.use(express.json({ limit: '2mb' }));
+  app.use(trackInFlightRequest);
   app.use(globalLimiter);
   app.use(auditLogger);
 
@@ -211,38 +219,85 @@ async function start(): Promise<void> {
   }
 }
 
-async function shutdown(signal: string): Promise<void> {
-  logger.info({ signal }, 'Shutdown signal received');
-  stopLogRotationJob();
-  stopExpireRequestsJob();
-  stopSyncMandiJob();
-  stopMandiRetentionJob();
-  stopOverdueReceivablesJob();
-  stopDailyExpenseReminderJob();
-  stopBalanceAssertJob();
-  stopAnomalyScanJob();
-  stopForecastRefreshJob();
-  stopYieldRefreshJob();
+let shutdownPromise: Promise<void> | null = null;
 
-  if (server) {
+export interface ShutdownHooks {
+  httpServer?: http.Server | null;
+  stopJobs?: () => void;
+  waitForJobs?: () => Promise<void>;
+  waitForRequests?: (timeoutMs?: number) => Promise<void>;
+  closeDb?: () => Promise<void>;
+  exit?: (code: number) => void;
+}
+
+export async function performGracefulShutdown(
+  signal: string,
+  hooks: ShutdownHooks = {}
+): Promise<void> {
+  logger.info({ signal }, 'Shutdown signal received');
+  // 1. Stop accepting new HTTP requests and scheduled cron triggers immediately
+  markServerShuttingDown();
+  if (hooks.stopJobs) {
+    hooks.stopJobs();
+  } else {
+    stopLogRotationJob();
+    stopExpireRequestsJob();
+    stopSyncMandiJob();
+    stopMandiRetentionJob();
+    stopOverdueReceivablesJob();
+    stopDailyExpenseReminderJob();
+    stopBalanceAssertJob();
+    stopAnomalyScanJob();
+    stopForecastRefreshJob();
+    stopYieldRefreshJob();
+  }
+
+  // 2. Stop listening for new connections and await all in-flight HTTP + job operations
+  const targetServer = hooks.httpServer !== undefined ? hooks.httpServer : server;
+  if (targetServer) {
+    targetServer.closeIdleConnections?.();
     await new Promise<void>((resolve, reject) => {
-      server?.close((err) => {
+      targetServer.close((err) => {
         if (err) reject(err);
         else resolve();
       });
     }).catch((err) => {
-      logger.error({ err }, 'Error closing HTTP server');
+      logger.warn({ err }, 'HTTP server close interrupted during shutdown');
     });
   }
 
-  if (mongoose.connection.readyState !== 0) {
+  const waitReqFn = hooks.waitForRequests ?? waitForInFlightOperations;
+  const waitJobFn = hooks.waitForJobs ?? waitForActiveJobRuns;
+  await Promise.allSettled([waitReqFn(10_000), waitJobFn()]);
+
+  // 3. Close MongoDB client only after in-flight operations settle; treat MongoClientClosedError as expected
+  if (hooks.closeDb) {
+    await hooks.closeDb().catch((err) => {
+      if (isMongoClientClosedError(err)) {
+        logger.debug({ err }, 'MongoDB client already closed during shutdown');
+        return;
+      }
+      logger.warn({ err }, 'Error closing MongoDB connection during shutdown');
+    });
+  } else if (mongoose.connection.readyState !== 0) {
     await mongoose.connection.close().catch((err) => {
-      logger.error({ err }, 'Error closing MongoDB connection');
+      if (isMongoClientClosedError(err)) {
+        logger.debug({ err }, 'MongoDB client already closed during shutdown');
+        return;
+      }
+      logger.warn({ err }, 'Error closing MongoDB connection during shutdown');
     });
   }
 
   logger.info('Graceful shutdown complete');
-  process.exit(0);
+  (hooks.exit ?? process.exit)(0);
+}
+
+function shutdown(signal: string): Promise<void> {
+  if (!shutdownPromise) {
+    shutdownPromise = performGracefulShutdown(signal);
+  }
+  return shutdownPromise;
 }
 
 process.on('SIGTERM', () => {

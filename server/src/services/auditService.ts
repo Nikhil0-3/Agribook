@@ -3,6 +3,7 @@ import mongoose from 'mongoose';
 import AuditLog from '../db/models/AuditLog.js';
 import User from '../db/models/User.js';
 import { logger } from '../config/logger.js';
+import { isMongoClientClosedError, isShuttingDown } from '../utils/shutdownState.js';
 
 export interface LastResetInfo {
   action: 'RESET_PIN' | 'RESET_PASSWORD';
@@ -88,6 +89,10 @@ export async function recordAudit(input: AuditInput): Promise<void> {
       await AuditLog.create(docPayload);
     }
   } catch (err) {
+    if (isMongoClientClosedError(err) && isShuttingDown()) {
+      logger.debug({ err }, 'Skipping audit log write during shutdown');
+      return;
+    }
     logger.error({ err }, 'Failed to write audit log');
     if (input.throwOnError || input.session) {
       throw err;

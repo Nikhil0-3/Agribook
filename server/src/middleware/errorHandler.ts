@@ -3,6 +3,7 @@ import { ZodError } from 'zod';
 import { logger } from '../config/logger.js';
 import { AppError } from '../utils/errors.js';
 import { fail } from '../utils/respond.js';
+import { isMongoClientClosedError, isShuttingDown } from '../utils/shutdownState.js';
 
 interface MongoDuplicateError {
   code?: number;
@@ -37,6 +38,18 @@ export function errorHandler(
   }
   if (mongoErr?.code === 11000) {
     fail(res, 409, 'CONFLICT', 'Resource already exists');
+    return;
+  }
+
+  if (isMongoClientClosedError(err)) {
+    if (isShuttingDown()) {
+      logger.debug({ err }, 'MongoDB client closed during graceful shutdown');
+    } else {
+      logger.warn({ err }, 'MongoDB client closed while handling request');
+    }
+    if (!res.headersSent) {
+      fail(res, 503, 'SERVICE_UNAVAILABLE', 'Database connection closing');
+    }
     return;
   }
 

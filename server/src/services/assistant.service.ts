@@ -2016,6 +2016,26 @@ export async function askAssistantQuery(params: {
   };
 }
 
+export function resolveConfiguredModelName(provider: AssistantProvider, model: string): string {
+  const trimmed = model.trim();
+  if (trimmed) return trimmed;
+  if (provider === 'gemini') return 'gemini-2.0-flash';
+  if (provider === 'anthropic') return 'claude-3-5-haiku-latest';
+  return 'gpt-4o-mini';
+}
+
+function extractUpstreamStatusCode(err: unknown): number | null {
+  if (axios.isAxiosError(err)) {
+    return typeof err.response?.status === 'number' ? err.response.status : null;
+  }
+  if (err && typeof err === 'object') {
+    const obj = err as { status?: unknown; statusCode?: unknown };
+    if (typeof obj.status === 'number') return obj.status;
+    if (typeof obj.statusCode === 'number') return obj.statusCode;
+  }
+  return null;
+}
+
 export async function askAssistantWithStreaming(params: {
   req: Request;
   question: string;
@@ -2219,6 +2239,9 @@ export async function askAssistantWithStreaming(params: {
     const isClientAbort =
       params.signal.aborted ||
       (reason instanceof Error && reason.message === 'CLIENT_ABORTED');
+    const upstreamStatus = extractUpstreamStatusCode(err);
+    const resolvedModel = resolveConfiguredModelName(cfg.provider, cfg.model);
+    const outcome = isClientAbort ? 'aborted' : isTimeout ? 'timeout_fallback' : 'llm_fallback';
 
     await recordAudit({
       farmId: scope.farmId,
@@ -2231,40 +2254,44 @@ export async function askAssistantWithStreaming(params: {
         question: params.question,
         tools_called: toolsCalled,
         language,
-        outcome: isTimeout ? 'timeout' : isClientAbort ? 'aborted' : 'error',
+        outcome,
         duration_ms: durationMs
       },
       ip: params.req.ip,
       userAgent: params.req.get('user-agent') ?? ''
-    });
-    logger.info(
+    }).catch(() => undefined);
+
+    if (isClientAbort) {
+      logger.info(
+        {
+          farmId: scope.farmId,
+          userId: scope.userId,
+          question: params.question,
+          tools_called: toolsCalled,
+          outcome,
+          duration_ms: durationMs
+        },
+        'Assistant request aborted by client'
+      );
+      return;
+    }
+
+    logger.warn(
       {
         farmId: scope.farmId,
         userId: scope.userId,
-        question: params.question,
+        provider: cfg.provider,
+        model: resolvedModel,
+        status_code: upstreamStatus,
         tools_called: toolsCalled,
-        outcome: isTimeout ? 'timeout' : isClientAbort ? 'aborted' : 'error',
+        outcome,
         duration_ms: durationMs
       },
-      'Assistant question did not complete'
+      'Assistant LLM upstream failure; falling back to rule suggestions'
     );
 
-    if (isClientAbort) {
-      return;
-    }
-    if (isTimeout) {
-      params.onEvent({
-        type: 'error',
-        code: 'ASSISTANT_TIMEOUT',
-        message: 'Assistant timed out after 15 seconds'
-      });
-      return;
-    }
-    params.onEvent({
-      type: 'error',
-      code: 'ASSISTANT_ERROR',
-      message: err instanceof Error ? err.message : 'Assistant request failed'
-    });
+    const fallbackText = getAssistantFallbackHeader(language);
+    emitWordsAndDone(fallbackText, toolsCalled, 'fallback_suggestions', params.signal);
   } finally {
     clearTimeout(timer);
     params.signal.removeEventListener('abort', onParentAbort);
