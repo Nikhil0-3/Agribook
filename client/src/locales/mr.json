@@ -2281,9 +2281,13 @@
   },
   "voice": {
     "startListening": "आवाजाने नोंदवा",
+    "speakBtn": "बोला",
     "stopListening": "थांबवा",
     "listeningLabel": "ऐकत आहे",
     "speakNowHint": "तपशील आणि रक्कम बोला…",
+    "speakHintExpense": "प्रकार, रक्कम आणि तपशील बोला…",
+    "speakHintSale": "व्यापाऱ्याचे नाव, वजन आणि दर बोला…",
+    "speakHintAssistant": "शेताचा हिशोब आवाजाने विचारा…",
     "permissionDenied": "आवाजाने नोंदणीसाठी मायक्रोफोनची परवानगी आवश्यक आहे",
     "retryBtn": "पुन्हा प्रयत्न करा"
   },
@@ -2301,7 +2305,13 @@
     "stopBtn": "थांबवा",
     "thinkingLabel": "तुमच्या शेतातील नोंदी तपासत आहे...",
     "checkingTool": "शेताच्या नोंदी वाचत आहे…",
-    "answerLabel": "उत्तर"
+    "answerLabel": "उत्तर",
+    "proposalExpenseTitle": "प्रस्तावित खर्च तपासा",
+    "proposalSaleTitle": "प्रस्तावित विक्री तपासा",
+    "proposalSubtitle": "तुमच्या सांगण्यावरून ही नोंद तयार केली आहे. तपासून बदल करा आणि सेव्ह करा दाबा.",
+    "proposalConfirmBtn": "तपासून सेव्ह करा",
+    "proposalSavedMsg": "तपासलेली नोंद जतन झाली",
+    "amountRupeesLabel": "रक्कम (रु.)"
   },
   "creditProfile": {
     "cardTitle": "कर्ज-सज्जता प्रोफाइल",

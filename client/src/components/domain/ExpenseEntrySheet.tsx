@@ -184,6 +184,9 @@ export function ExpenseEntrySheet({
   const [selectedAreaCycleIds, setSelectedAreaCycleIds] = useState<string[]>([]);
   const [areaPreview, setAreaPreview] = useState<AreaSplitPreviewResult | null>(null);
   const [duplicateCheck, setDuplicateCheck] = useState<DuplicateExpenseCheckResult | null>(null);
+  const userEditedAmountRef = useRef(false);
+  const userEditedCategoryRef = useRef(false);
+  const userEditedNoteRef = useRef(false);
 
   const selectedCycle = useMemo(
     () => cycles?.find((c) => c.id === cycleId) ?? null,
@@ -223,6 +226,9 @@ export function ExpenseEntrySheet({
   useEffect(() => {
     if (!open) return;
     openStartedAtRef.current = Date.now();
+    userEditedAmountRef.current = false;
+    userEditedCategoryRef.current = false;
+    userEditedNoteRef.current = false;
 
     if (editingExpense) {
       setSharedAreaMode(false);
@@ -377,6 +383,7 @@ export function ExpenseEntrySheet({
   }, [categories, categoryId, hasPartnership, activePartner, partnerDetail]);
 
   const handleKeypadPress = (key: (typeof KEYPAD_KEYS)[number]) => {
+    userEditedAmountRef.current = true;
     if (key === 'BACK') {
       setAmountText((prev) => prev.slice(0, -1));
       return;
@@ -469,9 +476,32 @@ export function ExpenseEntrySheet({
   };
 
   const handleSelectCategory = (nextCatId: string) => {
+    userEditedCategoryRef.current = true;
     setCategoryId(nextCatId);
     if (typeof window !== 'undefined') {
       window.localStorage.setItem(LAST_CATEGORY_STORAGE_KEY, nextCatId);
+    }
+  };
+
+  const handleVoiceExpenseTranscript = (transcript: string) => {
+    const trimmed = transcript.trim();
+    if (!trimmed) return;
+    const candidates = (categories ?? []).map((cat) => ({
+      id: cat.category_id,
+      name: cat.category_name,
+      names: cat.names ?? null,
+      group: cat.group
+    }));
+    const parsed = parseSpokenExpenseTranscript(trimmed, candidates, i18n.language);
+
+    if (parsed.amountRupees !== null && (!amountText.trim() || !userEditedAmountRef.current)) {
+      setAmountText(String(parsed.amountRupees));
+    }
+    if (parsed.categoryId && (!categoryId || !userEditedCategoryRef.current)) {
+      setCategoryId(parsed.categoryId);
+    }
+    if (parsed.note && (!description.trim() || !userEditedNoteRef.current)) {
+      setDescription(parsed.note);
     }
   };
 
@@ -681,6 +711,14 @@ export function ExpenseEntrySheet({
       }
     >
       <div className="space-y-5">
+        <VoiceMicButton
+          variant="primary"
+          active={open}
+          hint={t('voice.speakHintExpense')}
+          testId="expense-voice-speak-btn"
+          onTranscriptFinal={handleVoiceExpenseTranscript}
+        />
+
         {!lockedCycleId && !editingExpense && nonSettledCycles.length >= 2 ? (
           <div className="rounded-card border border-sand-200 bg-sand-50 p-3 space-y-2.5">
             <Checkbox
@@ -783,6 +821,7 @@ export function ExpenseEntrySheet({
             placeholder="0"
             value={amountText}
             onChange={(e) => {
+              userEditedAmountRef.current = true;
               const cleaned = e.target.value.replace(/[^0-9]/g, '').slice(0, 9);
               setAmountText(cleaned);
             }}
@@ -966,29 +1005,15 @@ export function ExpenseEntrySheet({
           />
         </div>
 
-        <div className="space-y-1.5">
-          <Input
-            label={t('expensesPage.descriptionLabel')}
-            placeholder={t('expensesPage.descriptionPlaceholder')}
-            value={description}
-            onChange={(e) => setDescription(e.target.value)}
-          />
-          <VoiceMicButton
-            active={open}
-            testId="expense-voice-mic-btn"
-            onTranscriptFinal={(transcript) => {
-              const trimmed = transcript.trim();
-              if (!trimmed) return;
-              const parsed = parseSpokenExpenseTranscript(trimmed);
-              if (parsed.note) {
-                setDescription(parsed.note);
-              }
-              if (parsed.amountRupees !== null) {
-                setAmountText(String(parsed.amountRupees));
-              }
-            }}
-          />
-        </div>
+        <Input
+          label={t('expensesPage.descriptionLabel')}
+          placeholder={t('expensesPage.descriptionPlaceholder')}
+          value={description}
+          onChange={(e) => {
+            userEditedNoteRef.current = true;
+            setDescription(e.target.value);
+          }}
+        />
 
         {duplicateCheck?.duplicate ? (
           <div className="rounded-card border border-amber-300 bg-amber-50 p-3 flex items-start gap-2.5 text-sm">

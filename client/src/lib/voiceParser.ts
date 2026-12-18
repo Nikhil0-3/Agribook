@@ -1,6 +1,22 @@
+export interface VoiceCategoryCandidate {
+  id: string;
+  name: string;
+  names?: { en?: string | null; mr?: string | null; hi?: string | null } | null;
+  group?: string | null;
+}
+
 export interface ParsedVoiceExpense {
   note: string;
   amountRupees: number | null;
+  categoryId: string | null;
+  matchedCategoryName: string | null;
+}
+
+export interface ParsedVoiceSale {
+  buyerName: string;
+  quantity: number | null;
+  unit: 'kg' | 'quintal' | 'tonne' | 'dozen' | null;
+  rateRupees: number | null;
 }
 
 const DEVANAGARI_ZERO = 0x0966;
@@ -94,7 +110,7 @@ const NUMBER_WORDS: Record<string, number> = {
   पचासी: 85,
   नव्वद: 90,
   नब्बे: 90,
-  // Marathi/Hindi common halves / quarters
+  // Marathi/Hindi halves
   दीड: 1.5,
   डेढ़: 1.5,
   अडीच: 2.5,
@@ -144,7 +160,54 @@ const MULTIPLIERS: Record<string, number> = {
   lakh: 100000
 };
 
-// Pre-computed compound Marathi "...शे" words like "पंधराशे" (1500), "पाचशे" (500), "दीडशे" (150)
+const CURRENCY_UNIT_TOKENS = new Set([
+  'रु',
+  'रुपये',
+  'रुपया',
+  'रुपए',
+  'rs',
+  'rupees',
+  'rupee',
+  'inr',
+  '₹'
+]);
+
+const QUANTITY_UNIT_MAP: Record<string, 'kg' | 'quintal' | 'tonne' | 'dozen'> = {
+  kg: 'kg',
+  kgs: 'kg',
+  kilo: 'kg',
+  kilogram: 'kg',
+  किलो: 'kg',
+  किग्रॅ: 'kg',
+  किग्रा: 'kg',
+  quintal: 'quintal',
+  quintals: 'quintal',
+  qtl: 'quintal',
+  क्विंटल: 'quintal',
+  ton: 'tonne',
+  tons: 'tonne',
+  tonne: 'tonne',
+  tonnes: 'tonne',
+  टन: 'tonne',
+  dozen: 'dozen',
+  dozens: 'dozen',
+  डझन: 'dozen',
+  दर्जन: 'dozen'
+};
+
+const GROUP_SYNONYMS: Record<string, string[]> = {
+  seeds: ['seed', 'seeds', 'बियाणे', 'बीज', 'रोपे', 'पौधे'],
+  nutrition: ['fertilizer', 'fertilizers', 'nutrition', 'खत', 'खते', 'खाद', 'उर्वरक', 'युरिया', 'urea'],
+  protection: ['pesticide', 'pesticides', 'spray', 'protection', 'फवारणी', 'कीटकनाशक', 'कीटनाशक', 'दवा', 'औषध'],
+  labour: ['labour', 'labor', 'wage', 'wages', 'मजुरी', 'मजदूरी', 'कामगार', 'निंदणी'],
+  machinery: ['tractor', 'diesel', 'fuel', 'machinery', 'ट्रॅक्टर', 'ट्रैक्टर', 'डिझेल', 'डीजल'],
+  irrigation: ['irrigation', 'water', 'drip', 'पाणी', 'ठिबक', 'सिंचाई', 'पानी'],
+  transport: ['transport', 'freight', 'tempo', 'वाहतूक', 'भाडे', 'किराया', 'ढुलाई'],
+  packaging: ['packing', 'packaging', 'crate', 'crates', 'bag', 'bags', 'पॅकिंग', 'क्रेट'],
+  selling: ['mandi', 'market', 'commission', 'selling', 'बाजार', 'आडत'],
+  land: ['land', 'lease', 'rent', 'जमीन', 'खेत', 'भाडेपट्टा']
+};
+
 function parseCompoundWordToken(token: string): { kind: 'num' | 'mult'; value: number } | null {
   if (token in MULTIPLIERS) {
     return { kind: 'mult', value: MULTIPLIERS[token]! };
@@ -176,26 +239,17 @@ function parseCompoundWordToken(token: string): { kind: 'num' | 'mult'; value: n
   return null;
 }
 
-/**
- * Extract an integer rupee amount from Marathi, Hindi, or English speech transcripts.
- * Supports:
- * - "पाच हजार" -> 5000
- * - "दोन हजार पाचशे" -> 2500
- * - "पंधराशे" -> 1500
- * - "5000" / "५०००" -> 5000
- * - Non-numeric text like "खतासाठी" -> null
- */
-export function parseSpokenRupeeAmount(transcript: string): number | null {
-  const normalized = normalizeDevanagariDigits(transcript.trim()).toLowerCase();
-  if (!normalized) return null;
+interface NumberRunMatch {
+  amount: number;
+  startIndex: number;
+  endIndex: number;
+}
 
-  const tokens = normalized
-    .replace(/[₹.,!?;:/()[\]{}"'–—-]+/g, ' ')
-    .split(/\s+/)
-    .filter(Boolean);
-
-  let bestAmount: number | null = null;
+function findNumberRuns(normTokens: string[]): NumberRunMatch[] {
+  const runs: NumberRunMatch[] = [];
   let inNumberRun = false;
+  let runStart = -1;
+  let runEnd = -1;
   let total = 0;
   let currentGroup = 0;
   let halfPrefixPending = false;
@@ -204,23 +258,30 @@ export function parseSpokenRupeeAmount(transcript: string): number | null {
   const flushRun = () => {
     if (!inNumberRun) return;
     const sum = Math.round(total + currentGroup);
-    if (sum > 0 && (bestAmount === null || sum > bestAmount)) {
-      bestAmount = sum;
+    if (sum > 0 && runStart >= 0 && runEnd >= runStart) {
+      runs.push({ amount: sum, startIndex: runStart, endIndex: runEnd });
     }
     inNumberRun = false;
+    runStart = -1;
+    runEnd = -1;
     total = 0;
     currentGroup = 0;
     halfPrefixPending = false;
     quarterPrefixPending = false;
   };
 
-  for (const token of tokens) {
+  for (let i = 0; i < normTokens.length; i += 1) {
+    const token = normTokens[i]!;
     if (token === 'साडे' || token === 'साढ़े') {
+      if (!inNumberRun) runStart = i;
+      runEnd = i;
       halfPrefixPending = true;
       inNumberRun = true;
       continue;
     }
     if (token === 'सवा' || token === 'सव्वा') {
+      if (!inNumberRun) runStart = i;
+      runEnd = i;
       quarterPrefixPending = true;
       inNumberRun = true;
       continue;
@@ -232,6 +293,8 @@ export function parseSpokenRupeeAmount(transcript: string): number | null {
       continue;
     }
 
+    if (!inNumberRun) runStart = i;
+    runEnd = i;
     inNumberRun = true;
     if (parsed.kind === 'num') {
       let val = parsed.value;
@@ -257,13 +320,310 @@ export function parseSpokenRupeeAmount(transcript: string): number | null {
   }
 
   flushRun();
-  return bestAmount;
+  return runs;
 }
 
-export function parseSpokenExpenseTranscript(transcript: string): ParsedVoiceExpense {
-  const note = transcript.trim();
+function normalizeToken(raw: string): string {
+  return normalizeDevanagariDigits(raw)
+    .toLowerCase()
+    .replace(/^[₹.,!?;:/()[\]{}"'–—-]+|[₹.,!?;:/()[\]{}"'–—-]+$/g, '');
+}
+
+function normalizeCategoryStem(word: string): string {
+  let w = normalizeToken(word);
+  for (const suffix of ['साठी', 'करिता', 'करता', 'मध्ये', 'लिए', 'वाला', 'वाले', 'ला', 'चे', 'चा', 'ची', 'वर']) {
+    if (w.endsWith(suffix) && w.length - suffix.length >= 2) {
+      w = w.slice(0, -suffix.length);
+      break;
+    }
+  }
+  // Trim trailing Devanagari/English plural vowel inflections when stem remains >= 3 chars
+  if (w.length >= 4 && (w.endsWith('s') || w.endsWith('े') || w.endsWith('ा') || w.endsWith('ां'))) {
+    w = w.slice(0, -1);
+  }
+  return w;
+}
+
+function wordSimilarityScore(tokenRaw: string, targetRaw: string): number {
+  const token = normalizeToken(tokenRaw);
+  const target = normalizeToken(targetRaw);
+  if (!token || !target) return 0;
+  if (token === target) return 10;
+
+  const tStem = normalizeCategoryStem(token);
+  const cStem = normalizeCategoryStem(target);
+  if (!tStem || !cStem) return 0;
+  if (tStem === cStem) return 9;
+
+  const minLen = Math.min(tStem.length, cStem.length);
+  const maxLen = Math.max(tStem.length, cStem.length);
+  if (minLen >= 3) {
+    let prefixLen = 0;
+    while (prefixLen < minLen && tStem[prefixLen] === cStem[prefixLen]) {
+      prefixLen += 1;
+    }
+    if (prefixLen >= 3 && prefixLen / maxLen >= 0.6) {
+      return 7;
+    }
+  }
+  return 0;
+}
+
+function tokenizeCategoryLabel(label: string): string[] {
+  return label
+    .split(/[\s/&,+()-]+/)
+    .map((w) => normalizeToken(w))
+    .filter((w) => w.length >= 2 && w !== 'and' && w !== 'व' && w !== 'एवं' && w !== 'और');
+}
+
+function normalizeUiLang(lang?: string): 'en' | 'mr' | 'hi' {
+  const l = (lang || '').toLowerCase();
+  if (l.startsWith('mr')) return 'mr';
+  if (l.startsWith('hi')) return 'hi';
+  return 'en';
+}
+
+function matchBestExpenseCategory(
+  remainingRawTokens: string[],
+  categories: readonly VoiceCategoryCandidate[],
+  activeLang: 'en' | 'mr' | 'hi'
+): {
+  categoryId: string | null;
+  matchedCategoryName: string | null;
+  consumedIndices: Set<number>;
+} {
+  if (remainingRawTokens.length === 0 || categories.length === 0) {
+    return { categoryId: null, matchedCategoryName: null, consumedIndices: new Set() };
+  }
+
+  let bestCat: VoiceCategoryCandidate | null = null;
+  let bestScore = 0;
+  let bestConsumed = new Set<number>();
+
+  for (const cat of categories) {
+    const activeLabel = (cat.names?.[activeLang] || cat.name || '').trim();
+    const activeWords = tokenizeCategoryLabel(activeLabel);
+    const otherLabels = [cat.name, cat.names?.en ?? '', cat.names?.mr ?? '', cat.names?.hi ?? '']
+      .map((s) => s.trim())
+      .filter((s) => s && s !== activeLabel);
+    const otherWords = Array.from(new Set(otherLabels.flatMap(tokenizeCategoryLabel)));
+    const aliasWords = cat.group ? (GROUP_SYNONYMS[cat.group] ?? []) : [];
+
+    let totalScore = 0;
+    const consumedForCat = new Set<number>();
+
+    for (let idx = 0; idx < remainingRawTokens.length; idx += 1) {
+      const token = remainingRawTokens[idx]!;
+      let tokenBest = 0;
+      let shouldConsume = false;
+
+      for (const word of activeWords) {
+        const s = wordSimilarityScore(token, word);
+        if (s > 0) {
+          const weighted = s + 6; // Prioritize active UI language category match
+          if (weighted > tokenBest) {
+            tokenBest = weighted;
+            shouldConsume = true;
+          }
+        }
+      }
+
+      if (tokenBest === 0) {
+        for (const word of otherWords) {
+          const s = wordSimilarityScore(token, word);
+          if (s > tokenBest) {
+            tokenBest = s;
+            shouldConsume = true;
+          }
+        }
+      }
+
+      if (tokenBest === 0) {
+        for (const alias of aliasWords) {
+          const s = wordSimilarityScore(token, alias);
+          if (s > 0) {
+            const weighted = Math.max(3, s - 5);
+            if (weighted > tokenBest) {
+              tokenBest = weighted;
+              // Keep domain detail words (e.g. "urea" / "युरिया") inside note unless explicit category word matched
+              shouldConsume = false;
+            }
+          }
+        }
+      }
+
+      if (tokenBest > 0) {
+        totalScore += tokenBest;
+        if (shouldConsume) {
+          consumedForCat.add(idx);
+        }
+      }
+    }
+
+    if (totalScore > bestScore) {
+      bestScore = totalScore;
+      bestCat = cat;
+      bestConsumed = consumedForCat;
+    }
+  }
+
+  if (!bestCat || bestScore <= 0) {
+    return { categoryId: null, matchedCategoryName: null, consumedIndices: new Set() };
+  }
+
+  const resolvedName = (bestCat.names?.[activeLang] || bestCat.name || '').trim() || bestCat.name;
+  return {
+    categoryId: bestCat.id,
+    matchedCategoryName: resolvedName,
+    consumedIndices: bestConsumed
+  };
+}
+
+/**
+ * Extract an integer rupee amount from Marathi, Hindi, or English speech transcripts.
+ * Supports:
+ * - "पाच हजार" -> 5000
+ * - "दोन हजार पाचशे" -> 2500
+ * - "पंधराशे" -> 1500
+ * - "5000" / "५०००" -> 5000
+ * - Non-numeric text like "खतासाठी" -> null
+ */
+export function parseSpokenRupeeAmount(transcript: string): number | null {
+  const normTokens = transcript
+    .trim()
+    .split(/\s+/)
+    .map(normalizeToken)
+    .filter(Boolean);
+  if (normTokens.length === 0) return null;
+
+  const runs = findNumberRuns(normTokens);
+  if (runs.length === 0) return null;
+
+  let best = runs[0]!;
+  for (const run of runs) {
+    if (run.amount > best.amount) {
+      best = run;
+    }
+  }
+  return best.amount;
+}
+
+/**
+ * Parse one spoken expense utterance across Marathi, Hindi, and English:
+ * extracts amount, matches the best expense category in the active UI language,
+ * and puts remaining descriptive words into the note.
+ */
+export function parseSpokenExpenseTranscript(
+  transcript: string,
+  categories: readonly VoiceCategoryCandidate[] = [],
+  activeLanguage = 'mr'
+): ParsedVoiceExpense {
+  const rawTokens = transcript.trim().split(/\s+/).filter(Boolean);
+  if (rawTokens.length === 0) {
+    return {
+      note: '',
+      amountRupees: null,
+      categoryId: null,
+      matchedCategoryName: null
+    };
+  }
+
+  const normTokens = rawTokens.map(normalizeToken);
+  const runs = findNumberRuns(normTokens);
+
+  let amountRupees: number | null = null;
+  const amountSpanIndices = new Set<number>();
+  if (runs.length > 0) {
+    let bestRun = runs[0]!;
+    for (const r of runs) {
+      if (r.amount > bestRun.amount) {
+        bestRun = r;
+      }
+    }
+    amountRupees = bestRun.amount;
+    for (let i = bestRun.startIndex; i <= bestRun.endIndex; i += 1) {
+      amountSpanIndices.add(i);
+    }
+    if (bestRun.startIndex > 0 && CURRENCY_UNIT_TOKENS.has(normTokens[bestRun.startIndex - 1] ?? '')) {
+      amountSpanIndices.add(bestRun.startIndex - 1);
+    }
+    if (
+      bestRun.endIndex + 1 < normTokens.length &&
+      CURRENCY_UNIT_TOKENS.has(normTokens[bestRun.endIndex + 1] ?? '')
+    ) {
+      amountSpanIndices.add(bestRun.endIndex + 1);
+    }
+  }
+
+  const nonAmountTokens = rawTokens.filter((_, idx) => !amountSpanIndices.has(idx));
+  const lang = normalizeUiLang(activeLanguage);
+  const categoryMatch = matchBestExpenseCategory(nonAmountTokens, categories, lang);
+
+  const noteTokens = nonAmountTokens.filter((_, idx) => !categoryMatch.consumedIndices.has(idx));
+  const note = noteTokens.join(' ').replace(/^[,–—-]+|[,–—-]+$/g, '').trim();
+
   return {
     note,
-    amountRupees: parseSpokenRupeeAmount(note)
+    amountRupees,
+    categoryId: categoryMatch.categoryId,
+    matchedCategoryName: categoryMatch.matchedCategoryName
   };
+}
+
+/**
+ * Parse a spoken sale utterance (e.g. "रमेश २०० किलो २५ रुपये" or "Ramesh 500 kg 40").
+ * Returns optional quantity, unit, rate in rupees, and remaining text as buyerName.
+ */
+export function parseSpokenSaleTranscript(transcript: string): ParsedVoiceSale {
+  const rawTokens = transcript.trim().split(/\s+/).filter(Boolean);
+  if (rawTokens.length === 0) {
+    return { buyerName: '', quantity: null, unit: null, rateRupees: null };
+  }
+
+  const normTokens = rawTokens.map(normalizeToken);
+  const runs = findNumberRuns(normTokens);
+
+  let quantity: number | null = null;
+  let unit: 'kg' | 'quintal' | 'tonne' | 'dozen' | null = null;
+  let rateRupees: number | null = null;
+  const consumed = new Set<number>();
+
+  for (const run of runs) {
+    const nextTok = normTokens[run.endIndex + 1] ?? '';
+    const mappedUnit = QUANTITY_UNIT_MAP[nextTok];
+    if (mappedUnit && quantity === null) {
+      quantity = run.amount;
+      unit = mappedUnit;
+      for (let i = run.startIndex; i <= run.endIndex + 1; i += 1) {
+        consumed.add(i);
+      }
+      continue;
+    }
+    if (CURRENCY_UNIT_TOKENS.has(nextTok) && rateRupees === null) {
+      rateRupees = run.amount;
+      for (let i = run.startIndex; i <= run.endIndex + 1; i += 1) {
+        consumed.add(i);
+      }
+      continue;
+    }
+  }
+
+  // Fallback for unused number runs (e.g. "Ramesh 200 kg 40")
+  for (const run of runs) {
+    if (consumed.has(run.startIndex)) continue;
+    if (rateRupees === null) {
+      rateRupees = run.amount;
+      for (let i = run.startIndex; i <= run.endIndex; i += 1) {
+        consumed.add(i);
+      }
+    }
+  }
+
+  const buyerName = rawTokens
+    .filter((_, idx) => !consumed.has(idx))
+    .join(' ')
+    .replace(/^[,–—-]+|[,–—-]+$/g, '')
+    .trim();
+
+  return { buyerName, quantity, unit, rateRupees };
 }

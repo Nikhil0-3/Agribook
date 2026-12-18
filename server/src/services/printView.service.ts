@@ -410,8 +410,9 @@ export async function renderPartnerStatementPrintHtml(
   englishNumerals = false
 ): Promise<string> {
   const labels = resolveReportLabels(lang, customLabels);
-  const verifyUrl = buildStatementVerifyUrl(report.integrity.head_hash);
-  const qrSvg = await generateQrSvgString(verifyUrl);
+  const hasValidHash = /^[a-f0-9]{16,128}$/i.test((report.integrity.head_hash ?? '').trim());
+  const verifyUrl = hasValidHash ? buildStatementVerifyUrl(report.integrity.head_hash) : '';
+  const qrSvg = hasValidHash ? await generateQrSvgString(verifyUrl) : '';
   const farmLoc = [report.farm?.village, report.farm?.district].filter(Boolean).join(', ');
   const periodStr =
     report.period.from || report.period.to
@@ -500,14 +501,16 @@ export async function renderPartnerStatementPrintHtml(
       <div style="margin-top:6px;font-size:12px;color:${report.balance_paise < 0 ? '#A8492B' : '#1F5B3A'};">${escapeHtml(attestationLine)}</div>
       ${pendingProposalLine ? `<div style="margin-top:4px;font-size:11px;color:#55655C;">${escapeHtml(pendingProposalLine)}</div>` : ''}
     </div>`,
-    `<div class="qr-verify-box">
+    hasValidHash
+      ? `<div class="qr-verify-box">
       ${qrSvg}
       <div class="qr-verify-meta">
         <div style="font-weight:700;">${escapeHtml(labels.scanQrToVerifyLabel)}</div>
         <div>${escapeHtml(verifyUrl)}</div>
         <div class="muted">${escapeHtml(integrityLine)}</div>
       </div>
-    </div>`,
+    </div>`
+      : '',
     `<div class="signatures">
       <div class="sig-block">
         <div class="sig-line"></div>

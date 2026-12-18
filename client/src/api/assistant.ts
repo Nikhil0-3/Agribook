@@ -1,8 +1,35 @@
 import { ApiClientError, useAuthStore } from '../stores/authStore';
 import { apiClient } from './client';
 
+export interface AssistantExpenseDraft {
+  cycle_id: string;
+  cycle_label: string;
+  category_id: string;
+  category_name: string;
+  amount_rupees: number;
+  amount_paise: number;
+  expense_date: string;
+  description: string;
+}
+
+export interface AssistantSaleDraft {
+  cycle_id: string;
+  cycle_label: string;
+  buyer_name: string;
+  quantity: number;
+  unit: 'kg' | 'quintal' | 'tonne' | 'dozen';
+  rate_rupees: number;
+  rate_paise: number;
+  sale_date: string;
+}
+
+export type AssistantWriteProposal =
+  | { action: 'addExpense'; draft: AssistantExpenseDraft }
+  | { action: 'recordSale'; draft: AssistantSaleDraft };
+
 export type AssistantStreamCallbackEvent =
   | { type: 'tool'; name: string; args: Record<string, unknown> }
+  | { type: 'proposal'; proposal: AssistantWriteProposal }
   | { type: 'delta'; text: string }
   | { type: 'done'; tools_called: string[]; outcome: string }
   | { type: 'error'; code: string; message: string };

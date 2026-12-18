@@ -28,6 +28,7 @@ import { getCapabilitiesForRole } from '../utils/permissions.js';
 import { formatLocaleMoney } from '../utils/localeFormat.js';
 import { createExpense } from './expense.service.js';
 import { recordManualLedgerTransaction } from './ledger.service.js';
+import { verifyStatementByHash } from './report.service.js';
 import {
   formatPdfDateTime,
   formatPdfMoney,
@@ -848,5 +849,54 @@ describe('report aggregations, scoping, settled immutability, and Devanagari PDF
     expect(enPdfText.trim().length).toBeGreaterThan(0);
     expect(enPdfText).toContain('Crop Cycle Profit & Loss Statement');
     expect(enPdfText).toContain('Net Revenue');
+  });
+
+  it('embeds verification QR on ledger-backed partner statements and partnered cycle P&L PDFs, never on ledgerless worker statements or farmer-only P&Ls', async () => {
+    const ownerReq = makeReq({ farmId, userId: farmerId, role: 'owner' });
+
+    // 1. Partner Statement PDF & Print View contain /verify/<head_hash> and resolve while logged out
+    const stmt = await partnerStatement(ownerReq, partnershipId);
+    expect(stmt.integrity.head_hash).toMatch(/^[a-f0-9]{64}$/);
+    const stmtPdfText = extractPdfText(await generatePartnerStatementPdfBuffer(stmt, 'en'));
+    const stmtHtml = await renderPartnerStatementPrintHtml(stmt, 'en');
+    expect(stmtPdfText.replace(/\s+/g, '')).toContain(`/verify/${stmt.integrity.head_hash}`);
+    expect(stmtHtml).toContain(`/verify/${stmt.integrity.head_hash}`);
+    expect(stmtHtml).toContain('<svg');
+
+    const verified = await verifyStatementByHash(stmt.integrity.head_hash);
+    expect(verified.verified).toBe(true);
+    expect(verified.status).toBe('Statement verified');
+    expect(verified.farm_name).toBe(stmt.farm?.name);
+
+    // 2. Partnered Cycle P&L PDF has ledger_head_hash QR pointing to /verify/<head_hash>
+    const partneredPnl = await cyclePnl(ownerReq, cycleId);
+    expect(partneredPnl.ledger_head_hash).toBe(stmt.integrity.head_hash);
+    const partneredPnlText = extractPdfText(await generateCyclePnlPdfBuffer(partneredPnl, 'en'));
+    expect(partneredPnlText.replace(/\s+/g, '')).toContain(`/verify/${stmt.integrity.head_hash}`);
+
+    // 3. Farmer-only Cycle P&L (no partnership/ledger) and Worker Statement (no hash chain) must NEVER emit QR /verify/ links
+    const soloCycle = await CropCycle.create({
+      farm_id: farmId,
+      plot_id: partneredPnl.cycle.id ? new mongoose.Types.ObjectId(await Plot.findOne({ farm_id: farmId }).then((p) => p!._id.toString())) : undefined,
+      crop_id: new mongoose.Types.ObjectId(await Crop.findOne({}).then((c) => c!._id.toString())),
+      crop_name: 'Solo Onion',
+      mode: 'batch',
+      status: 'active',
+      has_partnership: false,
+      planting_date: new Date('2026-08-01T00:00:00.000Z')
+    });
+    const soloPnl = await cyclePnl(ownerReq, soloCycle._id.toString());
+    expect(soloPnl.ledger_head_hash).toBeNull();
+    const soloPnlText = extractPdfText(await generateCyclePnlPdfBuffer(soloPnl, 'en'));
+    expect(soloPnlText).not.toContain('/verify/');
+
+    const workerDoc = await User.findOne({ farm_id: farmId, role: 'worker' }).lean();
+    if (workerDoc) {
+      const wStmt = await workerStatement(ownerReq, workerDoc._id.toString());
+      const workerPdfText = extractPdfText(await generateWorkerStatementPdfBuffer(wStmt, 'en'));
+      expect(workerPdfText).not.toContain('/verify/');
+    }
+
+    await CropCycle.deleteOne({ _id: soloCycle._id });
   });
 });

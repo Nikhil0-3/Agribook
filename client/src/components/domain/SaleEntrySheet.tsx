@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, Plus, Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { parseSpokenSaleTranscript } from '../../lib/voiceParser';
 import { useCyclePartnerships } from '../../api/partnerships';
 import { useCycles } from '../../api/plotsAndCycles';
 import {
@@ -80,6 +81,9 @@ export function SaleEntrySheet({
   } | null>(null);
   const wasOpenRef = useRef(false);
   const errorBannerRef = useRef<HTMLDivElement | null>(null);
+  const userEditedBuyerRef = useRef(false);
+  const userEditedQtyRef = useRef(false);
+  const userEditedRateRef = useRef(false);
 
   const selectedCycle = useMemo(
     () => cycles?.find((c) => c.id === cycleId) ?? null,
@@ -135,6 +139,9 @@ export function SaleEntrySheet({
       setReceivedByUserId(farmerUserId);
       setClientUuid(makeUuid());
       setSubmitError(null);
+      userEditedBuyerRef.current = false;
+      userEditedQtyRef.current = false;
+      userEditedRateRef.current = false;
     }
     // Intentionally omit `cycles` and `farmerUserId`: background refetches while the sheet is
     // open must not discard the user's unsaved form values.
@@ -260,6 +267,28 @@ export function SaleEntrySheet({
       }
     >
       <form onSubmit={(e) => void handleSave(e)} className="space-y-5">
+        <VoiceMicButton
+          variant="primary"
+          active={open}
+          hint={t('voice.speakHintSale')}
+          testId="sale-voice-speak-btn"
+          onTranscriptFinal={(transcript) => {
+            const parsed = parseSpokenSaleTranscript(transcript);
+            if (parsed.buyerName && (!buyerName.trim() || !userEditedBuyerRef.current)) {
+              setBuyerName(parsed.buyerName);
+            }
+            if (parsed.quantity !== null && (quantity <= 0 || !userEditedQtyRef.current)) {
+              setQuantity(parsed.quantity);
+            }
+            if (parsed.unit) {
+              setUnit(parsed.unit);
+            }
+            if (parsed.rateRupees !== null && (!ratePaise || !userEditedRateRef.current)) {
+              setRatePaise(Math.round(parsed.rateRupees * 100));
+            }
+          }}
+        />
+
         {activePhiSpray ? (
           <div
             role="status"
@@ -347,7 +376,10 @@ export function SaleEntrySheet({
               label={t('salesPage.buyerName')}
               placeholder={t('salesPage.buyerPlaceholder')}
               value={buyerName}
-              onChange={(e) => setBuyerName(e.target.value)}
+              onChange={(e) => {
+                userEditedBuyerRef.current = true;
+                setBuyerName(e.target.value);
+              }}
             />
             <VoiceMicButton
               active={open}
@@ -380,7 +412,10 @@ export function SaleEntrySheet({
             min={0}
             step="0.5"
             value={quantity}
-            onChange={(e) => setQuantity(Number(e.target.value) || 0)}
+            onChange={(e) => {
+              userEditedQtyRef.current = true;
+              setQuantity(Number(e.target.value) || 0);
+            }}
           />
           <Select
             label={t('salesPage.unit')}
@@ -396,7 +431,10 @@ export function SaleEntrySheet({
           <MoneyInput
             label={t('salesPage.ratePerUnit')}
             valuePaise={ratePaise}
-            onChangePaise={setRatePaise}
+            onChangePaise={(p) => {
+              userEditedRateRef.current = true;
+              setRatePaise(p);
+            }}
           />
         </div>
 

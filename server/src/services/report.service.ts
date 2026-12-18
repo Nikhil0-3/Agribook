@@ -154,6 +154,8 @@ export interface CyclePnlReport {
   expenses_by_category: CyclePnlCategoryRow[];
   expense_rows: CyclePnlExpenseRow[];
   partner_split: CyclePnlPartnerSplit | null;
+  ledger_head_hash?: string | null;
+  ledger_verified_count?: number;
 }
 
 export function computeCyclePnlMetrics(params: {
@@ -530,6 +532,21 @@ export async function cyclePnl(req: Request, cycleId: string): Promise<CyclePnlR
   const plotDoc = doc.plot[0] ?? null;
   const cropDoc = doc.crop[0] ?? null;
 
+  let ledgerHeadHash: string | null = null;
+  let ledgerVerifiedCount = 0;
+  if (pDoc && farmDoc) {
+    const integrity = await verifyPartnerLedgerChain(pDoc._id.toString(), {
+      farmId: farmDoc._id.toString()
+    });
+    if (
+      integrity.total_entries > 0 &&
+      /^[a-f0-9]{16,128}$/i.test(integrity.head_hash)
+    ) {
+      ledgerHeadHash = integrity.head_hash;
+      ledgerVerifiedCount = integrity.verified_count;
+    }
+  }
+
   return {
     cycle: {
       id: doc._id.toString(),
@@ -556,7 +573,9 @@ export async function cyclePnl(req: Request, cycleId: string): Promise<CyclePnlR
         }
       : null,
     ...metrics,
-    expense_rows: expenseRows
+    expense_rows: expenseRows,
+    ledger_head_hash: ledgerHeadHash,
+    ledger_verified_count: ledgerVerifiedCount
   };
 }
 

@@ -2281,9 +2281,13 @@
   },
   "voice": {
     "startListening": "Voice entry",
+    "speakBtn": "Speak",
     "stopListening": "Stop",
     "listeningLabel": "Listening",
     "speakNowHint": "Speak note and amount…",
+    "speakHintExpense": "Say category, amount, and note…",
+    "speakHintSale": "Say trader name, quantity, and rate…",
+    "speakHintAssistant": "Ask a question about your farm…",
     "permissionDenied": "Microphone permission is needed for voice entry",
     "retryBtn": "Retry"
   },
@@ -2301,7 +2305,13 @@
     "stopBtn": "Stop",
     "thinkingLabel": "Checking your farm records...",
     "checkingTool": "Reading farm records…",
-    "answerLabel": "Answer"
+    "answerLabel": "Answer",
+    "proposalExpenseTitle": "Review proposed expense",
+    "proposalSaleTitle": "Review proposed sale",
+    "proposalSubtitle": "Prepared from your request. Review or edit the fields, then tap Confirm & Save.",
+    "proposalConfirmBtn": "Confirm & Save",
+    "proposalSavedMsg": "Entry saved from confirmed proposal",
+    "amountRupeesLabel": "Amount (Rs)"
   },
   "creditProfile": {
     "cardTitle": "Credit profile",

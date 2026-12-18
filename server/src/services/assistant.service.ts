@@ -4,6 +4,8 @@ import mongoose from 'mongoose';
 import { z } from 'zod';
 import { getAssistantEnvConfig, type AssistantProvider } from '../config/env.js';
 import { logger } from '../config/logger.js';
+import Attendance from '../db/models/Attendance.js';
+import ChangeRequest from '../db/models/ChangeRequest.js';
 import CommodityMaster from '../db/models/CommodityMaster.js';
 import Crop from '../db/models/Crop.js';
 import CropCycle from '../db/models/CropCycle.js';
@@ -13,7 +15,10 @@ import Farm from '../db/models/Farm.js';
 import MandiPrice from '../db/models/MandiPrice.js';
 import PartnerLedger from '../db/models/PartnerLedger.js';
 import Partnership from '../db/models/Partnership.js';
+import Plot from '../db/models/Plot.js';
+import SprayLog from '../db/models/SprayLog.js';
 import User from '../db/models/User.js';
+import YieldEstimate from '../db/models/YieldEstimate.js';
 import { getAggregateFarmMatch, getFarmFilter, getScope } from '../db/scope.js';
 import { AppError } from '../utils/errors.js';
 import {
@@ -22,13 +27,45 @@ import {
   toLocaleDigits,
   type FormatLang
 } from '../utils/localeFormat.js';
-import { fromPaise } from '../utils/money.js';
+import { fromPaise, toPaise } from '../utils/money.js';
 import { recordAudit } from './auditService.js';
+import { getCreditProfileForFarm } from './creditProfile.service.js';
+import { getFarmPlanUsage } from './plan.service.js';
+import { listPlots } from './plot.service.js';
 import { cyclePnl } from './report.service.js';
 import { getReceivables as getFarmReceivables } from './sale.service.js';
+import { serializeSprayLog, utcTodayMidnight } from './spray.service.js';
+import { listWorkersWithBalances } from './worker.service.js';
+import { serializeYieldEstimateDoc } from './yieldEstimate.service.js';
 
 export const ASSISTANT_TIMEOUT_MS = 15_000;
 const MAX_TOOL_ROUNDS = 4;
+
+export interface AssistantExpenseDraft {
+  cycle_id: string;
+  cycle_label: string;
+  category_id: string;
+  category_name: string;
+  amount_rupees: number;
+  amount_paise: number;
+  expense_date: string;
+  description: string;
+}
+
+export interface AssistantSaleDraft {
+  cycle_id: string;
+  cycle_label: string;
+  buyer_name: string;
+  quantity: number;
+  unit: 'kg' | 'quintal' | 'tonne' | 'dozen';
+  rate_rupees: number;
+  rate_paise: number;
+  sale_date: string;
+}
+
+export type AssistantWriteProposal =
+  | { action: 'addExpense'; draft: AssistantExpenseDraft }
+  | { action: 'recordSale'; draft: AssistantSaleDraft };
 
 export interface AssistantToolDefinition {
   name:
@@ -36,7 +73,17 @@ export interface AssistantToolDefinition {
     | 'getCycleProfit'
     | 'getRecentExpenses'
     | 'getMandiPrice'
-    | 'getReceivables';
+    | 'getReceivables'
+    | 'getPlotList'
+    | 'getWorkerList'
+    | 'getAttendanceSummary'
+    | 'getSprayHistory'
+    | 'getCreditProfile'
+    | 'getYieldEstimate'
+    | 'getPlanUsage'
+    | 'getUpcomingReminders'
+    | 'addExpense'
+    | 'recordSale';
   description: string;
   parameters: {
     type: 'object';
@@ -130,6 +177,172 @@ export const ASSISTANT_TOOLS: readonly AssistantToolDefinition[] = [
       },
       required: ['overdue_only']
     }
+  },
+  {
+    name: 'getPlotList',
+    description: 'Read all active plots on the caller farm with area, unit, and active crop cycle.',
+    parameters: {
+      type: 'object',
+      properties: {},
+      required: []
+    }
+  },
+  {
+    name: 'getWorkerList',
+    description: 'Read workers and their earned, paid, and balance wages (farm owner only).',
+    parameters: {
+      type: 'object',
+      properties: {
+        active_only: {
+          type: 'boolean',
+          description: 'Filter to active workers only (default true).'
+        }
+      },
+      required: []
+    }
+  },
+  {
+    name: 'getAttendanceSummary',
+    description: 'Read attendance summary (days, approved vs draft entries, total labour wages for owners) over the past N days.',
+    parameters: {
+      type: 'object',
+      properties: {
+        days: {
+          type: 'number',
+          description: 'Past days to summarize (1 to 365, default 30).'
+        },
+        cycle_name: {
+          type: 'string',
+          description: 'Optional crop or season filter.'
+        }
+      },
+      required: []
+    }
+  },
+  {
+    name: 'getSprayHistory',
+    description: 'Read pesticide/spray records and Pre-Harvest Interval (PHI) safe harvest dates.',
+    parameters: {
+      type: 'object',
+      properties: {
+        cycle_name: {
+          type: 'string',
+          description: 'Optional crop cycle filter.'
+        },
+        active_phi_only: {
+          type: 'boolean',
+          description: 'When true, return only currently active PHI windows.'
+        }
+      },
+      required: []
+    }
+  },
+  {
+    name: 'getCreditProfile',
+    description: 'Read the farm credit-readiness score and band with factor breakdown (owner only).',
+    parameters: {
+      type: 'object',
+      properties: {},
+      required: []
+    }
+  },
+  {
+    name: 'getYieldEstimate',
+    description: 'Read expected harvest yield estimate range (kg and quintals) and its stated basis for a crop cycle.',
+    parameters: {
+      type: 'object',
+      properties: {
+        cycle_name: {
+          type: 'string',
+          description: 'Optional crop or plot name filter.'
+        }
+      },
+      required: []
+    }
+  },
+  {
+    name: 'getPlanUsage',
+    description: 'Read current subscription plan and resource usage counts against limits.',
+    parameters: {
+      type: 'object',
+      properties: {},
+      required: []
+    }
+  },
+  {
+    name: 'getUpcomingReminders',
+    description: 'Read upcoming PHI safe-harvest dates, pending partner approvals/settlements, and overdue receivables.',
+    parameters: {
+      type: 'object',
+      properties: {},
+      required: []
+    }
+  },
+  {
+    name: 'addExpense',
+    description:
+      'Propose a prefilled expense draft for explicit user review and confirmation in the UI. Never writes directly to the database.',
+    parameters: {
+      type: 'object',
+      properties: {
+        amount_rupees: {
+          type: 'number',
+          description: 'Expense amount in whole rupees.'
+        },
+        category_name: {
+          type: 'string',
+          description: 'Expense category name (e.g. Seeds, Fertilizer, Labour).'
+        },
+        cycle_name: {
+          type: 'string',
+          description: 'Optional target crop cycle or plot name.'
+        },
+        description: {
+          type: 'string',
+          description: 'Short note or item details.'
+        },
+        expense_date: {
+          type: 'string',
+          description: 'Optional YYYY-MM-DD date.'
+        }
+      },
+      required: ['amount_rupees']
+    }
+  },
+  {
+    name: 'recordSale',
+    description:
+      'Propose a prefilled crop sale draft for explicit user review and confirmation in the UI. Never writes directly to the database.',
+    parameters: {
+      type: 'object',
+      properties: {
+        quantity: {
+          type: 'number',
+          description: 'Sold quantity.'
+        },
+        rate_rupees: {
+          type: 'number',
+          description: 'Sale rate per unit in rupees.'
+        },
+        unit: {
+          type: 'string',
+          description: 'Unit: kg, quintal, tonne, or dozen.'
+        },
+        buyer_name: {
+          type: 'string',
+          description: 'Buyer or trader name.'
+        },
+        cycle_name: {
+          type: 'string',
+          description: 'Optional crop cycle name.'
+        },
+        sale_date: {
+          type: 'string',
+          description: 'Optional YYYY-MM-DD date.'
+        }
+      },
+      required: ['quantity', 'rate_rupees']
+    }
   }
 ] as const;
 
@@ -144,7 +357,7 @@ export function buildAssistantSystemPrompt(language: FormatLang, farmName: strin
     `2. Answer strictly in ${languageLabel}. Use clear, everyday words for an Indian farmer.`,
     `3. Keep your answer under 3 sentences (maximum 2 concise sentences).`,
     `4. NEVER give agronomic (what crop to plant/sow, fertilizer, pesticide, irrigation), medical, or financial/loan advice. If asked for advice, politely refuse and say to consult an agriculture officer or qualified expert.`,
-    `5. You have read-only access strictly through the 5 declared tools; never claim to modify records.`
+    `5. Read queries use only the 13 declared read-only tools. You may call addExpense or recordSale ONLY when the user explicitly asks to log an expense or sale; those tools prepare a prefilled form for the user to confirm and never save records directly.`
   ].join('\n');
 }
 
@@ -167,6 +380,41 @@ const mandiPriceArgsSchema = z.object({
 
 const receivablesArgsSchema = z.object({
   overdue_only: z.boolean().default(false)
+});
+
+const workerListArgsSchema = z.object({
+  active_only: z.boolean().default(true)
+});
+
+const attendanceSummaryArgsSchema = z.object({
+  days: z.coerce.number().int().min(1).max(365).default(30),
+  cycle_name: z.string().trim().optional()
+});
+
+const sprayHistoryArgsSchema = z.object({
+  cycle_name: z.string().trim().optional(),
+  active_phi_only: z.boolean().default(false)
+});
+
+const yieldEstimateArgsSchema = z.object({
+  cycle_name: z.string().trim().optional()
+});
+
+const proposeExpenseArgsSchema = z.object({
+  amount_rupees: z.coerce.number().positive(),
+  category_name: z.string().trim().optional(),
+  cycle_name: z.string().trim().optional(),
+  description: z.string().trim().optional(),
+  expense_date: z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/).optional()
+});
+
+const proposeSaleArgsSchema = z.object({
+  quantity: z.coerce.number().positive(),
+  rate_rupees: z.coerce.number().positive(),
+  unit: z.enum(['kg', 'quintal', 'tonne', 'dozen']).default('kg'),
+  buyer_name: z.string().trim().optional(),
+  cycle_name: z.string().trim().optional(),
+  sale_date: z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/).optional()
 });
 
 function escapeRegex(value: string): string {
@@ -560,6 +808,526 @@ async function runGetReceivablesTool(
   };
 }
 
+async function resolveFarmCycleMatch(
+  req: Request,
+  cycleName?: string
+): Promise<{
+  id: string;
+  label: string;
+  crop_name: string;
+  plot_name: string;
+} | null> {
+  const scope = getScope(req);
+  const farmFilter = getFarmFilter(req);
+  const cycleFilter: Record<string, unknown> = {
+    ...farmFilter,
+    deleted_at: null,
+    status: { $ne: 'settled' }
+  };
+  if (scope.role === 'partner') {
+    cycleFilter._id = { $in: scope.cycleIds.map((id) => new mongoose.Types.ObjectId(id)) };
+  }
+
+  const cycles = await CropCycle.find(cycleFilter)
+    .sort({ status: 1, planting_date: -1, created_at: -1 })
+    .limit(20)
+    .lean();
+  if (cycles.length === 0) return null;
+
+  const plotIds = cycles.map((c) => c.plot_id).filter(Boolean);
+  const cropIds = cycles.map((c) => c.crop_id).filter(Boolean);
+  const [plots, crops] = await Promise.all([
+    plotIds.length > 0 ? Plot.find({ _id: { $in: plotIds } }).select('name').lean() : [],
+    cropIds.length > 0 ? Crop.find({ _id: { $in: cropIds } }).select('name names').lean() : []
+  ]);
+  const plotMap = new Map(plots.map((p) => [p._id.toString(), p.name]));
+  const cropMap = new Map(crops.map((c) => [c._id.toString(), c]));
+
+  let chosen = cycles[0]!;
+  if (cycleName) {
+    const q = cycleName.toLowerCase();
+    const hit = cycles.find((c) => {
+      const crop = c.crop_id ? cropMap.get(c.crop_id.toString()) : null;
+      const plotName = c.plot_id ? (plotMap.get(c.plot_id.toString()) ?? '') : '';
+      const candidates = [
+        c.crop_name,
+        c.season_label,
+        plotName,
+        crop?.name,
+        crop?.names?.en,
+        crop?.names?.mr,
+        crop?.names?.hi
+      ]
+        .filter((s): s is string => typeof s === 'string' && s.length > 0)
+        .map((s) => s.toLowerCase());
+      return candidates.some((cand) => cand.includes(q));
+    });
+    if (hit) chosen = hit;
+  }
+
+  const plotName = chosen.plot_id ? (plotMap.get(chosen.plot_id.toString()) ?? '') : '';
+  return {
+    id: chosen._id.toString(),
+    crop_name: chosen.crop_name,
+    plot_name: plotName,
+    label: `${chosen.crop_name}${plotName ? ` • ${plotName}` : ''}`
+  };
+}
+
+async function runGetPlotList(req: Request): Promise<Record<string, unknown>> {
+  const result = await listPlots(req);
+  return {
+    found: result.items.length > 0,
+    plot_count: result.meta.total,
+    plots: result.items.slice(0, 15).map((p) => ({
+      name: String((p as Record<string, unknown>).name ?? ''),
+      area: Number((p as Record<string, unknown>).area ?? 0),
+      area_unit: String((p as Record<string, unknown>).area_unit ?? 'acre'),
+      active_cycle: p.active_cycle
+        ? `${p.active_cycle.crop_name} (${p.active_cycle.status})`
+        : null
+    }))
+  };
+}
+
+async function runGetWorkerList(
+  req: Request,
+  rawArgs: unknown,
+  ctx: AssistantFormatContext
+): Promise<Record<string, unknown>> {
+  const args = workerListArgsSchema.parse(rawArgs ?? {});
+  const scope = getScope(req);
+  if (scope.role === 'partner') {
+    return {
+      allowed: false,
+      found: false,
+      workers: [],
+      message: 'Worker wages and details are restricted to the farm owner.'
+    };
+  }
+
+  const result = await listWorkersWithBalances(req);
+  const filtered = args.active_only
+    ? result.items.filter((w) => (w as Record<string, unknown>).is_active !== false)
+    : result.items;
+
+  return {
+    allowed: true,
+    found: filtered.length > 0,
+    worker_count: filtered.length,
+    workers: filtered.slice(0, 15).map((w) => {
+      const earned = formatRupeesEdge(w.wages_earned_paise, ctx);
+      const paid = formatRupeesEdge(w.payments_made_paise, ctx);
+      const bal = formatRupeesEdge(w.balance_paise, ctx);
+      return {
+        name: String((w as Record<string, unknown>).name ?? ''),
+        wage_type: String((w as Record<string, unknown>).wage_type ?? 'daily'),
+        earned_rupees: earned.rupees,
+        formatted_earned: earned.formatted,
+        paid_rupees: paid.rupees,
+        formatted_paid: paid.formatted,
+        balance_rupees: bal.rupees,
+        formatted_balance: bal.formatted
+      };
+    })
+  };
+}
+
+async function runGetAttendanceSummary(
+  req: Request,
+  rawArgs: unknown,
+  ctx: AssistantFormatContext
+): Promise<Record<string, unknown>> {
+  const args = attendanceSummaryArgsSchema.parse(rawArgs ?? {});
+  const scope = getScope(req);
+  const farmFilter = getFarmFilter(req);
+  const sinceDate = new Date(Date.now() - args.days * 86_400_000);
+
+  const filter: Record<string, unknown> = {
+    ...farmFilter,
+    work_date: { $gte: sinceDate }
+  };
+  if (scope.role === 'partner') {
+    filter.cycle_id = { $in: scope.cycleIds.map((id) => new mongoose.Types.ObjectId(id)) };
+  }
+  if (args.cycle_name) {
+    const matchedCycle = await resolveFarmCycleMatch(req, args.cycle_name);
+    if (matchedCycle) {
+      filter.cycle_id = new mongoose.Types.ObjectId(matchedCycle.id);
+    }
+  }
+
+  const rows = await Attendance.find(filter)
+    .select('worker_id status wage_paise overtime_paise day_fraction')
+    .lean();
+
+  let approvedCount = 0;
+  let draftCount = 0;
+  let totalWagesPaise = 0;
+  let totalDayEquivalents = 0;
+  const workerSet = new Set<string>();
+
+  for (const r of rows) {
+    if (r.status === 'approved') {
+      approvedCount += 1;
+      totalWagesPaise += (r.wage_paise ?? 0) + (r.overtime_paise ?? 0);
+      totalDayEquivalents += r.day_fraction ?? 1;
+    } else if (r.status === 'draft') {
+      draftCount += 1;
+    }
+    if (r.worker_id) workerSet.add(r.worker_id.toString());
+  }
+
+  const baseSummary: Record<string, unknown> = {
+    days: args.days,
+    total_records: rows.length,
+    approved_count: approvedCount,
+    draft_count: draftCount,
+    approved_days: Math.round(totalDayEquivalents * 10) / 10,
+    unique_workers_count: workerSet.size
+  };
+
+  if (scope.role !== 'partner') {
+    const wageFmt = formatRupeesEdge(totalWagesPaise, ctx);
+    baseSummary.total_wages_paise = totalWagesPaise;
+    baseSummary.total_wages_rupees = wageFmt.rupees;
+    baseSummary.formatted_total_wages = wageFmt.formatted;
+  }
+
+  return baseSummary;
+}
+
+async function runGetSprayHistory(
+  req: Request,
+  rawArgs: unknown
+): Promise<Record<string, unknown>> {
+  const args = sprayHistoryArgsSchema.parse(rawArgs ?? {});
+  const scope = getScope(req);
+  const farmFilter = getFarmFilter(req);
+  const today = utcTodayMidnight();
+
+  const filter: Record<string, unknown> = {
+    ...farmFilter,
+    status: 'posted'
+  };
+  if (scope.role === 'partner') {
+    filter.cycle_id = { $in: scope.cycleIds.map((id) => new mongoose.Types.ObjectId(id)) };
+  }
+  if (args.cycle_name) {
+    const matchedCycle = await resolveFarmCycleMatch(req, args.cycle_name);
+    if (matchedCycle) {
+      filter.cycle_id = new mongoose.Types.ObjectId(matchedCycle.id);
+    }
+  }
+  if (args.active_phi_only) {
+    filter.safe_harvest_date = { $gt: today };
+  }
+
+  const logs = await SprayLog.find(filter).sort({ applied_on: -1 }).limit(15).lean();
+  const cycleIds = Array.from(new Set(logs.map((l) => l.cycle_id.toString())));
+  const cycles =
+    cycleIds.length > 0
+      ? await CropCycle.find({ _id: { $in: cycleIds } }).select('crop_name').lean()
+      : [];
+  const cycleNameMap = new Map(cycles.map((c) => [c._id.toString(), c.crop_name]));
+
+  const serialized = logs.map((doc) => {
+    const s = serializeSprayLog(doc as unknown as Record<string, unknown>, today);
+    return {
+      ...s,
+      chemical_name: doc.chemical_name,
+      phi_days: doc.phi_days,
+      crop_name: cycleNameMap.get(doc.cycle_id.toString()) ?? ''
+    };
+  });
+
+  return {
+    found: serialized.length > 0,
+    spray_count: serialized.length,
+    active_phi_count: serialized.filter((s) => s.is_phi_active).length,
+    sprays: serialized.slice(0, 8).map((s) => ({
+      crop_name: s.crop_name,
+      chemical_name: s.chemical_name,
+      applied_on: s.applied_on,
+      phi_days: s.phi_days,
+      safe_harvest_date: s.safe_harvest_date,
+      is_phi_active: s.is_phi_active
+    }))
+  };
+}
+
+async function runGetCreditProfile(
+  req: Request,
+  ctx: AssistantFormatContext
+): Promise<Record<string, unknown>> {
+  const scope = getScope(req);
+  if (scope.role === 'partner') {
+    return {
+      allowed: false,
+      message: 'Credit-readiness profile is restricted to the farm owner.'
+    };
+  }
+  const profile = await getCreditProfileForFarm(req, { lang: ctx.language });
+  if (profile.status === 'insufficient_history') {
+    return {
+      allowed: true,
+      status: 'insufficient_history',
+      closed_cycles_count: profile.guard.closed_cycles_count,
+      required_closed_cycles: profile.guard.required_closed_cycles,
+      history_days: profile.guard.history_days,
+      required_history_days: profile.guard.required_history_days,
+      message: profile.guard.message,
+      disclaimer: profile.disclaimer
+    };
+  }
+  return {
+    allowed: true,
+    status: 'ready',
+    score: profile.score,
+    max_score: profile.max_score,
+    band_label: profile.band.label,
+    band_range: profile.band.range,
+    disclaimer: profile.disclaimer
+  };
+}
+
+async function runGetYieldEstimate(
+  req: Request,
+  rawArgs: unknown,
+  ctx: AssistantFormatContext
+): Promise<Record<string, unknown>> {
+  const args = yieldEstimateArgsSchema.parse(rawArgs ?? {});
+  const scope = getScope(req);
+  const farmFilter = getFarmFilter(req);
+
+  const cycleFilter: Record<string, unknown> = { ...farmFilter, deleted_at: null };
+  if (scope.role === 'partner') {
+    cycleFilter._id = { $in: scope.cycleIds.map((id) => new mongoose.Types.ObjectId(id)) };
+  }
+  if (args.cycle_name) {
+    const matched = await resolveFarmCycleMatch(req, args.cycle_name);
+    if (matched) cycleFilter._id = new mongoose.Types.ObjectId(matched.id);
+  }
+
+  const cycles = await CropCycle.find(cycleFilter)
+    .sort({ status: 1, planting_date: -1 })
+    .limit(5)
+    .lean();
+  if (cycles.length === 0) {
+    return { found: false, estimates: [] };
+  }
+
+  const estDocs = await YieldEstimate.find({
+    ...farmFilter,
+    cycle_id: { $in: cycles.map((c) => c._id) }
+  }).lean();
+  const estMap = new Map(estDocs.map((e) => [e.cycle_id.toString(), e]));
+
+  const items = cycles
+    .map((c) => {
+      const serialized = serializeYieldEstimateDoc(
+        (estMap.get(c._id.toString()) as unknown as Record<string, unknown> | undefined) ?? null
+      );
+      if (!serialized) return null;
+      return {
+        crop_name: c.crop_name,
+        status: serialized.status,
+        source: serialized.source,
+        low_kg: serialized.low_kg,
+        expected_kg: serialized.expected_kg,
+        high_kg: serialized.high_kg,
+        low_qtl: serialized.low_qtl,
+        expected_qtl: serialized.expected_qtl,
+        high_qtl: serialized.high_qtl,
+        basis_line: serialized.basis_line[ctx.language]
+      };
+    })
+    .filter((item): item is NonNullable<typeof item> => item !== null);
+
+  return {
+    found: items.length > 0,
+    estimates: items
+  };
+}
+
+async function runGetPlanUsage(req: Request): Promise<Record<string, unknown>> {
+  const scope = getScope(req);
+  if (!scope.farmId) {
+    return { found: false };
+  }
+  const usage = await getFarmPlanUsage(scope.farmId);
+  return {
+    found: true,
+    plan: usage.plan,
+    limits: usage.limits.map((l) => ({
+      key: l.key,
+      used: l.used,
+      limit: l.limit,
+      remaining: l.limit === null ? null : Math.max(0, l.limit - l.used)
+    }))
+  };
+}
+
+async function runGetUpcomingReminders(
+  req: Request,
+  ctx: AssistantFormatContext
+): Promise<Record<string, unknown>> {
+  const scope = getScope(req);
+  const farmFilter = getFarmFilter(req);
+  const today = utcTodayMidnight();
+
+  const sprayFilter: Record<string, unknown> = {
+    ...farmFilter,
+    status: 'posted',
+    safe_harvest_date: { $gt: today }
+  };
+  const changeReqFilter: Record<string, unknown> = {
+    ...farmFilter,
+    status: 'pending'
+  };
+  const partnershipFilter: Record<string, unknown> = {
+    ...farmFilter,
+    settlement_status: 'pending',
+    'pending_settlement.amount_paise': { $gt: 0 }
+  };
+
+  if (scope.role === 'partner') {
+    const objIds = scope.cycleIds.map((id) => new mongoose.Types.ObjectId(id));
+    sprayFilter.cycle_id = { $in: objIds };
+    changeReqFilter.cycle_id = { $in: objIds };
+    partnershipFilter.cycle_id = { $in: objIds };
+  }
+
+  const [activePhiSprays, pendingRequestsCount, pendingSettlements, receivables] = await Promise.all([
+    SprayLog.find(sprayFilter)
+      .sort({ safe_harvest_date: 1 })
+      .limit(5)
+      .select('chemical_name safe_harvest_date')
+      .lean(),
+    ChangeRequest.countDocuments(changeReqFilter),
+    Partnership.find(partnershipFilter)
+      .select('partner_name pending_settlement')
+      .lean(),
+    getFarmReceivables(req)
+  ]);
+
+  const overdueBuyers = receivables.buyers.filter((b) => b.oldest_age_days > 15);
+  const overduePaise = overdueBuyers.reduce((sum, b) => sum + b.outstanding_paise, 0);
+  const overdueFmt = formatRupeesEdge(overduePaise, ctx);
+
+  return {
+    active_phi_blocks: activePhiSprays.map((s) => ({
+      chemical_name: s.chemical_name,
+      safe_harvest_date: s.safe_harvest_date.toISOString().slice(0, 10)
+    })),
+    pending_change_requests: pendingRequestsCount,
+    pending_settlements_count: pendingSettlements.length,
+    overdue_receivables_count: overdueBuyers.length,
+    overdue_receivables_rupees: overdueFmt.rupees,
+    formatted_overdue_receivables: overdueFmt.formatted
+  };
+}
+
+async function runProposeAddExpense(
+  req: Request,
+  rawArgs: unknown,
+  ctx: AssistantFormatContext
+): Promise<Record<string, unknown>> {
+  const args = proposeExpenseArgsSchema.parse(rawArgs ?? {});
+  const scope = getScope(req);
+  const cycle = await resolveFarmCycleMatch(req, args.cycle_name);
+
+  const catFilter: Record<string, unknown> = {
+    is_active: { $ne: false },
+    $or: [{ farm_id: scope.farmId ? new mongoose.Types.ObjectId(scope.farmId) : null }, { farm_id: null }]
+  };
+  const categories = await ExpenseCategory.find(catFilter)
+    .sort({ sort_order: 1, name: 1 })
+    .select('_id name names group')
+    .lean();
+
+  let chosenCat = categories[0] ?? null;
+  if (args.category_name && categories.length > 0) {
+    const q = args.category_name.toLowerCase();
+    const hit = categories.find((c) => {
+      const vals = [c.name, c.group, c.names?.en, c.names?.mr, c.names?.hi]
+        .filter((s): s is string => typeof s === 'string' && s.length > 0)
+        .map((s) => s.toLowerCase());
+      return vals.some((v) => v.includes(q));
+    });
+    if (hit) chosenCat = hit;
+  }
+
+  const amountRupees = Math.round(args.amount_rupees);
+  const amountPaise = toPaise(amountRupees);
+  const fmt = formatRupeesEdge(amountPaise, ctx);
+  const todayStr = new Date().toISOString().slice(0, 10);
+  const catLabel = chosenCat?.names?.[ctx.language] || chosenCat?.name || args.category_name || 'Other';
+
+  const draft: AssistantExpenseDraft = {
+    cycle_id: cycle?.id ?? '',
+    cycle_label: cycle?.label ?? '',
+    category_id: chosenCat?._id.toString() ?? '',
+    category_name: catLabel,
+    amount_rupees: amountRupees,
+    amount_paise: amountPaise,
+    expense_date: args.expense_date ?? todayStr,
+    description: args.description ?? ''
+  };
+
+  return {
+    proposed: true,
+    requires_user_confirmation: true,
+    saved: false,
+    formatted_amount: fmt.formatted,
+    proposal: {
+      action: 'addExpense',
+      draft
+    } satisfies AssistantWriteProposal,
+    message: 'Prefilled expense draft created. Ask the user to review and tap Confirm & Save in the form.'
+  };
+}
+
+async function runProposeRecordSale(
+  req: Request,
+  rawArgs: unknown,
+  ctx: AssistantFormatContext
+): Promise<Record<string, unknown>> {
+  const args = proposeSaleArgsSchema.parse(rawArgs ?? {});
+  const cycle = await resolveFarmCycleMatch(req, args.cycle_name);
+
+  const rateRupees = Math.round(args.rate_rupees);
+  const ratePaise = toPaise(rateRupees);
+  const totalPaise = Math.round(args.quantity * ratePaise);
+  const totalFmt = formatRupeesEdge(totalPaise, ctx);
+  const rateFmt = formatRupeesEdge(ratePaise, ctx);
+  const todayStr = new Date().toISOString().slice(0, 10);
+
+  const draft: AssistantSaleDraft = {
+    cycle_id: cycle?.id ?? '',
+    cycle_label: cycle?.label ?? '',
+    buyer_name: args.buyer_name ?? '',
+    quantity: args.quantity,
+    unit: args.unit,
+    rate_rupees: rateRupees,
+    rate_paise: ratePaise,
+    sale_date: args.sale_date ?? todayStr
+  };
+
+  return {
+    proposed: true,
+    requires_user_confirmation: true,
+    saved: false,
+    formatted_rate: rateFmt.formatted,
+    formatted_total: totalFmt.formatted,
+    proposal: {
+      action: 'recordSale',
+      draft
+    } satisfies AssistantWriteProposal,
+    message: 'Prefilled sale draft created. Ask the user to review and tap Confirm & Save in the form.'
+  };
+}
+
 export async function executeAssistantTool(
   req: Request,
   toolName: string,
@@ -577,6 +1345,26 @@ export async function executeAssistantTool(
       return runGetMandiPrice(req, rawArgs, ctx);
     case 'getReceivables':
       return runGetReceivablesTool(req, rawArgs, ctx);
+    case 'getPlotList':
+      return runGetPlotList(req);
+    case 'getWorkerList':
+      return runGetWorkerList(req, rawArgs, ctx);
+    case 'getAttendanceSummary':
+      return runGetAttendanceSummary(req, rawArgs, ctx);
+    case 'getSprayHistory':
+      return runGetSprayHistory(req, rawArgs);
+    case 'getCreditProfile':
+      return runGetCreditProfile(req, ctx);
+    case 'getYieldEstimate':
+      return runGetYieldEstimate(req, rawArgs, ctx);
+    case 'getPlanUsage':
+      return runGetPlanUsage(req);
+    case 'getUpcomingReminders':
+      return runGetUpcomingReminders(req, ctx);
+    case 'addExpense':
+      return runProposeAddExpense(req, rawArgs, ctx);
+    case 'recordSale':
+      return runProposeRecordSale(req, rawArgs, ctx);
     default:
       throw new AppError(400, 'VALIDATION_FAILED', `Unsupported assistant tool: ${toolName}`);
   }
@@ -780,6 +1568,7 @@ export function verifyAndFinalizeAssistantAnswer(params: {
 
 export type AssistantStreamEvent =
   | { type: 'tool'; name: string; args: Record<string, unknown> }
+  | { type: 'proposal'; proposal: AssistantWriteProposal }
   | { type: 'delta'; text: string }
   | { type: 'done'; tools_called: string[]; outcome: string }
   | { type: 'error'; code: string; message: string };
@@ -1089,6 +1878,12 @@ export async function askAssistantWithStreaming(params: {
       executeTool: async (name, args) => {
         params.onEvent({ type: 'tool', name, args });
         const result = await executeAssistantTool(params.req, name, args, formatCtx);
+        if ((name === 'addExpense' || name === 'recordSale') && result.proposal) {
+          params.onEvent({
+            type: 'proposal',
+            proposal: result.proposal as AssistantWriteProposal
+          });
+        }
         toolTraces.push({ name, args, result });
         return result;
       }

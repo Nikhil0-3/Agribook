@@ -587,13 +587,23 @@ describe('assistant service & /api/v1/assistant/ask integration', () => {
     }
   });
 
-  it('exposes all 5 farm-scoped tools, enforces numeric grounding and <3 sentence cap', async () => {
+  it('exposes all 15 farm-scoped tools, enforces numeric grounding and <3 sentence cap', async () => {
     expect(ASSISTANT_TOOLS.map((t) => t.name)).toEqual([
       'getPartnerBalance',
       'getCycleProfit',
       'getRecentExpenses',
       'getMandiPrice',
-      'getReceivables'
+      'getReceivables',
+      'getPlotList',
+      'getWorkerList',
+      'getAttendanceSummary',
+      'getSprayHistory',
+      'getCreditProfile',
+      'getYieldEstimate',
+      'getPlanUsage',
+      'getUpcomingReminders',
+      'addExpense',
+      'recordSale'
     ]);
 
     const prompt = buildAssistantSystemPrompt('mr', 'Baleshwar Farm');
@@ -661,5 +671,99 @@ describe('assistant service & /api/v1/assistant/ask integration', () => {
     const r21 = await postAssistant(baseUrl, rateTestOwnerToken, 'Question 21');
     expect(r21.status).toBe(429);
     expect((r21.jsonBody?.error as { code?: string })?.code).toBe('RATE_LIMITED');
+  });
+
+  it('executes new read tools, restricts worker list from partners, and proposes addExpense/recordSale without writing directly', async () => {
+    // 1. Exchange using new read tool getPlotList + getPlanUsage + getUpcomingReminders + getSprayHistory + getCreditProfile + getYieldEstimate + getAttendanceSummary + getWorkerList
+    setAssistantProviderExecutorForTest(async ({ executeTool }) => {
+      const [plots, workers, attendance, sprays, credit, yieldEst, planUsage, reminders] =
+        await Promise.all([
+          executeTool('getPlotList', {}),
+          executeTool('getWorkerList', {}),
+          executeTool('getAttendanceSummary', { days: 30 }),
+          executeTool('getSprayHistory', {}),
+          executeTool('getCreditProfile', {}),
+          executeTool('getYieldEstimate', {}),
+          executeTool('getPlanUsage', {}),
+          executeTool('getUpcomingReminders', {})
+        ]);
+      expect((plots as { plot_count: number }).plot_count).toBeGreaterThanOrEqual(1);
+      expect((workers as { allowed: boolean }).allowed).toBe(true);
+      expect(typeof (attendance as { total_records: number }).total_records).toBe('number');
+      expect(typeof (sprays as { spray_count: number }).spray_count).toBe('number');
+      expect((credit as { allowed: boolean }).allowed).toBe(true);
+      expect(yieldEst).toHaveProperty('estimates');
+      expect((planUsage as { found: boolean; plan: string }).found).toBe(true);
+      expect(reminders).toHaveProperty('overdue_receivables_count');
+      return `You have ${(plots as { plot_count: number }).plot_count} plot on the ${(planUsage as { plan: string }).plan} plan.`;
+    });
+
+    const newToolsRes = await postAssistant(baseUrl, ownerToken, 'List my plots and plan');
+    expect(newToolsRes.status).toBe(200);
+    expect(newToolsRes.events.some((e) => e.event === 'tool' && e.data.name === 'getPlotList')).toBe(
+      true
+    );
+    expect(newToolsRes.fullText).toContain('pro');
+
+    // Partner must NOT read worker list or credit profile
+    setAssistantProviderExecutorForTest(async ({ executeTool }) => {
+      const [wRes, cRes] = await Promise.all([
+        executeTool('getWorkerList', {}),
+        executeTool('getCreditProfile', {})
+      ]);
+      expect((wRes as { allowed: boolean }).allowed).toBe(false);
+      expect((cRes as { allowed: boolean }).allowed).toBe(false);
+      return 'Restricted worker and credit details cannot be accessed.';
+    });
+    const partnerGuardRes = await postAssistant(baseUrl, partnerToken, 'Show worker list');
+    expect(partnerGuardRes.status).toBe(200);
+
+    // 2. Write proposal flow: addExpense & recordSale emit proposal events WITHOUT writing to DB
+    const expenseCountBefore = await Expense.countDocuments({ farm_id: ownerFarmId });
+    const saleCountBefore = await Sale.countDocuments({ farm_id: ownerFarmId });
+
+    setAssistantProviderExecutorForTest(async ({ executeTool }) => {
+      const proposed = await executeTool('addExpense', {
+        amount_rupees: 2500,
+        category_name: 'Fertilizer',
+        description: 'Urea bags'
+      });
+      expect((proposed as { saved: boolean }).saved).toBe(false);
+      expect((proposed as { requires_user_confirmation: boolean }).requires_user_confirmation).toBe(
+        true
+      );
+      return 'Prepared a ₹2,500 expense draft for Urea bags. Please review and confirm to save.';
+    });
+
+    const propExpRes = await postAssistant(baseUrl, ownerToken, 'Add fertilizer expense 2500 urea bags');
+    expect(propExpRes.status).toBe(200);
+    const propEvent = propExpRes.events.find((e) => e.event === 'proposal');
+    expect(propEvent).toBeDefined();
+    expect((propEvent?.data.proposal as { action: string; draft: { amount_rupees: number } }).action).toBe(
+      'addExpense'
+    );
+    expect(
+      (propEvent?.data.proposal as { action: string; draft: { amount_rupees: number } }).draft
+        .amount_rupees
+    ).toBe(2500);
+
+    setAssistantProviderExecutorForTest(async ({ executeTool }) => {
+      const proposed = await executeTool('recordSale', {
+        quantity: 200,
+        unit: 'kg',
+        rate_rupees: 35,
+        buyer_name: 'Manchar Trader'
+      });
+      expect((proposed as { saved: boolean }).saved).toBe(false);
+      return 'Prepared a sale draft for 200 kg at ₹35/kg. Please review and confirm.';
+    });
+    const propSaleRes = await postAssistant(baseUrl, ownerToken, 'Record sale 200 kg at 35');
+    expect(propSaleRes.status).toBe(200);
+    const salePropEvent = propSaleRes.events.find((e) => e.event === 'proposal');
+    expect((salePropEvent?.data.proposal as { action: string }).action).toBe('recordSale');
+
+    // Confirm DB was untouched by the AI tool proposals
+    expect(await Expense.countDocuments({ farm_id: ownerFarmId })).toBe(expenseCountBefore);
+    expect(await Sale.countDocuments({ farm_id: ownerFarmId })).toBe(saleCountBefore);
   });
 });

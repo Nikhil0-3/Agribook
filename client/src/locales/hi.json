@@ -2281,9 +2281,13 @@
   },
   "voice": {
     "startListening": "आवाज़ से लिखें",
+    "speakBtn": "बोलें",
     "stopListening": "रोकें",
     "listeningLabel": "सुन रहा है",
     "speakNowHint": "विवरण और राशि बोलें…",
+    "speakHintExpense": "श्रेणी, राशि और विवरण बोलें…",
+    "speakHintSale": "व्यापारी का नाम, मात्रा और भाव बोलें…",
+    "speakHintAssistant": "खेत के हिसाब का सवाल बोलें…",
     "permissionDenied": "आवाज़ से प्रविष्टि के लिए माइक्रोफ़ोन की अनुमति आवश्यक है",
     "retryBtn": "पुनः प्रयास करें"
   },
@@ -2301,7 +2305,13 @@
     "stopBtn": "रोकें",
     "thinkingLabel": "आपके खेत के रिकॉर्ड जाँच रहा है...",
     "checkingTool": "खेत के रिकॉर्ड पढ़ रहा है…",
-    "answerLabel": "उत्तर"
+    "answerLabel": "उत्तर",
+    "proposalExpenseTitle": "प्रस्तावित खर्च जाँचें",
+    "proposalSaleTitle": "प्रस्तावित बिक्री जाँचें",
+    "proposalSubtitle": "आपके अनुरोध से यह प्रविष्टि तैयार की गई है। जाँचकर सुधार करें और सेव करें दबाएं।",
+    "proposalConfirmBtn": "पुष्टि कर सेव करें",
+    "proposalSavedMsg": "पुष्टि की गई प्रविष्टि सहेजी गई",
+    "amountRupeesLabel": "राशि (रु.)"
   },
   "creditProfile": {
     "cardTitle": "ऋण-तैयारी प्रोफाइल",

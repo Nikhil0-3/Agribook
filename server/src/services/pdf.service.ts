@@ -121,6 +121,8 @@ export function splitMixedScriptRuns(text: string): TextRun[] {
   return runs;
 }
 
+const docChunkStore = new WeakMap<PDFKit.PDFDocument, Buffer[]>();
+
 function createDocContext() {
   const doc = new PDFDocument({
     size: 'A4',
@@ -131,6 +133,10 @@ function createDocContext() {
       Creator: `${APP_NAME} 2.0`
     }
   });
+
+  const chunks: Buffer[] = [];
+  doc.on('data', (chunk: Buffer) => chunks.push(chunk));
+  docChunkStore.set(doc, chunks);
 
   doc.registerFont('Latin', resolveFontPath('NotoSans-Regular.ttf'));
   doc.registerFont('LatinBold', resolveFontPath('NotoSans-Bold.ttf'));
@@ -437,8 +443,11 @@ function finalizeFootersAndToBuffer(
   monochrome = false
 ): Promise<Buffer> {
   return new Promise((resolve, reject) => {
-    const chunks: Buffer[] = [];
-    doc.on('data', (chunk: Buffer) => chunks.push(chunk));
+    const existingChunks = docChunkStore.get(doc);
+    const chunks: Buffer[] = existingChunks ?? [];
+    if (!existingChunks) {
+      doc.on('data', (chunk: Buffer) => chunks.push(chunk));
+    }
     doc.on('end', () => resolve(Buffer.concat(chunks)));
     doc.on('error', reject);
 
@@ -614,6 +623,10 @@ function drawBwSectionTable(
   return y + 7;
 }
 
+function isVerifiableLedgerHash(hash?: string | null): hash is string {
+  return typeof hash === 'string' && /^[a-f0-9]{16,128}$/i.test(hash.trim());
+}
+
 function assertEnglishPdfOnly(lang: ReportLang): void {
   if (lang === 'mr' || lang === 'hi') {
     throw new AppError(
@@ -625,13 +638,13 @@ function assertEnglishPdfOnly(lang: ReportLang): void {
   }
 }
 
-function appendCyclePnlToDoc(
+async function appendCyclePnlToDoc(
   doc: PDFKit.PDFDocument,
   report: CyclePnlReport,
   labels: ReportLabels,
   lang: ReportLang,
   addLeadingPageBreak: boolean
-): void {
+): Promise<void> {
   if (addLeadingPageBreak) {
     doc.addPage();
   }
@@ -748,7 +761,7 @@ function appendCyclePnlToDoc(
     y += 16;
 
     const ps = report.partner_split;
-    drawTable(
+    y = drawTable(
       doc,
       y,
       [
@@ -773,6 +786,40 @@ function appendCyclePnlToDoc(
       ]
     );
   }
+
+  if (isVerifiableLedgerHash(report.ledger_head_hash)) {
+    const verifyUrl = buildStatementVerifyUrl(report.ledger_head_hash);
+    const qrPng = await generateQrPngBuffer(verifyUrl);
+    if (y + 84 > PAGE_BOTTOM_LIMIT) {
+      doc.addPage();
+      y = MARGIN_PT;
+    }
+    doc.rect(MARGIN_PT, y, CONTENT_WIDTH, 72).fillAndStroke('#FAF8F3', '#E8E0D2');
+    const qrX = MARGIN_PT + 8;
+    doc.image(qrPng, qrX, y + 6, { width: 60, height: 60 });
+    drawMixedText(doc, labels.scanQrToVerifyLabel, qrX + 70, y + 12, {
+      size: 8.5,
+      bold: true,
+      color: '#10201A',
+      width: CONTENT_WIDTH - 86
+    });
+    drawMixedText(
+      doc,
+      `${labels.hashChainLabel}: /verify/${report.ledger_head_hash.slice(0, 18)}...`,
+      qrX + 70,
+      y + 28,
+      {
+        size: 7.5,
+        color: '#55655C',
+        width: CONTENT_WIDTH - 86
+      }
+    );
+    drawMixedText(doc, verifyUrl, qrX + 70, y + 43, {
+      size: 7.2,
+      color: '#1F5B3A',
+      width: CONTENT_WIDTH - 86
+    });
+  }
 }
 
 export async function generateCyclePnlPdfBuffer(
@@ -783,8 +830,11 @@ export async function generateCyclePnlPdfBuffer(
   assertEnglishPdfOnly(lang);
   const labels = resolveReportLabels(lang, customLabels);
   const doc = createDocContext();
-  appendCyclePnlToDoc(doc, report, labels, lang, false);
-  return finalizeFootersAndToBuffer(doc, labels);
+  await appendCyclePnlToDoc(doc, report, labels, lang, false);
+  const integrityFooterLine = isVerifiableLedgerHash(report.ledger_head_hash)
+    ? `Integrity: ${report.ledger_verified_count ?? 0} entries verified | Head: ${report.ledger_head_hash} | Verify: ${buildStatementVerifyUrl(report.ledger_head_hash)}`
+    : undefined;
+  return finalizeFootersAndToBuffer(doc, labels, integrityFooterLine);
 }
 
 export async function generatePartnerStatementPdfBuffer(
@@ -898,16 +948,19 @@ export async function generatePartnerStatementPdfBuffer(
     });
   }
 
-  const verifyUrl = buildStatementVerifyUrl(report.integrity.head_hash);
-  const qrPng = await generateQrPngBuffer(verifyUrl);
-  const qrX = MARGIN_PT + CONTENT_WIDTH - 70;
-  doc.image(qrPng, qrX, y, { width: 64, height: 64 });
-  drawMixedText(doc, labels.scanQrToVerifyLabel, qrX - 8, y + 66, {
-    size: 6.8,
-    color: '#55655C',
-    width: 80,
-    align: 'center'
-  });
+  const hasValidHash = isVerifiableLedgerHash(report.integrity.head_hash);
+  const verifyUrl = hasValidHash ? buildStatementVerifyUrl(report.integrity.head_hash) : '';
+  if (hasValidHash) {
+    const qrPng = await generateQrPngBuffer(verifyUrl);
+    const qrX = MARGIN_PT + CONTENT_WIDTH - 70;
+    doc.image(qrPng, qrX, y, { width: 64, height: 64 });
+    drawMixedText(doc, labels.scanQrToVerifyLabel, qrX - 8, y + 66, {
+      size: 6.8,
+      color: '#55655C',
+      width: 80,
+      align: 'center'
+    });
+  }
 
   y += 96;
 
@@ -955,9 +1008,11 @@ export async function generatePartnerStatementPdfBuffer(
     align: 'right'
   });
 
-  const integrityFooterLine = report.integrity.ok
-    ? `Integrity: ${report.integrity.verified_count} entries verified, chain intact | Head: ${report.integrity.head_hash} | Verify: ${verifyUrl}`
-    : `Integrity alert: chain broken at entry ${(report.integrity.broken_entry?.index ?? 0) + 1} | Head: ${report.integrity.head_hash}`;
+  const integrityFooterLine = !hasValidHash
+    ? undefined
+    : report.integrity.ok
+      ? `Integrity: ${report.integrity.verified_count} entries verified, chain intact | Head: ${report.integrity.head_hash} | Verify: ${verifyUrl}`
+      : `Integrity alert: chain broken at entry ${(report.integrity.broken_entry?.index ?? 0) + 1} | Head: ${report.integrity.head_hash}`;
 
   return finalizeFootersAndToBuffer(doc, labels, integrityFooterLine);
 }
@@ -2259,7 +2314,7 @@ export async function generateBulkCyclesPdfBuffer(
     const cycleReport = payload.cycles[i]!;
     doc.addPage();
     const startPageNum = doc.bufferedPageRange().count;
-    appendCyclePnlToDoc(doc, cycleReport, labels, lang, false);
+    await appendCyclePnlToDoc(doc, cycleReport, labels, lang, false);
     tocEntries.push({
       index: i + 1,
       title: `${cycleReport.cycle.crop_name}${cycleReport.cycle.plot_name ? ` (${cycleReport.cycle.plot_name})` : ''}`,
