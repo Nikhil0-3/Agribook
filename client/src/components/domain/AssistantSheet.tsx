@@ -1,7 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Check, Loader2, MessageSquare, Send, Square } from 'lucide-react';
+import { Bot, Check, Loader2, MessageSquare, Send, Square } from 'lucide-react';
+import { useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import {
+  askAssistantQuery,
   askAssistantStream,
   type AssistantWriteProposal
 } from '../../api/assistant';
@@ -9,9 +11,17 @@ import { isPartnerPendingOutcome, useCreateExpense } from '../../api/expensesAnd
 import { useSplitRuleTemplate } from '../../api/partnerships';
 import { useCycles } from '../../api/plotsAndCycles';
 import { useCreateSale } from '../../api/salesAndReceivables';
+import {
+  CLIENT_ASSISTANT_SUGGESTIONS,
+  answerAssistantOffline,
+  matchClientAssistantIntent,
+  saveAssistantToolSnapshot
+} from '../../lib/assistantOffline';
+import { normalizeAppLanguage } from '../../lib/i18n';
 import { pickLocalizedName } from '../../lib/localizedNames';
 import { toPaise } from '../../lib/money';
 import { useAuthStore } from '../../stores/authStore';
+import { useOfflineStore } from '../../stores/offlineStore';
 import {
   Button,
   DateField,
@@ -37,8 +47,11 @@ function makeUuid(): string {
 
 export function AssistantSheet({ open, onClose }: AssistantSheetProps) {
   const { t, i18n } = useTranslation();
+  const queryClient = useQueryClient();
   const currentUser = useAuthStore((s) => s.user);
   const farm = useAuthStore((s) => s.farm);
+  const assistantLlmEnabled = useAuthStore((s) => s.assistantLlmEnabled);
+  const isOnline = useOfflineStore((s) => s.isOnline);
   const { data: cycles } = useCycles('all');
   const { data: categories } = useSplitRuleTemplate();
   const createExpense = useCreateExpense();
@@ -49,6 +62,7 @@ export function AssistantSheet({ open, onClose }: AssistantSheetProps) {
   const [errorMsg, setErrorMsg] = useState('');
   const [activeTool, setActiveTool] = useState<string | null>(null);
   const [streaming, setStreaming] = useState(false);
+  const [showFallbackChips, setShowFallbackChips] = useState(false);
   const [proposal, setProposal] = useState<AssistantWriteProposal | null>(null);
 
   // Editable prefilled confirmation fields for proposed expense
@@ -67,12 +81,8 @@ export function AssistantSheet({ open, onClose }: AssistantSheetProps) {
   const [saleDate, setSaleDate] = useState('');
 
   const abortRef = useRef<AbortController | null>(null);
-
-  const suggestions = [
-    t('assistant.suggestion1'),
-    t('assistant.suggestion2'),
-    t('assistant.suggestion3')
-  ];
+  const activeLang = normalizeAppLanguage(i18n.language);
+  const suggestions = CLIENT_ASSISTANT_SUGGESTIONS[activeLang];
 
   useEffect(() => {
     if (!open && abortRef.current) {
@@ -117,10 +127,91 @@ export function AssistantSheet({ open, onClose }: AssistantSheetProps) {
     setQuestion(q);
     setAnswer('');
     setErrorMsg('');
+    setShowFallbackChips(false);
     setProposal(null);
     setActiveTool(null);
-    setStreaming(true);
 
+    const clientMatch = matchClientAssistantIntent(q);
+
+    // Offline path: answer from cached data / offline store or say connection needed
+    if (!isOnline) {
+      const offlineResult = answerAssistantOffline({
+        question: q,
+        lang: activeLang,
+        farmId: farm?.id ?? '',
+        role: currentUser?.role ?? '',
+        queryClient
+      });
+      setAnswer(offlineResult.answer);
+      setShowFallbackChips(offlineResult.mode === 'fallback');
+      return;
+    }
+
+    // Rule-matched or keyless fallback path -> synchronous DB lookup with zero loading spinner
+    if (clientMatch || !assistantLlmEnabled) {
+      try {
+        const res = await askAssistantQuery({ question: q, lang: activeLang });
+        if (res.mode !== 'forward_llm') {
+          setAnswer(res.answer);
+          setShowFallbackChips(res.mode === 'fallback');
+          if (res.mode === 'rule' && res.tool_name && res.data && farm?.id) {
+            const extraKey =
+              res.tool_name === 'getRecentExpenses' && clientMatch
+                ? `getRecentExpenses_${clientMatch.periodKey}`
+                : res.tool_name === 'getMandiPrice' && clientMatch?.commodity
+                  ? `getMandiPrice_${clientMatch.commodity.toLowerCase()}`
+                  : res.tool_name;
+            const snapshotPayload = {
+              ...res.data,
+              _renderedAnswer: res.answer,
+              _hasData: res.has_data
+            };
+            saveAssistantToolSnapshot({
+              farmId: farm.id,
+              role: currentUser?.role ?? '',
+              cacheKey: extraKey,
+              payload: snapshotPayload
+            });
+            if (extraKey !== res.tool_name) {
+              saveAssistantToolSnapshot({
+                farmId: farm.id,
+                role: currentUser?.role ?? '',
+                cacheKey: res.tool_name,
+                payload: snapshotPayload
+              });
+            }
+          }
+          return;
+        }
+      } catch (err) {
+        // If request fails due to network loss, serve offline cached answer
+        const status =
+          err && typeof err === 'object' && 'status' in err
+            ? (err as { status?: number }).status
+            : undefined;
+        if (!status) {
+          const offlineResult = answerAssistantOffline({
+            question: q,
+            lang: activeLang,
+            farmId: farm?.id ?? '',
+            role: currentUser?.role ?? '',
+            queryClient
+          });
+          setAnswer(offlineResult.answer);
+          setShowFallbackChips(offlineResult.mode === 'fallback');
+          return;
+        }
+        const msg =
+          err && typeof err === 'object' && 'message' in err
+            ? String((err as { message: unknown }).message)
+            : 'Assistant request failed';
+        setErrorMsg(msg);
+        return;
+      }
+    }
+
+    // Optional LLM streaming path when ASSISTANT_API_KEY is configured and rules did not match
+    setStreaming(true);
     const controller = new AbortController();
     abortRef.current = controller;
 
@@ -140,6 +231,9 @@ export function AssistantSheet({ open, onClose }: AssistantSheetProps) {
             setErrorMsg(ev.message);
           } else if (ev.type === 'done') {
             setActiveTool(null);
+            if (ev.outcome === 'fallback_suggestions') {
+              setShowFallbackChips(true);
+            }
           }
         }
       });
@@ -243,15 +337,22 @@ export function AssistantSheet({ open, onClose }: AssistantSheetProps) {
   };
 
   return (
-    <Sheet open={open} onClose={onClose} title={t('assistant.sheetTitle')}>
+    <Sheet
+      open={open}
+      onClose={onClose}
+      title={t('assistant.headerTitle')}
+      titleIcon={
+        <span className="w-8 h-8 rounded-full bg-brand-50 text-brand-700 inline-flex items-center justify-center shrink-0">
+          <Bot className="w-5 h-5" aria-hidden="true" />
+        </span>
+      }
+    >
       <div className="space-y-4">
-        <p className="text-sm text-ink-600">{t('assistant.sheetSubtitle')}</p>
-
         <div className="space-y-2">
           <div className="text-xs font-semibold uppercase tracking-wide text-ink-500">
             {t('assistant.suggestionsLabel')}
           </div>
-          <div className="flex flex-col gap-2">
+          <div className="flex flex-wrap gap-2">
             {suggestions.map((item, idx) => (
               <button
                 key={idx}
@@ -259,7 +360,7 @@ export function AssistantSheet({ open, onClose }: AssistantSheetProps) {
                 data-testid={`assistant-suggestion-${idx}`}
                 disabled={streaming}
                 onClick={() => void submitQuestion(item)}
-                className="w-full min-h-[44px] rounded-card border border-sand-200 bg-sand-50 hover:bg-brand-50 hover:border-brand-500 px-3 py-2 text-left text-sm font-medium text-ink-900 transition-colors flex items-center gap-2 disabled:opacity-50"
+                className="min-h-[44px] rounded-chip border border-sand-200 bg-sand-50 hover:bg-brand-50 hover:border-brand-500 px-3.5 py-2 text-left text-sm font-medium text-ink-900 transition-colors inline-flex items-center gap-2 disabled:opacity-50"
               >
                 <MessageSquare className="w-4 h-4 text-brand-700 shrink-0" aria-hidden="true" />
                 <span>{item}</span>
@@ -275,14 +376,43 @@ export function AssistantSheet({ open, onClose }: AssistantSheetProps) {
           }}
           className="space-y-3"
         >
-          <Input
-            data-testid="assistant-question-input"
-            label={t('assistant.questionLabel')}
-            placeholder={t('assistant.questionPlaceholder')}
-            value={question}
-            onChange={(e) => setQuestion(e.target.value)}
-            disabled={streaming}
-          />
+          <div className="flex items-end gap-2">
+            <div className="flex-1 min-w-0">
+              <Input
+                data-testid="assistant-question-input"
+                label={t('assistant.questionLabel')}
+                placeholder={t('assistant.questionPlaceholder')}
+                value={question}
+                onChange={(e) => setQuestion(e.target.value)}
+                disabled={streaming}
+              />
+            </div>
+            {streaming ? (
+              <Button
+                type="button"
+                data-testid="assistant-stop-btn"
+                variant="secondary"
+                className="min-h-[44px] shrink-0"
+                aria-label={t('assistant.stopBtn')}
+                leftIcon={<Square className="w-4 h-4 fill-current" aria-hidden="true" />}
+                onClick={handleStop}
+              >
+                {t('assistant.stopBtn')}
+              </Button>
+            ) : (
+              <Button
+                type="submit"
+                data-testid="assistant-submit-btn"
+                variant="primary"
+                className="min-h-[44px] shrink-0"
+                aria-label={t('assistant.submitBtn')}
+                disabled={!question.trim()}
+                leftIcon={<Send className="w-4 h-4" aria-hidden="true" />}
+              >
+                {t('assistant.submitBtn')}
+              </Button>
+            )}
+          </div>
           <VoiceMicButton
             variant="inline"
             active={open}
@@ -294,29 +424,6 @@ export function AssistantSheet({ open, onClose }: AssistantSheetProps) {
               setQuestion(trimmed);
             }}
           />
-          <div className="flex items-center justify-end gap-2">
-            {streaming ? (
-              <Button
-                type="button"
-                data-testid="assistant-stop-btn"
-                variant="secondary"
-                leftIcon={<Square className="w-4 h-4 fill-current" aria-hidden="true" />}
-                onClick={handleStop}
-              >
-                {t('assistant.stopBtn')}
-              </Button>
-            ) : (
-              <Button
-                type="submit"
-                data-testid="assistant-submit-btn"
-                variant="primary"
-                disabled={!question.trim()}
-                leftIcon={<Send className="w-4 h-4" aria-hidden="true" />}
-              >
-                {t('assistant.submitBtn')}
-              </Button>
-            )}
-          </div>
         </form>
 
         {streaming ? (
@@ -343,12 +450,31 @@ export function AssistantSheet({ open, onClose }: AssistantSheetProps) {
         {answer ? (
           <div
             data-testid="assistant-answer-box"
-            className="rounded-card border border-brand-200 bg-surface p-4 space-y-1.5"
+            className="rounded-card border border-brand-200 bg-surface p-4 space-y-3"
           >
-            <div className="text-xs font-semibold uppercase tracking-wide text-brand-700">
-              {t('assistant.answerLabel')}
+            <div className="space-y-1.5">
+              <div className="text-xs font-semibold uppercase tracking-wide text-brand-700">
+                {t('assistant.answerLabel')}
+              </div>
+              <p className="text-base text-ink-900 leading-relaxed">{answer}</p>
             </div>
-            <p className="text-base text-ink-900 leading-relaxed">{answer}</p>
+            {showFallbackChips ? (
+              <div
+                data-testid="assistant-fallback-list"
+                className="flex flex-wrap gap-2 pt-2 border-t border-sand-200"
+              >
+                {suggestions.map((item, idx) => (
+                  <button
+                    key={idx}
+                    type="button"
+                    onClick={() => void submitQuestion(item)}
+                    className="min-h-[44px] rounded-chip border border-sand-200 bg-sand-50 hover:bg-brand-50 hover:border-brand-500 px-3 py-1.5 text-left text-xs font-medium text-ink-900 transition-colors"
+                  >
+                    {item}
+                  </button>
+                ))}
+              </div>
+            ) : null}
           </div>
         ) : null}
 

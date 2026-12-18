@@ -35,7 +35,6 @@ import { useTranslation } from 'react-i18next';
 import { pickLocalizedName } from '../lib/localizedNames';
 import { useAuthMeSummary, useDashboard } from '../api/dashboard';
 import { useCycleSeasons, useCycles } from '../api/plotsAndCycles';
-import { AssistantSheet } from '../components/domain/AssistantSheet';
 import { ExpenseEntrySheet } from '../components/domain/ExpenseEntrySheet';
 import { SaleEntrySheet } from '../components/domain/SaleEntrySheet';
 import { WeatherDashboardCard } from '../components/domain/WeatherDashboardCard';
@@ -56,6 +55,7 @@ import { formatNumber, getDateLocale, toLocaleDigits } from '../lib/format';
 import { formatINR } from '../lib/money';
 import { useSeasonFilter } from '../lib/season';
 import { useAuthStore } from '../stores/authStore';
+import { useUiStore } from '../stores/uiStore';
 
 const CHART_PALETTE = [
   'var(--color-brand)',
@@ -88,9 +88,9 @@ export default function Dashboard() {
   const { t, i18n } = useTranslation();
   const navigate = useNavigate();
   const currentUser = useAuthStore((s) => s.user);
-  const assistantEnabled = useAuthStore((s) => s.assistantEnabled);
+  const openAssistant = useUiStore((s) => s.openAssistant);
   const canShowAssistant =
-    assistantEnabled && (currentUser?.role === 'owner' || currentUser?.role === 'partner');
+    currentUser?.role === 'owner' || currentUser?.role === 'partner';
   const canWriteCycle = useCapability('cycle.write');
   const canWriteExpense = useCapability('expense.write');
   const canWriteSale = useCapability('sale.write');
@@ -98,7 +98,6 @@ export default function Dashboard() {
 
   const [expenseSheetOpen, setExpenseSheetOpen] = useState(false);
   const [saleSheetOpen, setSaleSheetOpen] = useState(false);
-  const [assistantOpen, setAssistantOpen] = useState(false);
 
   const {
     data: dashboard,
@@ -449,7 +448,7 @@ export default function Dashboard() {
                 size="sm"
                 data-testid="dashboard-ask-btn"
                 leftIcon={<MessageSquare className="w-4 h-4 text-brand-700" aria-hidden="true" />}
-                onClick={() => setAssistantOpen(true)}
+                onClick={openAssistant}
               >
                 {t('assistant.askButton')}
               </Button>
@@ -1028,9 +1027,6 @@ export default function Dashboard() {
           onClose={() => setSaleSheetOpen(false)}
           lockedCycleId={featuredCycle?.id}
         />
-      ) : null}
-      {canShowAssistant ? (
-        <AssistantSheet open={assistantOpen} onClose={() => setAssistantOpen(false)} />
       ) : null}
     </div>
   );

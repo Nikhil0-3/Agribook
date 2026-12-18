@@ -66,6 +66,7 @@ export interface SessionPayload {
   pending_requests_count?: number;
   market_enabled?: boolean;
   assistant_enabled?: boolean;
+  assistant_llm_enabled?: boolean;
 }
 
 export interface ApiErrorShape {
@@ -203,6 +204,7 @@ export interface AuthState {
   pendingRequestsCount: number;
   marketEnabled: boolean;
   assistantEnabled: boolean;
+  assistantLlmEnabled: boolean;
   impersonation: ImpersonationSessionInfo | null;
   farmSuspendedMessage: string | null;
   loading: boolean;
@@ -283,7 +285,10 @@ function applySession(
     needsPin: session.needs_pin,
     pendingRequestsCount: session.pending_requests_count ?? 0,
     marketEnabled: session.market_enabled ?? false,
-    assistantEnabled: session.assistant_enabled ?? false,
+    assistantEnabled:
+      session.assistant_enabled ??
+      (session.user.role === 'owner' || session.user.role === 'partner'),
+    assistantLlmEnabled: session.assistant_llm_enabled ?? false,
     farmSuspendedMessage: null,
     loading: false,
     reconnecting: false,
@@ -299,6 +304,11 @@ function clearSession(set: (partial: Partial<AuthState>) => void): void {
   writeStoredRefreshToken(null);
   if (typeof window !== 'undefined') {
     window.sessionStorage.removeItem(IMPERSONATION_STORAGE_KEY);
+    try {
+      window.localStorage.removeItem('agribook_assistant_cache_v1');
+    } catch {
+      // Ignore storage quota errors
+    }
   }
   sessionResetHandler?.();
   set({
@@ -311,6 +321,7 @@ function clearSession(set: (partial: Partial<AuthState>) => void): void {
     pendingRequestsCount: 0,
     marketEnabled: false,
     assistantEnabled: false,
+    assistantLlmEnabled: false,
     impersonation: null,
     farmSuspendedMessage: null,
     loading: false,
@@ -332,6 +343,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   pendingRequestsCount: 0,
   marketEnabled: false,
   assistantEnabled: false,
+  assistantLlmEnabled: false,
   impersonation: null,
   farmSuspendedMessage: null,
   loading: Boolean(readStoredRefreshToken()),
@@ -529,6 +541,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
           pending_requests_count?: number;
           market_enabled?: boolean;
           assistant_enabled?: boolean;
+          assistant_llm_enabled?: boolean;
         };
       }>('/auth/me', { headers: { Authorization: `Bearer ${token}` } });
       syncUserLanguage(res.data.data.user);
@@ -538,7 +551,10 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         capabilities: res.data.data.capabilities,
         pendingRequestsCount: res.data.data.pending_requests_count ?? 0,
         marketEnabled: res.data.data.market_enabled ?? false,
-        assistantEnabled: res.data.data.assistant_enabled ?? false
+        assistantEnabled:
+          res.data.data.assistant_enabled ??
+          (res.data.data.user.role === 'owner' || res.data.data.user.role === 'partner'),
+        assistantLlmEnabled: res.data.data.assistant_llm_enabled ?? false
       });
     } catch {
       // Ignore background refresh errors

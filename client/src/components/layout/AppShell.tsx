@@ -37,6 +37,8 @@ import { useNotifications } from '../../api/notifications';
 import { useAuthStore } from '../../stores/authStore';
 import { useUiStore } from '../../stores/uiStore';
 import { NotificationsSheet } from '../domain/NotificationsSheet';
+import { AssistantLauncher } from '../domain/AssistantLauncher';
+import { AssistantSheet } from '../domain/AssistantSheet';
 import { OfflineBanner } from '../domain/OfflineBanner';
 import { ProfileMenuButton } from '../domain/ProfileMenuButton';
 import { QuickAddSheet } from '../domain/QuickAddSheet';
@@ -93,6 +95,11 @@ export function AppShell({
   const location = useLocation();
   const sidebarPinned = useUiStore((s) => s.sidebarPinned);
   const toggleSidebarPin = useUiStore((s) => s.toggleSidebarPin);
+  const assistantOpen = useUiStore((s) => s.assistantOpen);
+  const closeAssistant = useUiStore((s) => s.closeAssistant);
+  const canShowAssistant = Boolean(
+    user && !previewCapabilities && (user.role === 'owner' || user.role === 'partner')
+  );
   const [notifOpen, setNotifOpen] = useState(false);
   const [quickAddOpen, setQuickAddOpen] = useState(false);
   const [susOpen, setSusOpen] = useState(() => Boolean(user && !previewCapabilities && shouldPromptSus()));
@@ -389,6 +396,7 @@ export function AppShell({
       {canShowQuickAdd ? (
         <button
           type="button"
+          data-testid="mobile-quick-add-fab"
           onClick={handleTriggerQuickAdd}
           aria-label={t('nav.quickAdd')}
           className="lg:hidden fixed right-4 bottom-20 z-30 w-13 h-13 min-w-[52px] min-h-[52px] rounded-chip bg-brand-700 hover:bg-brand-800 active:bg-brand-900 text-surface shadow-cta flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 focus-visible:ring-offset-2 print:hidden"
@@ -440,6 +448,12 @@ export function AppShell({
       ) : null}
 
       <NotificationsSheet open={notifOpen} onClose={() => setNotifOpen(false)} />
+      {canShowAssistant ? (
+        <>
+          <AssistantLauncher hasQuickAddFab={canShowQuickAdd} />
+          <AssistantSheet open={assistantOpen} onClose={closeAssistant} />
+        </>
+      ) : null}
       {!onQuickAdd ? (
         <QuickAddSheet open={quickAddOpen} onClose={() => setQuickAddOpen(false)} />
       ) : null}

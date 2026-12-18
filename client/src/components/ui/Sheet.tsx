@@ -9,12 +9,13 @@ export interface SheetProps {
   open: boolean;
   onClose: () => void;
   title: string;
+  titleIcon?: React.ReactNode;
   children: React.ReactNode;
   footer?: React.ReactNode;
   className?: string;
 }
 
-export function Sheet({ open, onClose, title, children, footer, className }: SheetProps) {
+export function Sheet({ open, onClose, title, titleIcon, children, footer, className }: SheetProps) {
   const { t } = useTranslation();
   const panelRef = useRef<HTMLDivElement>(null);
 
@@ -44,7 +45,10 @@ export function Sheet({ open, onClose, title, children, footer, className }: She
           <div className="w-10 h-1 rounded-chip bg-sand-200" />
         </div>
         <div className="px-4 py-3 md:px-5 md:py-4 border-b border-sand-200 flex items-center justify-between gap-3">
-          <h3 className="text-display-sm text-ink-900">{title}</h3>
+          <h3 className="text-display-sm text-ink-900 flex items-center gap-2 min-w-0">
+            {titleIcon}
+            <span className="truncate">{title}</span>
+          </h3>
           <IconButton
             aria-label={t('ui.close')}
             variant="ghost"

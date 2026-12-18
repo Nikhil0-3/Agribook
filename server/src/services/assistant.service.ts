@@ -29,6 +29,11 @@ import {
 } from '../utils/localeFormat.js';
 import { fromPaise, toPaise } from '../utils/money.js';
 import { recordAudit } from './auditService.js';
+import {
+  getAssistantFallbackHeader,
+  getSuggestedQuestionsForLang,
+  runRuleBasedAssistantQuery
+} from './assistantRules.service.js';
 import { getCreditProfileForFarm } from './creditProfile.service.js';
 import { getFarmPlanUsage } from './plan.service.js';
 import { listPlots } from './plot.service.js';
@@ -640,7 +645,9 @@ async function runGetRecentExpenses(
   const args = recentExpensesArgsSchema.parse(rawArgs ?? {});
   const scope = getScope(req);
   const farmFilter = getFarmFilter(req);
-  const sinceDate = new Date(Date.now() - args.days * 86_400_000);
+  const todayMid = utcTodayMidnight();
+  const sinceDate =
+    args.days === 1 ? todayMid : new Date(todayMid.getTime() - (args.days - 1) * 86_400_000);
 
   const expenseFilter: Record<string, unknown> = {
     ...farmFilter,
@@ -941,7 +948,9 @@ async function runGetAttendanceSummary(
   const args = attendanceSummaryArgsSchema.parse(rawArgs ?? {});
   const scope = getScope(req);
   const farmFilter = getFarmFilter(req);
-  const sinceDate = new Date(Date.now() - args.days * 86_400_000);
+  const todayMid = utcTodayMidnight();
+  const sinceDate =
+    args.days === 1 ? todayMid : new Date(todayMid.getTime() - (args.days - 1) * 86_400_000);
 
   const filter: Record<string, unknown> = {
     ...farmFilter,
@@ -1826,6 +1835,187 @@ async function runConfiguredProvider(input: ProviderRunnerInput): Promise<string
   }
 }
 
+export interface AssistantQueryResponse {
+  mode: 'rule' | 'advice' | 'fallback' | 'forward_llm';
+  matched: boolean;
+  intent: string | null;
+  tool_name: string | null;
+  answer: string;
+  has_data: boolean;
+  data: Record<string, unknown> | null;
+  suggestions: readonly string[];
+  llm_available: boolean;
+}
+
+async function resolveAssistantRequestContext(
+  req: Request,
+  languageOverride?: string
+): Promise<{
+  scope: ReturnType<typeof getScope>;
+  language: FormatLang;
+  formatCtx: AssistantFormatContext;
+  farmName: string;
+}> {
+  const scope = getScope(req);
+  if (scope.role !== 'owner' && scope.role !== 'partner') {
+    throw new AppError(403, 'FORBIDDEN', 'Only farm owners and partners can use the assistant');
+  }
+
+  const [userDoc, farmDoc] = await Promise.all([
+    User.findById(scope.userId).select('language use_english_numerals').lean(),
+    scope.farmId ? Farm.findById(scope.farmId).select('name language').lean() : Promise.resolve(null)
+  ]);
+
+  const overrideLang =
+    languageOverride === 'en' || languageOverride === 'mr' || languageOverride === 'hi'
+      ? languageOverride
+      : undefined;
+  const language = normalizeFormatLang(
+    overrideLang ?? userDoc?.language ?? farmDoc?.language ?? 'en'
+  );
+  const formatCtx: AssistantFormatContext = {
+    language,
+    useEnglishNumerals: Boolean(userDoc?.use_english_numerals)
+  };
+  return {
+    scope,
+    language,
+    formatCtx,
+    farmName: farmDoc?.name || 'Farm'
+  };
+}
+
+export async function askAssistantQuery(params: {
+  req: Request;
+  question: string;
+  language?: string;
+}): Promise<AssistantQueryResponse> {
+  const startedAt = Date.now();
+  const cfg = getAssistantEnvConfig();
+  const llmAvailable = Boolean(cfg.enabled || providerExecutorOverride);
+  const { scope, language, formatCtx } = await resolveAssistantRequestContext(
+    params.req,
+    params.language
+  );
+  const suggestions = getSuggestedQuestionsForLang(language);
+
+  if (isAdviceQuestion(params.question)) {
+    const answer = getAdviceRefusalText(language);
+    await recordAudit({
+      farmId: scope.farmId,
+      userId: scope.userId,
+      impersonatedBy: scope.impersonatedBy,
+      impersonationReason: scope.impersonationReason,
+      action: 'ASSISTANT_ASK',
+      entity: 'assistant',
+      after: {
+        question: params.question,
+        tools_called: [],
+        language,
+        outcome: 'advice_refused',
+        duration_ms: Date.now() - startedAt
+      },
+      ip: params.req.ip,
+      userAgent: params.req.get('user-agent') ?? ''
+    });
+    return {
+      mode: 'advice',
+      matched: true,
+      intent: 'advice',
+      tool_name: null,
+      answer,
+      has_data: false,
+      data: null,
+      suggestions,
+      llm_available: llmAvailable
+    };
+  }
+
+  const ruleOutcome = await runRuleBasedAssistantQuery({
+    req: params.req,
+    question: params.question,
+    formatCtx,
+    executeTool: executeAssistantTool
+  });
+
+  if (ruleOutcome.matched) {
+    const durationMs = Date.now() - startedAt;
+    await recordAudit({
+      farmId: scope.farmId,
+      userId: scope.userId,
+      impersonatedBy: scope.impersonatedBy,
+      impersonationReason: scope.impersonationReason,
+      action: 'ASSISTANT_ASK',
+      entity: 'assistant',
+      after: {
+        question: params.question,
+        tools_called: [ruleOutcome.toolName],
+        language,
+        outcome: 'rule_matched',
+        intent: ruleOutcome.intent,
+        duration_ms: durationMs
+      },
+      ip: params.req.ip,
+      userAgent: params.req.get('user-agent') ?? ''
+    });
+    return {
+      mode: 'rule',
+      matched: true,
+      intent: ruleOutcome.intent,
+      tool_name: ruleOutcome.toolName,
+      answer: ruleOutcome.answer,
+      has_data: ruleOutcome.hasData,
+      data: ruleOutcome.toolResult,
+      suggestions,
+      llm_available: llmAvailable
+    };
+  }
+
+  if (llmAvailable) {
+    return {
+      mode: 'forward_llm',
+      matched: false,
+      intent: null,
+      tool_name: null,
+      answer: '',
+      has_data: false,
+      data: null,
+      suggestions,
+      llm_available: true
+    };
+  }
+
+  await recordAudit({
+    farmId: scope.farmId,
+    userId: scope.userId,
+    impersonatedBy: scope.impersonatedBy,
+    impersonationReason: scope.impersonationReason,
+    action: 'ASSISTANT_ASK',
+    entity: 'assistant',
+    after: {
+      question: params.question,
+      tools_called: [],
+      language,
+      outcome: 'fallback_suggestions',
+      duration_ms: Date.now() - startedAt
+    },
+    ip: params.req.ip,
+    userAgent: params.req.get('user-agent') ?? ''
+  });
+
+  return {
+    mode: 'fallback',
+    matched: false,
+    intent: null,
+    tool_name: null,
+    answer: ruleOutcome.fallbackAnswer,
+    has_data: false,
+    data: null,
+    suggestions,
+    llm_available: false
+  };
+}
+
 export async function askAssistantWithStreaming(params: {
   req: Request;
   question: string;
@@ -1833,27 +2023,107 @@ export async function askAssistantWithStreaming(params: {
   onEvent: (event: AssistantStreamEvent) => void;
 }): Promise<void> {
   const cfg = getAssistantEnvConfig();
-  if (!cfg.enabled) {
-    throw new AppError(404, 'NOT_FOUND', 'Route not found');
-  }
-
-  const scope = getScope(params.req);
-  if (scope.role !== 'owner' && scope.role !== 'partner') {
-    throw new AppError(403, 'FORBIDDEN', 'Only farm owners and partners can use the assistant');
-  }
-
+  const llmAvailable = Boolean(cfg.enabled || providerExecutorOverride);
   const startedAt = Date.now();
-  const [userDoc, farmDoc] = await Promise.all([
-    User.findById(scope.userId).select('language use_english_numerals').lean(),
-    scope.farmId ? Farm.findById(scope.farmId).select('name language').lean() : Promise.resolve(null)
-  ]);
+  const { scope, language, formatCtx, farmName } = await resolveAssistantRequestContext(params.req);
 
-  const language = normalizeFormatLang(userDoc?.language ?? farmDoc?.language ?? 'en');
-  const formatCtx: AssistantFormatContext = {
-    language,
-    useEnglishNumerals: Boolean(userDoc?.use_english_numerals)
+  const emitWordsAndDone = (
+    text: string,
+    toolsCalled: string[],
+    outcome: string,
+    signal?: AbortSignal
+  ) => {
+    const words = text.split(/(\s+)/).filter(Boolean);
+    for (const chunk of words) {
+      if (signal?.aborted) break;
+      params.onEvent({ type: 'delta', text: chunk });
+    }
+    params.onEvent({
+      type: 'done',
+      tools_called: toolsCalled,
+      outcome
+    });
   };
-  const farmName = farmDoc?.name || 'Farm';
+
+  if (isAdviceQuestion(params.question)) {
+    const answer = getAdviceRefusalText(language);
+    emitWordsAndDone(answer, [], 'advice_refused', params.signal);
+    await recordAudit({
+      farmId: scope.farmId,
+      userId: scope.userId,
+      impersonatedBy: scope.impersonatedBy,
+      impersonationReason: scope.impersonationReason,
+      action: 'ASSISTANT_ASK',
+      entity: 'assistant',
+      after: {
+        question: params.question,
+        tools_called: [],
+        language,
+        outcome: 'advice_refused',
+        duration_ms: Date.now() - startedAt
+      },
+      ip: params.req.ip,
+      userAgent: params.req.get('user-agent') ?? ''
+    });
+    return;
+  }
+
+  const ruleOutcome = await runRuleBasedAssistantQuery({
+    req: params.req,
+    question: params.question,
+    formatCtx,
+    executeTool: async (r, name, args, c) => {
+      params.onEvent({ type: 'tool', name, args: (args ?? {}) as Record<string, unknown> });
+      return executeAssistantTool(r, name, args, c);
+    }
+  });
+
+  if (ruleOutcome.matched) {
+    emitWordsAndDone(ruleOutcome.answer, [ruleOutcome.toolName], 'rule_matched', params.signal);
+    await recordAudit({
+      farmId: scope.farmId,
+      userId: scope.userId,
+      impersonatedBy: scope.impersonatedBy,
+      impersonationReason: scope.impersonationReason,
+      action: 'ASSISTANT_ASK',
+      entity: 'assistant',
+      after: {
+        question: params.question,
+        tools_called: [ruleOutcome.toolName],
+        language,
+        outcome: 'rule_matched',
+        intent: ruleOutcome.intent,
+        duration_ms: Date.now() - startedAt
+      },
+      ip: params.req.ip,
+      userAgent: params.req.get('user-agent') ?? ''
+    });
+    return;
+  }
+
+  if (!llmAvailable) {
+    const fallbackText = getAssistantFallbackHeader(language);
+    emitWordsAndDone(fallbackText, [], 'fallback_suggestions', params.signal);
+    await recordAudit({
+      farmId: scope.farmId,
+      userId: scope.userId,
+      impersonatedBy: scope.impersonatedBy,
+      impersonationReason: scope.impersonationReason,
+      action: 'ASSISTANT_ASK',
+      entity: 'assistant',
+      after: {
+        question: params.question,
+        tools_called: [],
+        language,
+        outcome: 'fallback_suggestions',
+        duration_ms: Date.now() - startedAt
+      },
+      ip: params.req.ip,
+      userAgent: params.req.get('user-agent') ?? ''
+    });
+    return;
+  }
+
   const systemPrompt = buildAssistantSystemPrompt(language, farmName);
 
   const timeoutController = new AbortController();

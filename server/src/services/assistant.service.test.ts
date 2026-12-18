@@ -527,19 +527,71 @@ describe('assistant service & /api/v1/assistant/ask integration', () => {
     }
   });
 
-  it('hides the assistant route (404) and marks assistant_enabled=false when ASSISTANT_API_KEY is empty', async () => {
+  it('keeps the assistant enabled and answers covered intents + fallback cleanly when ASSISTANT_API_KEY is empty', async () => {
     process.env.ASSISTANT_API_KEY = '';
+    setAssistantProviderExecutorForTest(null);
 
     const meRes = await fetch(`${baseUrl}/api/v1/auth/me`, {
       headers: { Authorization: `Bearer ${ownerToken}` }
     });
-    const meJson = (await meRes.json()) as { data: { assistant_enabled: boolean } };
+    const meJson = (await meRes.json()) as {
+      data: { assistant_enabled: boolean; assistant_llm_enabled?: boolean };
+    };
     expect(meRes.status).toBe(200);
-    expect(meJson.data.assistant_enabled).toBe(false);
+    expect(meJson.data.assistant_enabled).toBe(true);
+    expect(meJson.data.assistant_llm_enabled).toBe(false);
 
+    // Covered rule intent works via SSE /ask with zero API key
     const askRes = await postAssistant(baseUrl, ownerToken, 'पीक नफा किती?');
-    expect(askRes.status).toBe(404);
-    expect((askRes.jsonBody?.error as { code?: string })?.code).toBe('NOT_FOUND');
+    expect(askRes.status).toBe(200);
+    expect(askRes.fullText).toContain('1,59,000');
+
+    // Sync /query endpoint tests covered intents in multiple languages + no-data + unknown fallback
+    const queryJson = async (token: string, question: string, lang?: string) => {
+      const r = await fetch(`${baseUrl}/api/v1/assistant/query`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          Authorization: `Bearer ${token}`
+        },
+        body: JSON.stringify({ question, lang })
+      });
+      return { status: r.status, body: (await r.json()) as { data: Record<string, unknown> } };
+    };
+
+    const qPartner = await queryJson(ownerToken, 'How much is the partner balance?', 'en');
+    expect(qPartner.status).toBe(200);
+    expect(qPartner.body.data.mode).toBe('rule');
+    expect(qPartner.body.data.answer).toContain('72,500');
+
+    const qProfit = await queryJson(ownerToken, 'फसल का शुद्ध लाभ कितना है?', 'hi');
+    expect(qProfit.status).toBe(200);
+    expect(qProfit.body.data.answer).toContain('1,59,000');
+
+    const qMandi = await queryJson(ownerToken, 'टोमॅटो बाजारभाव किती आहे?', 'mr');
+    expect(qMandi.status).toBe(200);
+    expect(qMandi.body.data.answer).toContain('2,400');
+
+    const qNoDataMandi = await queryJson(ownerToken, 'What is the Saffron mandi price?', 'en');
+    expect(qNoDataMandi.status).toBe(200);
+    expect(qNoDataMandi.body.data.has_data).toBe(false);
+    expect(String(qNoDataMandi.body.data.answer)).toMatch(/No mandi price records found/i);
+
+    const qAttendanceEmpty = await queryJson(ownerToken, 'What is attendance today?', 'en');
+    expect(qAttendanceEmpty.status).toBe(200);
+    expect(qAttendanceEmpty.body.data.answer).toBe('No attendance recorded today.');
+
+    const qPlots = await queryJson(ownerToken, 'How many plots do we have?', 'en');
+    expect(qPlots.status).toBe(200);
+    expect(qPlots.body.data.answer).toContain('1');
+
+    const qUnknown = await queryJson(ownerToken, 'Tell me a cricket joke', 'en');
+    expect(qUnknown.status).toBe(200);
+    expect(qUnknown.body.data.mode).toBe('fallback');
+    expect(qUnknown.body.data.answer).toBe('I can answer these:');
+    expect(qUnknown.body.data.suggestions as string[]).toHaveLength(6);
+
+    process.env.ASSISTANT_API_KEY = 'test-assistant-key';
   });
 
   it('restricts POST /api/v1/assistant/ask to owner and partner only (403 for worker)', async () => {
@@ -698,7 +750,11 @@ describe('assistant service & /api/v1/assistant/ask integration', () => {
       return `You have ${(plots as { plot_count: number }).plot_count} plot on the ${(planUsage as { plan: string }).plan} plan.`;
     });
 
-    const newToolsRes = await postAssistant(baseUrl, ownerToken, 'List my plots and plan');
+    const newToolsRes = await postAssistant(
+      baseUrl,
+      ownerToken,
+      'Give me a complete farm operations overview'
+    );
     expect(newToolsRes.status).toBe(200);
     expect(newToolsRes.events.some((e) => e.event === 'tool' && e.data.name === 'getPlotList')).toBe(
       true

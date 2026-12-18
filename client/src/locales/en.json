@@ -2292,6 +2292,7 @@
     "retryBtn": "Retry"
   },
   "assistant": {
+    "headerTitle": "AgriBook Assistant",
     "askButton": "Ask",
     "sheetTitle": "Ask About Your Farm",
     "sheetSubtitle": "Answers are read strictly from your recorded ledger, crop cycles, expenses, and mandi rates.",

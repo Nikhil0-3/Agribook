@@ -27,6 +27,29 @@ export type AssistantWriteProposal =
   | { action: 'addExpense'; draft: AssistantExpenseDraft }
   | { action: 'recordSale'; draft: AssistantSaleDraft };
 
+export interface AssistantQueryResponse {
+  mode: 'rule' | 'advice' | 'fallback' | 'forward_llm';
+  matched: boolean;
+  intent: string | null;
+  tool_name: string | null;
+  answer: string;
+  has_data: boolean;
+  data: Record<string, unknown> | null;
+  suggestions: string[];
+  llm_available: boolean;
+}
+
+export async function askAssistantQuery(params: {
+  question: string;
+  lang?: 'en' | 'mr' | 'hi';
+}): Promise<AssistantQueryResponse> {
+  const res = await apiClient.post<{ data: AssistantQueryResponse }>('/assistant/query', {
+    question: params.question,
+    lang: params.lang
+  });
+  return res.data.data;
+}
+
 export type AssistantStreamCallbackEvent =
   | { type: 'tool'; name: string; args: Record<string, unknown> }
   | { type: 'proposal'; proposal: AssistantWriteProposal }

@@ -82,6 +82,7 @@ export interface SessionResponse {
   market_enabled: boolean;
   weather_api_enabled: boolean;
   assistant_enabled: boolean;
+  assistant_llm_enabled?: boolean;
 }
 
 async function countPendingRequestsForUser(
@@ -263,7 +264,8 @@ export async function issueSessionForUser(
         (env.APMC_API_KEY && env.APMC_API_KEY.trim())
     ),
     weather_api_enabled: Boolean(env.WEATHER_API_KEY && env.WEATHER_API_KEY.trim()),
-    assistant_enabled:
+    assistant_enabled: role === 'owner' || role === 'partner',
+    assistant_llm_enabled:
       getAssistantEnvConfig().enabled && (role === 'owner' || role === 'partner')
   };
 }
@@ -926,7 +928,8 @@ export async function getAuthContext(userId: string) {
         (env.APMC_API_KEY && env.APMC_API_KEY.trim())
     ),
     weather_api_enabled: Boolean(env.WEATHER_API_KEY && env.WEATHER_API_KEY.trim()),
-    assistant_enabled:
+    assistant_enabled: role === 'owner' || role === 'partner',
+    assistant_llm_enabled:
       getAssistantEnvConfig().enabled && (role === 'owner' || role === 'partner')
   };
 }

@@ -1,22 +1,20 @@
-import React, { useState } from 'react';
+import React from 'react';
 import { ArrowRight, Clock, MessageSquare, Plus, Sprout, Wallet } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { usePartnerMineOverview, useRequests } from '../api/requests';
-import { AssistantSheet } from '../components/domain/AssistantSheet';
 import { PageHeader } from '../components/layout/PageHeader';
 import { Badge, Button, Card, EmptyState, SectionCard, StatCard, UpdatingBadge } from '../components/ui';
 import { formatINR } from '../lib/money';
 import { useAuthStore } from '../stores/authStore';
+import { useUiStore } from '../stores/uiStore';
 
 export default function PartnerHome() {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const user = useAuthStore((s) => s.user);
-  const assistantEnabled = useAuthStore((s) => s.assistantEnabled);
-  const canShowAssistant =
-    assistantEnabled && (user?.role === 'owner' || user?.role === 'partner');
-  const [assistantOpen, setAssistantOpen] = useState(false);
+  const openAssistant = useUiStore((s) => s.openAssistant);
+  const canShowAssistant = user?.role === 'owner' || user?.role === 'partner';
   const {
     data: overview,
     isLoading,
@@ -51,7 +49,7 @@ export default function PartnerHome() {
               size="sm"
               data-testid="dashboard-ask-btn"
               leftIcon={<MessageSquare className="w-4 h-4 text-brand-700" aria-hidden="true" />}
-              onClick={() => setAssistantOpen(true)}
+              onClick={openAssistant}
             >
               {t('assistant.askButton')}
             </Button>
@@ -279,9 +277,6 @@ export default function PartnerHome() {
           </SectionCard>
         </>
       )}
-      {canShowAssistant ? (
-        <AssistantSheet open={assistantOpen} onClose={() => setAssistantOpen(false)} />
-      ) : null}
     </div>
   );
 }

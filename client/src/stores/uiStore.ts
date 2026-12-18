@@ -4,6 +4,25 @@ export type ThemeMode = 'light' | 'dark';
 
 const UI_PREFS_STORAGE_KEY = 'agribook_ui_prefs_v1';
 export const SIDEBAR_PIN_STORAGE_KEY = 'agribook_sidebar_pinned_v1';
+export const ASSISTANT_OPENED_STORAGE_KEY = 'agribook_assistant_opened_v1';
+
+export function readStoredAssistantHasOpened(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.localStorage.getItem(ASSISTANT_OPENED_STORAGE_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+export function persistAssistantHasOpened(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(ASSISTANT_OPENED_STORAGE_KEY, 'true');
+  } catch {
+    // Ignore storage quota issues
+  }
+}
 
 interface StoredUiPrefs {
   theme: ThemeMode;
@@ -68,6 +87,7 @@ export function syncDocumentUiPreferences(): void {
 
 const initialPrefs = readStoredUiPrefs();
 const initialSidebarPinned = readStoredSidebarPinned();
+const initialAssistantHasOpened = readStoredAssistantHasOpened();
 
 export interface PlanLimitAlertState {
   message: string;
@@ -97,6 +117,10 @@ interface UiState {
   toggleLargeText: () => void;
   showPlanLimitAlert: (alert: PlanLimitAlertState) => void;
   clearPlanLimitAlert: () => void;
+  assistantOpen: boolean;
+  assistantHasOpened: boolean;
+  openAssistant: () => void;
+  closeAssistant: () => void;
 }
 
 export const useUiStore = create<UiState>((set) => ({
@@ -105,6 +129,8 @@ export const useUiStore = create<UiState>((set) => ({
   theme: initialPrefs.theme,
   largeText: initialPrefs.largeText,
   planLimitAlert: null,
+  assistantOpen: false,
+  assistantHasOpened: initialAssistantHasOpened,
   setSidebarPinned: (pinned) => {
     persistSidebarPinned(pinned);
     set({ sidebarPinned: pinned, sidebarCollapsed: !pinned });
@@ -144,5 +170,10 @@ export const useUiStore = create<UiState>((set) => ({
       return { largeText: nextLarge };
     }),
   showPlanLimitAlert: (planLimitAlert) => set({ planLimitAlert }),
-  clearPlanLimitAlert: () => set({ planLimitAlert: null })
+  clearPlanLimitAlert: () => set({ planLimitAlert: null }),
+  openAssistant: () => {
+    persistAssistantHasOpened();
+    set({ assistantOpen: true, assistantHasOpened: true });
+  },
+  closeAssistant: () => set({ assistantOpen: false })
 }));
