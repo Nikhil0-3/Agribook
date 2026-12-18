@@ -38,12 +38,13 @@ export function Checkbox({
           checked={checked}
           disabled={disabled}
           onChange={(e) => onChange(e.target.checked)}
-          className="sr-only"
+          className="sr-only peer"
         />
         <span
           aria-hidden="true"
           className={cn(
             'mt-0.5 h-5 w-5 rounded border flex items-center justify-center shrink-0 transition-colors',
+            'peer-focus-visible:ring-2 peer-focus-visible:ring-brand-600 peer-focus-visible:ring-offset-2',
             checked
               ? 'bg-brand-700 border-brand-700 text-surface'
               : 'bg-surface border-ink-300 text-transparent'

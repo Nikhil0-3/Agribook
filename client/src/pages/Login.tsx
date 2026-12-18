@@ -4,7 +4,14 @@ import axios from 'axios';
 import { Delete, Fingerprint, KeyRound, Phone, ShieldCheck } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Checkbox, notify } from '../components/ui';
-import { LanguageToggle } from '../components/ui/LanguageToggle';
+import { APP_NAME } from '../lib/brand';
+import { normalizeAppLanguage, setAppLanguage } from '../lib/i18n';
+import {
+  appendPinDigit,
+  backspacePinDigit,
+  clearPinDigits,
+  sanitizePinDigits
+} from '../lib/pinInput';
 import { getFirstAccessibleRoute } from '../lib/permissions';
 import {
   clearPrefetchedBiometricLoginOptions,
@@ -104,17 +111,17 @@ export default function Login({ adminOnly = false }: { adminOnly?: boolean } = {
 
   const handleDigitPress = (digit: string) => {
     clearErrors();
-    setPin((prev) => (prev.length < 4 ? `${prev}${digit}` : prev));
+    setPin((prev) => appendPinDigit(prev, digit));
   };
 
   const handleBackspace = () => {
     clearErrors();
-    setPin((prev) => prev.slice(0, -1));
+    setPin((prev) => backspacePinDigit(prev));
   };
 
   const handleClearPin = () => {
     clearErrors();
-    setPin('');
+    setPin(clearPinDigits());
   };
 
   const applyApiErrors = (err: unknown, fallbackTarget: 'pin' | 'password') => {
@@ -402,45 +409,33 @@ export default function Login({ adminOnly = false }: { adminOnly?: boolean } = {
       : biometricDevice.userName
     : '';
 
-  return (
-    <div className="min-h-screen bg-sand-50 hero-field-rows text-ink-900 flex flex-col items-center justify-center p-4 sm:p-6 relative">
-      <div className="w-full max-w-sm flex items-center justify-between gap-3 mb-5">
-        <Link
-          to="/"
-          className="inline-flex items-center gap-2 min-h-[44px] pr-2 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600"
-        >
-          <img
-            src="/brand/logo-mark.png"
-            alt={t('app.title')}
-            className="w-7 h-7 object-contain shrink-0"
-          />
-          <span className="text-lg font-bold tracking-[-0.01em] text-ink-900">
-            {t('app.title')}
-          </span>
-        </Link>
-        <LanguageToggle />
-      </div>
+  const currentLang = normalizeAppLanguage(i18n.language);
 
+  return (
+    <div className="min-h-screen bg-sand-50 hero-field-rows text-ink-900 flex flex-col items-center justify-center px-4 py-3 sm:p-6 relative">
       <div className="relative w-full max-w-sm">
         <div
           aria-hidden="true"
           className="hidden sm:block absolute inset-0 translate-x-2.5 translate-y-2.5 rounded-card bg-brand-50/60"
         />
-        <div className="relative w-full rounded-card border border-sand-200 bg-surface p-6 sm:p-7 shadow-card">
-          <div className="text-center mb-6">
-            <div className="mx-auto max-w-[180px] flex flex-col items-center">
-              <div className="w-14 h-14 rounded-full bg-brand-50 flex items-center justify-center mb-3">
+        <div className="relative w-full rounded-card border border-sand-200 bg-surface p-5 sm:p-7 shadow-card">
+          <div className="text-center mb-4 sm:mb-6">
+            <Link
+              to="/"
+              className="mx-auto inline-flex flex-col items-center rounded-xl px-3 py-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 focus-visible:ring-offset-2"
+            >
+              <div className="w-12 h-12 rounded-full bg-brand-50 flex items-center justify-center mb-2.5">
                 <img
                   src="/brand/logo-mark.png"
-                  alt={t('app.title')}
-                  className="w-9 h-9 object-contain"
+                  alt={APP_NAME}
+                  className="w-8 h-8 object-contain"
                 />
               </div>
-              <h1 className="text-2xl font-bold tracking-[-0.015em] text-brand-800">
-                {t('app.title')}
-              </h1>
-            </div>
-            <p className="text-sm text-ink-500 mt-1">
+              <span className="text-2xl font-bold tracking-[-0.015em] text-brand-800">
+                {APP_NAME}
+              </span>
+            </Link>
+            <h1 className="text-sm font-medium text-ink-600 mt-1">
               {mode === 'setPin'
                 ? t('resetCredentials.mustChangePinTitle')
                 : mode === 'acceptInvite'
@@ -448,7 +443,7 @@ export default function Login({ adminOnly = false }: { adminOnly?: boolean } = {
                   : adminOnly
                     ? t('adminApp.consoleLabel')
                     : t('auth.title')}
-            </p>
+            </h1>
             {mode === 'setPin' && (
               <p className="text-xs text-ink-500 mt-1">{t('resetCredentials.mustChangePinSubtitle')}</p>
             )}
@@ -464,7 +459,7 @@ export default function Login({ adminOnly = false }: { adminOnly?: boolean } = {
                 disabled={biometricBusy}
                 onClick={() => void handleBiometricUnlock()}
                 data-testid="biometric-unlock-btn"
-                className="w-full min-h-[48px] rounded-[14px] bg-brand-700 hover:bg-brand-800 active:bg-brand-900 text-surface font-semibold text-base shadow-cta disabled:opacity-60 transition-colors cursor-pointer inline-flex items-center justify-center gap-2"
+                className="w-full min-h-[48px] rounded-[14px] bg-brand-700 hover:bg-brand-800 active:bg-brand-900 text-surface font-semibold text-base shadow-cta disabled:opacity-60 transition-colors cursor-pointer inline-flex items-center justify-center gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 focus-visible:ring-offset-2"
               >
                 <Fingerprint className="w-5 h-5 shrink-0" aria-hidden="true" />
                 <span>
@@ -486,23 +481,26 @@ export default function Login({ adminOnly = false }: { adminOnly?: boolean } = {
               <label htmlFor="login-phone" className="block text-sm font-semibold text-ink-800 mb-1.5">
                 {t('auth.phoneLabel')}
               </label>
-              <div className="relative">
-                <Phone
-                  className="w-4 h-4 text-ink-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
-                  aria-hidden="true"
-                />
+              <div className="flex items-center rounded-[12px] border border-sand-200 bg-sand-50 overflow-hidden focus-within:border-brand-600 focus-within:ring-2 focus-within:ring-brand-600 focus-within:ring-offset-2">
+                <span
+                  data-testid="login-phone-prefix"
+                  className="inline-flex items-center gap-1.5 pl-3 pr-2.5 min-h-[46px] text-sm font-semibold text-ink-700 border-r border-sand-200 bg-sand-100/80 select-none shrink-0 tabular-nums"
+                >
+                  <Phone className="w-3.5 h-3.5 text-ink-500" aria-hidden="true" />
+                  +91
+                </span>
                 <input
                   id="login-phone"
                   type="tel"
                   inputMode="numeric"
-                  autoComplete="tel"
+                  autoComplete="tel-national"
                   value={phone}
                   onChange={(e) => {
                     setPhone(e.target.value);
                     setPhoneError('');
                   }}
                   placeholder={t('auth.phonePlaceholder')}
-                  className="w-full min-h-[46px] pl-10 pr-3 rounded-[12px] border border-sand-200 bg-sand-50 text-base text-ink-900 placeholder:text-ink-300 tabular-nums focus:outline-none focus:border-brand-600 focus:ring-2 focus:ring-brand-600/20"
+                  className="w-full min-h-[46px] px-3 bg-transparent text-base text-ink-900 placeholder:text-ink-300 tabular-nums focus:outline-none"
                 />
               </div>
               {phoneError && (
@@ -557,26 +555,39 @@ export default function Login({ adminOnly = false }: { adminOnly?: boolean } = {
                   <KeyRound className="w-4 h-4 text-ink-500" aria-hidden="true" />
                 </div>
 
-                <input
-                  id="pin-hidden-input"
-                  type="password"
-                  inputMode="numeric"
-                  maxLength={4}
-                  value={pin}
-                  onChange={(e) => {
-                    const digits = e.target.value.replace(/\D/g, '').slice(0, 4);
-                    clearErrors();
-                    setPin(digits);
-                  }}
-                  className="sr-only"
-                  aria-label={t('auth.pinLabel')}
-                />
-
-                <div className="grid grid-cols-4 gap-2.5 mb-2">
+                <div
+                  data-testid="pin-dots-container"
+                  className="relative grid grid-cols-4 gap-2.5 mb-2 rounded-[14px] focus-within:ring-2 focus-within:ring-brand-600 focus-within:ring-offset-2"
+                >
+                  <input
+                    id="pin-hidden-input"
+                    type="password"
+                    inputMode="numeric"
+                    pattern="[0-9]*"
+                    autoComplete="one-time-code"
+                    maxLength={4}
+                    value={pin}
+                    onChange={(e) => {
+                      const digits = sanitizePinDigits(e.target.value);
+                      clearErrors();
+                      setPin(digits);
+                    }}
+                    onPaste={(e) => {
+                      const digits = sanitizePinDigits(e.clipboardData.getData('text'));
+                      if (digits) {
+                        e.preventDefault();
+                        clearErrors();
+                        setPin(digits);
+                      }
+                    }}
+                    aria-label={t('auth.pinLabel')}
+                    className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10"
+                  />
                   {[0, 1, 2, 3].map((slot) => (
                     <div
                       key={slot}
-                      className={`h-12 rounded-[12px] border flex items-center justify-center text-xl font-bold transition-colors ${
+                      aria-hidden="true"
+                      className={`pointer-events-none h-12 rounded-[12px] border flex items-center justify-center text-xl font-bold transition-colors ${
                         pin.length > slot
                           ? 'border-brand-600 bg-brand-50 text-brand-800'
                           : pin.length === slot
@@ -607,13 +618,13 @@ export default function Login({ adminOnly = false }: { adminOnly?: boolean } = {
                 )}
               </div>
 
-              <div className="grid grid-cols-3 gap-2.5 my-4">
+              <div className="grid grid-cols-3 gap-2 sm:gap-2.5 my-3 sm:my-4" data-testid="pin-keypad">
                 {KEYPAD_DIGITS.map((digit) => (
                   <button
                     key={digit}
                     type="button"
                     onClick={() => handleDigitPress(digit)}
-                    className="min-h-[52px] rounded-[14px] border border-sand-200 bg-sand-100/80 text-xl font-semibold tabular-nums text-ink-900 hover:border-brand-600/40 hover:bg-brand-50/60 active:bg-brand-100 transition-colors cursor-pointer"
+                    className="min-h-[48px] sm:min-h-[52px] rounded-[14px] border border-sand-200 bg-sand-100/80 text-xl font-semibold tabular-nums text-ink-900 hover:border-brand-600/40 hover:bg-brand-50/60 active:bg-brand-100 transition-colors cursor-pointer touch-manipulation select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 focus-visible:ring-offset-2"
                   >
                     {digit}
                   </button>
@@ -621,14 +632,14 @@ export default function Login({ adminOnly = false }: { adminOnly?: boolean } = {
                 <button
                   type="button"
                   onClick={handleClearPin}
-                  className="min-h-[52px] rounded-[14px] border border-sand-200 bg-sand-50 text-sm font-medium text-ink-500 hover:text-ink-900 hover:bg-sand-100 transition-colors cursor-pointer"
+                  className="min-h-[48px] sm:min-h-[52px] rounded-[14px] border border-sand-200 bg-sand-50 text-sm font-medium text-ink-600 hover:text-ink-900 hover:bg-sand-100 transition-colors cursor-pointer touch-manipulation select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 focus-visible:ring-offset-2"
                 >
                   {t('auth.clear')}
                 </button>
                 <button
                   type="button"
                   onClick={() => handleDigitPress('0')}
-                  className="min-h-[52px] rounded-[14px] border border-sand-200 bg-sand-100/80 text-xl font-semibold tabular-nums text-ink-900 hover:border-brand-600/40 hover:bg-brand-50/60 active:bg-brand-100 transition-colors cursor-pointer"
+                  className="min-h-[48px] sm:min-h-[52px] rounded-[14px] border border-sand-200 bg-sand-100/80 text-xl font-semibold tabular-nums text-ink-900 hover:border-brand-600/40 hover:bg-brand-50/60 active:bg-brand-100 transition-colors cursor-pointer touch-manipulation select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 focus-visible:ring-offset-2"
                 >
                   0
                 </button>
@@ -636,7 +647,7 @@ export default function Login({ adminOnly = false }: { adminOnly?: boolean } = {
                   type="button"
                   onClick={handleBackspace}
                   aria-label={t('auth.backspace')}
-                  className="min-h-[52px] rounded-[14px] border border-sand-200 bg-sand-50 flex items-center justify-center text-ink-500 hover:text-ink-900 hover:bg-sand-100 transition-colors cursor-pointer"
+                  className="min-h-[48px] sm:min-h-[52px] rounded-[14px] border border-sand-200 bg-sand-50 flex items-center justify-center text-ink-600 hover:text-ink-900 hover:bg-sand-100 transition-colors cursor-pointer touch-manipulation select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 focus-visible:ring-offset-2"
                 >
                   <Delete className="w-5 h-5" aria-hidden="true" />
                 </button>
@@ -655,7 +666,7 @@ export default function Login({ adminOnly = false }: { adminOnly?: boolean } = {
               <button
                 type="submit"
                 disabled={submitting || lockoutSeconds > 0}
-                className="w-full min-h-[48px] rounded-[14px] bg-brand-700 hover:bg-brand-800 active:bg-brand-900 text-surface font-semibold text-base shadow-cta disabled:opacity-60 transition-colors cursor-pointer"
+                className="w-full min-h-[48px] rounded-[14px] bg-brand-700 hover:bg-brand-800 active:bg-brand-900 text-surface font-semibold text-base shadow-cta disabled:opacity-60 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 focus-visible:ring-offset-2"
               >
                 {submitting
                   ? t('auth.signingIn')
@@ -675,7 +686,7 @@ export default function Login({ adminOnly = false }: { adminOnly?: boolean } = {
                     setInviteCode('');
                     setMode('acceptInvite');
                   }}
-                  className="mt-3 w-full min-h-[44px] text-xs font-semibold text-brand-800 hover:underline"
+                  className="mt-2.5 w-full min-h-[44px] rounded-[10px] text-xs font-medium text-ink-500 hover:text-brand-800 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 focus-visible:ring-offset-2"
                 >
                   {t('auth.useInviteCodeBtn')}
                 </button>
@@ -689,7 +700,7 @@ export default function Login({ adminOnly = false }: { adminOnly?: boolean } = {
                     setPin('');
                     setMode('pin');
                   }}
-                  className="mt-3 w-full min-h-[44px] text-xs font-semibold text-ink-600 hover:text-ink-900"
+                  className="mt-2.5 w-full min-h-[44px] rounded-[10px] text-xs font-medium text-ink-500 hover:text-ink-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 focus-visible:ring-offset-2"
                 >
                   {t('auth.backToPinLoginBtn')}
                 </button>
@@ -738,7 +749,7 @@ export default function Login({ adminOnly = false }: { adminOnly?: boolean } = {
               <button
                 type="submit"
                 disabled={submitting || lockoutSeconds > 0}
-                className="w-full min-h-[48px] rounded-[14px] bg-brand-700 hover:bg-brand-800 active:bg-brand-900 text-surface font-semibold text-base shadow-cta disabled:opacity-60 transition-colors cursor-pointer"
+                className="w-full min-h-[48px] rounded-[14px] bg-brand-700 hover:bg-brand-800 active:bg-brand-900 text-surface font-semibold text-base shadow-cta disabled:opacity-60 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 focus-visible:ring-offset-2"
               >
                 {submitting ? t('auth.signingIn') : t('auth.signIn')}
               </button>
@@ -765,7 +776,7 @@ export default function Login({ adminOnly = false }: { adminOnly?: boolean } = {
                 type="button"
                 disabled={biometricBusy}
                 onClick={() => void handleRegisterBiometric()}
-                className="w-full min-h-[48px] rounded-[14px] bg-brand-700 hover:bg-brand-800 active:bg-brand-900 text-surface font-semibold text-base shadow-cta disabled:opacity-60 transition-colors cursor-pointer inline-flex items-center justify-center gap-2"
+                className="w-full min-h-[48px] rounded-[14px] bg-brand-700 hover:bg-brand-800 active:bg-brand-900 text-surface font-semibold text-base shadow-cta disabled:opacity-60 transition-colors cursor-pointer inline-flex items-center justify-center gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 focus-visible:ring-offset-2"
               >
                 <Fingerprint className="w-5 h-5" aria-hidden="true" />
                 {biometricBusy ? t('biometric.enablingBtn') : t('biometric.enableBtn')}
@@ -774,13 +785,41 @@ export default function Login({ adminOnly = false }: { adminOnly?: boolean } = {
                 type="button"
                 disabled={biometricBusy}
                 onClick={handleSkipBiometric}
-                className="w-full min-h-[44px] text-sm text-ink-600 hover:text-ink-900 font-semibold"
+                className="w-full min-h-[44px] rounded-[10px] text-sm text-ink-600 hover:text-ink-900 font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 focus-visible:ring-offset-2"
               >
                 {t('biometric.skipBtn')}
               </button>
             </div>
           )}
         </div>
+      </div>
+
+      {/* Three language chips below the form */}
+      <div
+        data-testid="login-language-chips"
+        role="group"
+        aria-label={t('ui.toggleLanguageLabel')}
+        className="mt-3 sm:mt-5 inline-flex items-center gap-1.5 rounded-chip border border-sand-200 bg-surface p-1 shadow-sm"
+      >
+        {([
+          { code: 'en', label: 'English' },
+          { code: 'mr', label: 'मराठी' },
+          { code: 'hi', label: 'हिंदी' }
+        ] as const).map((opt) => (
+          <button
+            key={opt.code}
+            type="button"
+            aria-pressed={currentLang === opt.code}
+            onClick={() => void setAppLanguage(opt.code)}
+            className={`min-h-[44px] px-3 rounded-chip text-xs sm:text-sm font-medium transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 focus-visible:ring-offset-2 ${
+              currentLang === opt.code
+                ? 'bg-brand-700 text-white'
+                : 'text-ink-700 hover:bg-sand-100'
+            }`}
+          >
+            {opt.label}
+          </button>
+        ))}
       </div>
     </div>
   );

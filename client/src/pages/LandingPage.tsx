@@ -6,7 +6,6 @@ import {
   Download,
   Fingerprint,
   Globe,
-  MessageCircle,
   Store,
   Users,
   WifiOff
@@ -51,6 +50,17 @@ export default function LandingPage() {
   const currentLang = normalizeAppLanguage(i18n.language);
   const isDevanagari = currentLang === 'mr' || currentLang === 'hi';
   const currentYear = new Date().getFullYear();
+
+  const didApplyLandingDefaultRef = React.useRef(false);
+  useEffect(() => {
+    if (didApplyLandingDefaultRef.current) return;
+    didApplyLandingDefaultRef.current = true;
+    if (typeof window !== 'undefined' && !window.localStorage.getItem('krishios_lang')) {
+      if (i18n.language !== 'mr') {
+        void i18n.changeLanguage('mr');
+      }
+    }
+  }, [i18n]);
 
   useEffect(() => {
     if (biometricDevice?.credentialId) {
@@ -225,7 +235,7 @@ export default function LandingPage() {
   ] as const;
 
   return (
-    <div className="min-h-screen bg-sand-50 text-ink-900 flex flex-col">
+    <div className="min-h-screen w-full overflow-x-hidden bg-sand-50 text-ink-900 flex flex-col">
       {/* Top Bar */}
       <header className="w-full bg-sand-50">
         <div className="max-w-6xl mx-auto px-3 sm:px-6 h-16 flex items-center justify-between gap-2">
@@ -243,6 +253,7 @@ export default function LandingPage() {
           </div>
 
           <div
+            data-testid="landing-language-selector"
             className="flex items-center gap-0.5 rounded-chip border border-sand-200 bg-sand-100 p-0.5 shrink-0"
             role="group"
             aria-label={t('ui.toggleLanguageLabel')}
@@ -257,7 +268,7 @@ export default function LandingPage() {
                 type="button"
                 aria-pressed={currentLang === opt.code}
                 onClick={() => void setAppLanguage(opt.code)}
-                className={`min-h-[44px] px-2 sm:px-3 rounded-chip text-xs sm:text-sm font-medium transition-colors cursor-pointer ${
+                className={`min-h-[44px] px-2 sm:px-3 rounded-chip text-xs sm:text-sm font-medium transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 focus-visible:ring-offset-2 ${
                   currentLang === opt.code
                     ? 'bg-brand-700 text-white'
                     : 'text-ink-700 hover:bg-sand-200/70'
@@ -271,14 +282,14 @@ export default function LandingPage() {
       </header>
 
       <main className="flex-1">
-        {/* Hero with subtle field-row pattern & soft radial glow behind card */}
-        <section className="relative overflow-x-clip bg-sand-50 hero-field-rows py-12 lg:py-24">
+        {/* Hero with subtle field-row pattern */}
+        <section className="relative overflow-x-clip bg-sand-50 hero-field-rows py-10 sm:py-14 lg:py-20">
           <div className="max-w-6xl mx-auto px-4 sm:px-6">
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-center">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center">
               {/* Hero Left */}
               <div className="lg:col-span-6 space-y-5 min-w-0 relative z-10">
                 <h1
-                  className={`text-[44px] lg:text-[56px] font-bold text-ink-900 break-words ${
+                  className={`text-[36px] sm:text-[44px] lg:text-[54px] font-bold text-ink-900 break-words ${
                     isDevanagari
                       ? 'leading-[1.25] tracking-normal'
                       : 'leading-[1.1] tracking-[-0.02em]'
@@ -315,7 +326,7 @@ export default function LandingPage() {
                       <Link
                         to="/login"
                         data-testid="landing-login-secondary-link"
-                        className="inline-flex items-center justify-center gap-2 rounded-[14px] border border-sand-200 bg-sand-100 hover:bg-sand-200/70 text-ink-900 font-semibold text-sm px-5 py-3 min-h-[44px] w-full sm:w-auto transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 focus-visible:ring-offset-2"
+                        className="inline-flex items-center justify-center gap-1.5 text-sm font-semibold text-brand-700 hover:underline min-h-[44px] px-2 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 focus-visible:ring-offset-2"
                       >
                         <span>{t('landing.loginCta')}</span>
                         <ArrowRight className="w-4 h-4" aria-hidden="true" />
@@ -327,56 +338,29 @@ export default function LandingPage() {
                         {biometricAccountCaption}
                       </p>
                     ) : null}
-
-                    <div>
-                      <a
-                        href={APP_WHATSAPP_URL}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1.5 text-sm font-medium text-brand-700 hover:underline min-h-[44px]"
-                      >
-                        <MessageCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
-                        <span>{t('landing.whatsappCta')}</span>
-                      </a>
-                    </div>
                   </div>
                 ) : (
-                  <div className="flex flex-col sm:flex-row sm:items-center gap-3 pt-1">
+                  <div className="pt-1">
                     <Link
                       to="/login"
-                      className="inline-flex items-center justify-center gap-2 rounded-[14px] bg-brand-700 hover:bg-brand-800 shadow-[0_4px_14px_rgba(31,91,58,0.18)] text-white font-semibold text-base px-6 py-3 min-h-[44px] w-full sm:w-auto transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 focus-visible:ring-offset-2"
+                      data-testid="landing-primary-cta"
+                      className="inline-flex items-center justify-center gap-2 rounded-[14px] bg-brand-700 hover:bg-brand-800 shadow-[0_4px_14px_rgba(31,91,58,0.18)] text-white font-semibold text-base px-7 py-3.5 min-h-[48px] w-full sm:w-auto transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 focus-visible:ring-offset-2"
                     >
                       <span>{t('landing.loginCta')}</span>
                       <ArrowRight className="w-4 h-4" aria-hidden="true" />
                     </Link>
-
-                    <a
-                      href={APP_WHATSAPP_URL}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center justify-center gap-2 rounded-[14px] border border-sand-200 bg-sand-100 hover:bg-sand-200/70 text-ink-900 font-semibold text-sm px-5 py-3 min-h-[44px] w-full sm:w-auto transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 focus-visible:ring-offset-2"
-                    >
-                      <MessageCircle className="w-4 h-4 text-brand-700 shrink-0" aria-hidden="true" />
-                      <span>{t('landing.whatsappCta')}</span>
-                    </a>
                   </div>
                 )}
 
                 <p className="text-xs text-ink-500">{t('landing.ownerAccountNote')}</p>
               </div>
 
-              {/* Hero Right — Static HTML/CSS Ledger Preview Card + 12px Depth Rectangle */}
+              {/* Hero Right — Single HTML/CSS Ledger Page Illustration */}
               <div className="lg:col-span-6 min-w-0 relative">
-                <div
-                  aria-hidden="true"
-                  className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-[1200px] h-[1200px] hero-card-glow"
-                />
-
-                <div className="relative pr-3 pb-3">
-                  {/* Offset 12px down and right depth layer (brand-50 at 60%, no border) */}
+                <div className="relative pr-2.5 pb-2.5 sm:pr-3 sm:pb-3">
                   <div
                     aria-hidden="true"
-                    className="pointer-events-none absolute inset-0 translate-x-3 translate-y-3 rounded-card bg-brand-50/60"
+                    className="pointer-events-none absolute inset-0 translate-x-2.5 translate-y-2.5 sm:translate-x-3 sm:translate-y-3 rounded-card bg-brand-50/60"
                   />
 
                   <div

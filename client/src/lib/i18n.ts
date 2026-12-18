@@ -20,7 +20,13 @@ const LANG_STORAGE_KEY = 'krishios_lang';
 
 const savedLang =
   typeof window !== 'undefined' ? window.localStorage.getItem(LANG_STORAGE_KEY) : null;
-const initialLang: AppLanguage = normalizeAppLanguage(savedLang);
+const isPublicLanding =
+  typeof window !== 'undefined' && window.location.pathname === '/';
+const initialLang: AppLanguage = savedLang
+  ? normalizeAppLanguage(savedLang)
+  : isPublicLanding
+    ? 'mr'
+    : 'en';
 
 function syncDocumentLang(lang: string): void {
   if (typeof document !== 'undefined') {
@@ -52,11 +58,11 @@ i18n.on('languageChanged', syncDocumentLang);
 
 export async function setAppLanguage(lang: AppLanguage): Promise<void> {
   const normalized = normalizeAppLanguage(lang);
-  await i18n.changeLanguage(normalized);
-  syncDocumentLang(normalized);
   if (typeof window !== 'undefined') {
     window.localStorage.setItem(LANG_STORAGE_KEY, normalized);
   }
+  await i18n.changeLanguage(normalized);
+  syncDocumentLang(normalized);
 
   const state = useAuthStore.getState();
   if (state.user && state.accessToken) {
